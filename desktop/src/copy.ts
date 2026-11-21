@@ -313,6 +313,31 @@ export const COPY = {
     notifications: 'Notifications'
   },
 
+  // 실행 엔진 · Claude 구독 연결 (EngineStatus.tsx, HYO-139)
+  engine: {
+    title: '실행 엔진',
+    name: { 'claude-cli': 'Claude 구독 CLI', api: 'Claude API', stub: '스텁 (모델 없음)' },
+    connected: (kind: string | null) =>
+      kind ? `Claude 구독 연결됨 (${kind})` : 'Claude 구독 연결됨',
+    disconnected: (reason: string | null) => (reason ? `연결 안 됨 — ${reason}` : '연결 안 됨'),
+    apiReady: 'API 키로 연결됨',
+    stubNote: '스텁 모드라 모델에 연결하지 않아요',
+    connect: 'Claude 구독 연결',
+    retry: '다시 시도',
+    checking: '연결 확인 중…',
+    guide:
+      '터미널 창에서 브라우저 로그인을 마치세요. 코드를 붙여 넣으라고 하면 그 터미널에 붙여 넣으세요 (앱에는 입력하지 않습니다)',
+    timeout: '5분 안에 연결되지 않았어요. 터미널 로그인을 마친 뒤 다시 시도해 주세요',
+    noTerminal: '터미널을 열지 못했어요. 아래 명령을 직접 터미널에 입력하세요',
+    copy: '복사',
+    copied: '복사했어요',
+    notInstalled: 'claude CLI가 설치돼 있지 않아요. 설치한 뒤 다시 확인해 주세요',
+    installGuide: '설치 안내 열기',
+    installUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
+    notSubscription: '구독 로그인이 아니라서 연결로 보지 않아요 (API 과금 방지)',
+    loadFailed: '엔진 상태를 읽지 못했어요'
+  },
+
   // 빠른 capture 창 (CaptureApp.tsx)
   capture: {
     heading: 'capture로 ADR 초안 만들기',
