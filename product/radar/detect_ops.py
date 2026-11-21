@@ -52,8 +52,16 @@ def drop_applied(c, feed):
 MANIFESTS = ("requirements.txt", "package.json")
 
 
-def read_stack(c):
-    """대상 repo마다 CLAUDE.md(스택·의존성→component 매핑)와 manifest를 읽어 한 덩어리 글로 만든다.
+STACK_TITLES = (("deps", "의존성 → component"), ("services", "외부 모델·서비스"))  # hitl.STACK_SECTIONS와 같은 순서 — 거르기에 싣는 두 표
+
+
+def read_stack(c, full=False):
+    """대상 repo마다 거르기에 필요한 스택 글을 만든다 (HYO-218).
+
+    기본(full=False): CLAUDE.md 「스택」 절에서 「의존성 → component」 · 「외부 모델·서비스」 두 표만 싣고 manifest를 붙인다 —
+    거르기가 쓰는 것은 의존성 이름 → component 매핑(R16)과 외부 모델 목록이다. 나머지(저장소 소개 · 명령 · 평가셋 · 알려진 병목 · 결정 대기)는
+    판정에 안 쓰이는데 repo마다 1만~1.5만 자라 거르기 입력의 대부분이었다. 절 찾기는 hitl.stack_rows — R16 · 스택 변경 감지와 같은 규칙이다.
+    「의존성 → component」 표가 없는 repo는 매핑을 못 주므로 예전처럼 CLAUDE.md 전체를 싣고 그렇다고 적는다. full=True는 모든 repo를 그렇게 싣는다.
 
     읽기는 ops.read_repo_file이 한다 — repo 밖 경로를 막고 Read 호출을 기록한다.
     """
@@ -63,7 +71,16 @@ def read_stack(c):
         for name in ("CLAUDE.md", *MANIFESTS):
             out = json.loads(ops.read_repo_file(c, repo, name))
             if out.get("ok"):
-                parts.append(f"### {name}\n{out['body'].rstrip()}")
+                body = out["body"].rstrip()
+                if name == "CLAUDE.md" and not full:
+                    rows = hitl.stack_rows(body)
+                    if rows["deps"]:
+                        sec = [f"#### {title}\n" + "\n".join(rows[k]) for k, title in STACK_TITLES if rows[k]]
+                        parts.append("### CLAUDE.md — 「스택」 절의 두 표만 발췌 (나머지는 거르기에 쓰지 않아 뺐다)\n" + "\n\n".join(sec))
+                        continue
+                    parts.append("### CLAUDE.md (발췌 못 함 — 「의존성 → component」 표가 없어 전체를 싣는다)\n" + body)
+                    continue
+                parts.append(f"### {name}\n{body}")
             elif name == "CLAUDE.md":
                 parts.append("### CLAUDE.md\n(없음 — manifest와 import 위치로 추정해야 한다)")
     return "\n\n".join(parts)
