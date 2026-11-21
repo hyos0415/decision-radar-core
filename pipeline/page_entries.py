@@ -12,10 +12,15 @@
 - 블록 항목: id · url에 `#<날짜>`를 붙인다(detect 입력의 index가 url로 찾는다). 첫 날짜 앞의 줄(메뉴 등)과 빠진 줄은
   원래 항목(원래 id)에 남긴다 — 둘 다 없으면 원래 항목은 없어진다
 - 날짜 줄이 없으면 그대로 둔다
+- 한 달 넘은 블록은 뺀다 (HYO-254): 블록 날짜가 그 주(first_seen) 월요일보다 STALE_DAYS일 넘게 앞서면 새 소식이 아니라
+  옛 항목을 고친 것이다. 2026-W47 Anthropic 릴리스 노트는 주소를 옮긴 뒤 줄 비교로 4~5개월 전 출시 기록(Opus 5 · Sonnet 5)이
+  「더해진 줄」이 됐고, detect는 날짜를 보고 빼거나 초안으로 올리며 흔들렸다 — 날짜로 가르는 일은 코드가 한다 (규율 1).
+  날짜로 메운 항목(meta.backfill, HYO-172)은 이미 「마지막 정상 날짜 뒤」 블록만이라 빼지 않는다. 주소 옮김 줄 비교(by: line)는 뺀다
 """
 import datetime as dt
 import re
 
+STALE_DAYS = 30  # W41~W47: 날짜 블록 59건 중 9건(ADR 인용 0) — 17일 된 OpenAI 블록(늦게 올라온 소식일 수 있다)은 남는다
 SPLIT_URL = re.compile(r"(?i)changelog|release-notes|release_notes")
 _MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 _MONTH = r"(?:" + "|".join(_MONTHS) + r")[a-z]*\.?"
@@ -115,9 +120,38 @@ def split_item(item):
     return out
 
 
-def expand(items):
-    """항목 목록에서 changelog diff만 쪼갠다. 순서는 원래 자리에 블록을 끼워 넣는다."""
+def stale_age(entry, days=None):
+    """날짜 블록 항목이 그 주 월요일보다 days(기본 STALE_DAYS)일 넘게 앞서면 나이(일), 아니면 None (HYO-254).
+    날짜 블록이 아닌 항목 · 주(first_seen)나 날짜를 못 읽는 항목 · 날짜로 메운 항목은 None — 모르면 남긴다."""
+    days = STALE_DAYS if days is None else days
+    meta = entry.get("meta") or {}
+    week = entry.get("first_seen") or ""
+    m = re.fullmatch(r"(\d{4})-W(\d{2})", week)
+    if not meta.get("entry_date") or not m:
+        return None
+    backfill = meta.get("backfill") or {}
+    if backfill and backfill.get("by") != "line":
+        return None
+    try:
+        monday = dt.date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1)
+    except ValueError:
+        return None
+    when = parse_date(meta["entry_date"], int(m.group(1)))  # 연도 없는 「Jan 2」는 주 연도로 — 월요일 연도(2025-12-29)로 채우면 1년 전이 된다. 미래로 읽히면 남는다
+    if not when:
+        return None
+    age = (monday - when).days
+    return age if age > days else None
+
+
+def expand(items, stale=None):
+    """항목 목록에서 changelog diff만 쪼갠다. 순서는 원래 자리에 블록을 끼워 넣는다.
+    한 달 넘은 블록(stale_age)은 뺀다 — stale에 목록을 주면 뺀 블록을 거기 담는다(집계 · 요약 줄용)."""
     out = []
     for it in items:
-        out.extend(split_item(it))
+        for e in split_item(it):
+            if stale_age(e) is not None:
+                if stale is not None:
+                    stale.append(e)
+                continue
+            out.append(e)
     return out

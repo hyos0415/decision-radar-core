@@ -157,12 +157,75 @@ def test_parse_date_and_blocks_after():
     assert page_entries.blocks_after(GEMINI_MD, dt.date(2026, 11, 4)) == []
 
 
+ANTHROPIC_NOTES = "https://platform.claude.com/docs/en/release-notes/overview"
+W47_MOVED = "\n".join([   # 2026-W47 — 주소를 옮긴 뒤 줄 비교(backfill by: line)가 이번 주 블록과 함께 4~5개월 전 출시 기록을 「더해진 줄」로 냈다
+    "November 12, 2026", "We've launched an inference hooks beta.",
+    "July 24, 2026", "We've launched Claude Opus 5 ( claude-opus-5 ).",
+    "June 30, 2026", "We've launched Claude Sonnet 5 ( claude-sonnet-5 ).",
+])
+
+
+def w47(text, backfill, week="2026-W47"):
+    it = diff(ANTHROPIC_NOTES, text, vendor="anthropic")
+    it["first_seen"] = week
+    it["meta"]["backfill"] = backfill
+    return it
+
+
+def test_stale_blocks_dropped_line_backfill():
+    """HYO-254 — 주소 옮김 줄 비교로 온 몇 달 전 블록은 관문 전에 빠지고, 이번 주 블록은 남는다. 뺀 것은 stale에 담긴다."""
+    stale = []
+    out = page_entries.expand([w47(W47_MOVED, {"replaces": "https://docs.claude.com/en/release-notes/api", "by": "line"})], stale)
+    assert [o["meta"].get("entry_date") for o in out] == ["November 12, 2026"], out
+    assert sorted((s["meta"]["entry_date"], page_entries.stale_age(s)) for s in stale) == [("July 24, 2026", 115), ("June 30, 2026", 139)], stale
+
+
+def test_stale_date_backfill_exempt():
+    """날짜로 메운 항목(HYO-172 — 마지막 정상 날짜 뒤 블록만)은 몇 주 고장 뒤라 오래돼 보여도 빼지 않는다."""
+    out = page_entries.expand([w47("September 1, 2026\nReleased something.", {"replaces": "x", "after": "2026-08-20"})])
+    assert [o["meta"].get("entry_date") for o in out] == ["September 1, 2026"], out
+
+
+def test_stale_boundary_and_unknowns():
+    """30일까지는 남기고 31일부터 뺀다. 17일 된 블록(늦게 올라온 소식일 수 있다) · 주를 모르는 항목은 남는다.
+    연도 없는 「Jan 2」는 주 연도로 읽는다 — 2026-W01 월요일은 2025-12-29라 월요일 연도로 채우면 1년 전으로 빠진다."""
+    text = "Oct 30\nSeventeen days.\nOct 17\nThirty days.\nOct 16\nThirty-one days."
+    out = page_entries.expand([w47(text, {})])
+    assert [o["meta"]["entry_date"] for o in out] == ["Oct 30", "Oct 17"], out
+    no_week = w47(text, {})
+    no_week.pop("first_seen")
+    assert len(page_entries.expand([no_week])) == 3
+    assert [o["meta"]["entry_date"] for o in page_entries.expand([w47("Jan 2\nNew year entry.", {}, week="2026-W01")])] == ["Jan 2"]
+
+
+def test_stale_count_reaches_summary_line():
+    """뺀 건수는 run.json(stale_entries) → funnel → 요약 한 줄로 간다 — 조용히 빠지지 않게."""
+    with tempfile.TemporaryDirectory() as d:
+        snap = Path(d) / "snap"
+        snap.mkdir()
+        (snap / "items.jsonl").write_text(json.dumps(w47(W47_MOVED, {"by": "line"})) + "\n", encoding="utf-8")
+        stale = []
+        items = profile_filter.read_items(snap, stale)
+        assert len(items) == 1 and len(stale) == 2
+    f = detect_feed.funnel({"counts": {"items": 3094, "lane_a": 344}, "lane_a_gate": {"total_kept": 21},
+                            "stale_entries": [{"id": s["id"]} for s in stale]}, [], [])
+    assert f["stale"] == 2 and "수집 3094 (한 달 넘은 changelog 블록 뺌 2) → 레인 A 344" in detect_feed.funnel_line(f), detect_feed.funnel_line(f)
+    assert "changelog 블록" not in detect_feed.funnel_line(detect_feed.funnel({"counts": {"items": 1}}, [], []))
+
+
 TESTS = [(n, f) for n, f in globals().items() if n.startswith("test_")]
 
 
 def mutations():
     orig_split, orig_url, orig_date_of, orig_tag = page_entries.split_item, page_entries.SPLIT_URL, page_entries.date_of, page_entries._TAG
+    orig_stale, orig_days, orig_parse = page_entries.stale_age, page_entries.STALE_DAYS, page_entries.parse_date
     import re
+
+    def no_exempt(entry, days=None):   # 날짜로 메운 항목도 뺀다
+        return orig_stale(dict(entry, meta={**(entry.get("meta") or {}), "backfill": {"by": "line"}}), days)
+
+    def monday_year(s, year=None):     # 연도 없는 날짜를 월요일 연도로 — 2026-W01의 「Jan 2」가 1년 전이 된다
+        return orig_parse(s, year - 1 if year and s.startswith("Jan") else year)
 
     def keep_empty(item):          # 목차 날짜 줄도 항목으로 — 빈 블록이 관문을 탄다
         out = orig_split(item)
@@ -182,6 +245,14 @@ def mutations():
          lambda: setattr(page_entries, "date_of", orig_date_of)),
         ("앵커 꼬리를 안 뗌", lambda: setattr(page_entries, "_TAG", re.compile(r"(?!x)x")),
          lambda: setattr(page_entries, "_TAG", orig_tag)),
+        ("한 달 넘은 블록을 안 뺌 (HYO-254)", lambda: setattr(page_entries, "stale_age", lambda e, days=None: None),
+         lambda: setattr(page_entries, "stale_age", orig_stale)),
+        ("날짜로 메운 항목도 뺌", lambda: setattr(page_entries, "stale_age", no_exempt),
+         lambda: setattr(page_entries, "stale_age", orig_stale)),
+        ("기준을 7일로", lambda: setattr(page_entries, "STALE_DAYS", 7),
+         lambda: setattr(page_entries, "STALE_DAYS", orig_days)),
+        ("연도 없는 날짜를 월요일 연도로", lambda: setattr(page_entries, "parse_date", monday_year),
+         lambda: setattr(page_entries, "parse_date", orig_parse)),
     ]
 
 
