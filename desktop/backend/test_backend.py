@@ -1644,6 +1644,21 @@ def scenario_hyo168(tmp):
     check("출처 건강: 등록부에 없음(unregistered) · 통로(channel) 단위도 그대로 (HYO-180)",
           r.status_code == 200 and [(p["kind"], p["reasons"][0]["rule"]) for p in r.json()["source_health"]["problems"]]
           == [("source", "unregistered"), ("channel", "unregistered")], r.text[:300])
+    # HYO-253: 은퇴한 출처(pool.yaml retired — reddit)의 줄은 은퇴 전에 얼린 주에서도 빼고 머리 한 줄을 다시 만든다
+    rss = "https://www.reddit.com/r/LLMDevs/search.rss?q=flair%3A%22News%22"
+    sh3 = {**sh, "line": "출처 고장 3 — www.reddit.com, reddit, google-gemini (2주째)", "problems": [
+        {"key": f"url:{rss}", "kind": "url", "name": "www.reddit.com", "url": rss, "reasons": [{"rule": "failed", "detail": "HTTP 404"}],
+         "streak": 1, "since": "2026-W46"},
+        {"key": "url:reddit:r/LLMDevs:flair:News", "kind": "url", "name": "reddit", "url": "reddit:r/LLMDevs:flair:News",
+         "reasons": [{"rule": "failed", "detail": "404"}], "streak": 1, "since": "2026-W46"}, sh["problems"][0]]}
+    json.dump(sh3, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)
+    h = c.get("/week-list").json()["source_health"]
+    check("출처 건강: 은퇴한 출처(reddit) 줄은 빼고 머리 한 줄을 다시 만든다 (HYO-253)",
+          [p["name"] for p in h["problems"]] == ["google-gemini"] and h["line"] == "출처 고장 1 — google-gemini (2주째)", h)
+    json.dump({**sh3, "problems": sh3["problems"][:2]}, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)
+    h = c.get("/week-list").json()["source_health"]
+    check("출처 건강: 은퇴한 출처 줄뿐이면 고장 없음 (머리 줄이 사라진다)", h["problems"] == [] and h["line"] == "출처 이상 없음 (23곳)", h)
+    json.dump(sh2, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)   # 아래 검사는 sh2를 본다
     # 수집기 규칙 목록과 계약이 어긋나면 그 주 목록 전체가 ResponseValidationError(500)로 죽는다 (11/11 — 규칙을 더하다 실측). 두 목록을 대조한다
     import typing
     sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))

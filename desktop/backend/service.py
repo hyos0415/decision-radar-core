@@ -66,6 +66,7 @@ from pipeline import basis  # noqa: E402
 from pipeline import experiment  # noqa: E402  — 실험해 보기 (HYO-116)
 from pipeline import topic_hier  # noqa: E402
 from pipeline import skill_line  # noqa: E402
+from collector import health as source_health  # noqa: E402  — 은퇴한 출처 줄 빼기 (HYO-253)
 from pipeline.importance.card_action import card_action  # noqa: E402
 from common.core import SKILL_RADAR, Ctx, RadarError, radar  # noqa: E402
 from common.env import MODEL as REAL_MODEL, load_dotenv  # noqa: E402
@@ -1296,12 +1297,14 @@ class RadarService:
 
     def _source_health(self, week):
         """출처 건강 검사 결과 (HYO-172) — 수집 PC가 얼린 `<주차>/source-health.json`. 실사용은 radar-snapshots의 주차 폴더,
-        개발 예시는 list.json 옆. 없거나 못 읽으면 None (목록 전체를 막지 않는다)."""
+        개발 예시는 list.json 옆. 없거나 못 읽으면 None (목록 전체를 막지 않는다).
+        은퇴한 출처(pool.yaml retired)의 줄은 뺀다 — 은퇴 전에 얼린 주(W47의 Reddit 12줄)를 다시 고장으로 보이지 않는다 (HYO-253)."""
         base = self.snapshot_repo if self.mode == "real" else self._list_root()
         try:
             f = json.load(open(os.path.join(base, week, SOURCE_HEALTH_FILE), encoding="utf-8"))
             if not isinstance(f, dict) or not isinstance(f.get("problems"), list):
                 return None
+            f = source_health.drop_retired(f)
             return {"week": f.get("week") or week, "line": f.get("line") or "", "checked": int(f.get("checked") or 0),
                     "problems": [{"key": p["key"], "kind": p["kind"], "name": p["name"], "url": p.get("url"),
                                   "reasons": [{"rule": r["rule"], "detail": r.get("detail") or ""} for r in p.get("reasons") or []],
