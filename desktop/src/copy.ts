@@ -370,7 +370,7 @@ export const COPY = {
     copied: '복사했어요',
     notInstalled: 'claude CLI가 설치돼 있지 않아요. 설치한 뒤 다시 확인해 주세요',
     installGuide: '설치 안내 열기',
-    installUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
+    installUrl: 'https://code.claude.com/docs/en/setup',
     notSubscription: '구독 로그인이 아니라서 연결로 보지 않아요 (API 과금 방지)',
     loadFailed: '엔진 상태를 읽지 못했어요'
   },
