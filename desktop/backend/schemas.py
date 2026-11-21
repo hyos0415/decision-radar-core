@@ -344,6 +344,86 @@ class DecisionDetail(Decision):
     experiments: list[ExperimentResult] = Field(default_factory=list, description="이 결정의 지난 실험, 최근 것 먼저")
 
 
+# ── 제안 정리 (HYO-247) — 추천은 표시일 뿐, status는 사람이 고른다 (R8). 앱은 ADR repo에 PR까지만 ──
+
+StatusChoice = Literal["adopted", "rejected", "hold", "superseded"]
+
+
+class ProposalExperiment(BaseModel):
+    """제안의 가장 최근 실험 한 줄 (스텁 흉내도 stub으로 표시해 보인다)."""
+    verdict: str
+    verdict_text: str
+    ok: bool
+    at: str
+    label: Optional[str] = None
+    stub: bool = False
+
+
+class ProposalRecommendation(BaseModel):
+    status: StatusChoice
+    reason: str = Field(description="코드 규칙이 이 추천을 낸 이유 — 모델이 아니다")
+
+
+class Proposal(BaseModel):
+    id: str
+    title: str
+    file: str
+    technology: Optional[str]
+    use: Optional[str]
+    date: Optional[str]
+    age_days: Optional[int] = Field(description="ADR 날짜에서 오늘까지 며칠 — 날짜를 못 읽으면 null")
+    affected: list[Affected]
+    last_experiment: Optional[ProposalExperiment] = Field(default=None, description="가장 최근 실험 (없으면 null)")
+    todo: Optional[str] = Field(default=None, description="남은 일 한 줄 — 코드로 읽히는 것만 (실험 안 해 봄 · 통과했는데 아직 안 올림 …). 없으면 null")
+    recommendation: Optional[ProposalRecommendation] = Field(default=None, description="추천 status + 이유. 없으면 null — 「추천 없음」(제안 유지)")
+
+
+class ProposalReplacement(BaseModel):
+    """대체됨을 고를 때 「대체한 결정」으로 고를 수 있는 ADR."""
+    id: str
+    title: str
+    status: Optional[str]
+
+
+class ProposalList(BaseModel):
+    items: list[Proposal]
+    replacements: list[ProposalReplacement]
+
+
+class StatusChange(BaseModel):
+    """사람이 고른 status 하나. 이유는 필수(한 줄), 대체됨은 대체한 결정 번호도 필수 — 비어 있으면 400."""
+    adr: str
+    status: StatusChoice
+    reason: str = Field(description="한 줄 이유 — ADR 제목 아래 메모와 PR 본문에 그대로 들어간다")
+    replaced_by: Optional[str] = Field(default=None, description="대체됨일 때만 — 대체한 결정 번호")
+
+
+class StatusPrRequest(BaseModel):
+    changes: list[StatusChange] = Field(min_length=1, description="한 번에 한 PR로 묶을 변경들")
+
+
+class StatusPrChange(BaseModel):
+    adr: str
+    title: str
+    from_status: str
+    status: StatusChoice
+    reason: str
+    replaced_by: Optional[str] = None
+    watch_removed: bool = Field(default=False, description="대체됨이라 재검토 조건의 watch: always를 뗐다")
+
+
+class StatusPrResult(BaseModel):
+    """status PR 결과 — 스텁 · 데모는 PR을 내지 않고 하려던 일만 돌려준다(stub: true, branch · pr_url null)."""
+    stub: bool
+    message: str
+    title: str
+    branch: Optional[str] = None
+    commit: Optional[str] = None
+    pr_number: Optional[int] = None
+    pr_url: Optional[str] = None
+    changes: list[StatusPrChange]
+
+
 # ── 실행 ──────────────────────────────────────────────────────────
 
 class RunDraft(BaseModel):

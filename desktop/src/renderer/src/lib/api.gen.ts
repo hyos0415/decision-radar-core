@@ -428,6 +428,40 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/decisions/proposals': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Proposals */
+    get: operations['proposals']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/decisions/status-pr': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /** Status Pr */
+    post: operations['statusPr']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/decisions/{adr_id}': {
     parameters: {
       query?: never
@@ -1674,6 +1708,90 @@ export interface components {
       /** Ok */
       ok: boolean
     }
+    /** Proposal */
+    Proposal: {
+      /** Id */
+      id: string
+      /** Title */
+      title: string
+      /** File */
+      file: string
+      /** Technology */
+      technology: string | null
+      /** Use */
+      use: string | null
+      /** Date */
+      date: string | null
+      /**
+       * Age Days
+       * @description ADR 날짜에서 오늘까지 며칠 — 날짜를 못 읽으면 null
+       */
+      age_days: number | null
+      /** Affected */
+      affected: components['schemas']['Affected'][]
+      /** @description 가장 최근 실험 (없으면 null) */
+      last_experiment?: components['schemas']['ProposalExperiment'] | null
+      /**
+       * Todo
+       * @description 남은 일 한 줄 — 코드로 읽히는 것만 (실험 안 해 봄 · 통과했는데 아직 안 올림 …). 없으면 null
+       */
+      todo?: string | null
+      /** @description 추천 status + 이유. 없으면 null — 「추천 없음」(제안 유지) */
+      recommendation?: components['schemas']['ProposalRecommendation'] | null
+    }
+    /**
+     * ProposalExperiment
+     * @description 제안의 가장 최근 실험 한 줄 (스텁 흉내도 stub으로 표시해 보인다).
+     */
+    ProposalExperiment: {
+      /** Verdict */
+      verdict: string
+      /** Verdict Text */
+      verdict_text: string
+      /** Ok */
+      ok: boolean
+      /** At */
+      at: string
+      /** Label */
+      label?: string | null
+      /**
+       * Stub
+       * @default false
+       */
+      stub: boolean
+    }
+    /** ProposalList */
+    ProposalList: {
+      /** Items */
+      items: components['schemas']['Proposal'][]
+      /** Replacements */
+      replacements: components['schemas']['ProposalReplacement'][]
+    }
+    /** ProposalRecommendation */
+    ProposalRecommendation: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'adopted' | 'rejected' | 'hold' | 'superseded'
+      /**
+       * Reason
+       * @description 코드 규칙이 이 추천을 낸 이유 — 모델이 아니다
+       */
+      reason: string
+    }
+    /**
+     * ProposalReplacement
+     * @description 대체됨을 고를 때 「대체한 결정」으로 고를 수 있는 ADR.
+     */
+    ProposalReplacement: {
+      /** Id */
+      id: string
+      /** Title */
+      title: string
+      /** Status */
+      status: string | null
+    }
     /**
      * RealInfo
      * @description 실사용 모드 (RADAR_APP_MODE=real, HYO-99) — 실제 ADR repo에 쓰고 승인은 main에 push한다.
@@ -1987,6 +2105,83 @@ export interface components {
        * @description 사람이 읽는 근거 한 줄
        */
       detail: string
+    }
+    /**
+     * StatusChange
+     * @description 사람이 고른 status 하나. 이유는 필수(한 줄), 대체됨은 대체한 결정 번호도 필수 — 비어 있으면 400.
+     */
+    StatusChange: {
+      /** Adr */
+      adr: string
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'adopted' | 'rejected' | 'hold' | 'superseded'
+      /**
+       * Reason
+       * @description 한 줄 이유 — ADR 제목 아래 메모와 PR 본문에 그대로 들어간다
+       */
+      reason: string
+      /**
+       * Replaced By
+       * @description 대체됨일 때만 — 대체한 결정 번호
+       */
+      replaced_by?: string | null
+    }
+    /** StatusPrChange */
+    StatusPrChange: {
+      /** Adr */
+      adr: string
+      /** Title */
+      title: string
+      /** From Status */
+      from_status: string
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: 'adopted' | 'rejected' | 'hold' | 'superseded'
+      /** Reason */
+      reason: string
+      /** Replaced By */
+      replaced_by?: string | null
+      /**
+       * Watch Removed
+       * @description 대체됨이라 재검토 조건의 watch: always를 뗐다
+       * @default false
+       */
+      watch_removed: boolean
+    }
+    /** StatusPrRequest */
+    StatusPrRequest: {
+      /**
+       * Changes
+       * @description 한 번에 한 PR로 묶을 변경들
+       */
+      changes: components['schemas']['StatusChange'][]
+    }
+    /**
+     * StatusPrResult
+     * @description status PR 결과 — 스텁 · 데모는 PR을 내지 않고 하려던 일만 돌려준다(stub: true, branch · pr_url null).
+     */
+    StatusPrResult: {
+      /** Stub */
+      stub: boolean
+      /** Message */
+      message: string
+      /** Title */
+      title: string
+      /** Branch */
+      branch?: string | null
+      /** Commit */
+      commit?: string | null
+      /** Pr Number */
+      pr_number?: number | null
+      /** Pr Url */
+      pr_url?: string | null
+      /** Changes */
+      changes: components['schemas']['StatusPrChange'][]
     }
     /** Target */
     Target: {
@@ -4252,6 +4447,149 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  proposals: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProposalList']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  statusPr: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['StatusPrRequest']
+      }
+    }
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['StatusPrResult']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
         }
       }
       /** @description 서비스 오류 — detail 한 줄 */

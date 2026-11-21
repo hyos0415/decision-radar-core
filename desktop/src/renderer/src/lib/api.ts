@@ -44,6 +44,10 @@ export type RevisitSummary = S['RevisitSummary']
 export type Decision = S['Decision']
 export type DecisionDetail = S['DecisionDetail']
 export type ExperimentPlan = S['ExperimentPlan']
+export type Proposal = S['Proposal']
+export type ProposalList = S['ProposalList']
+export type StatusChange = S['StatusChange']
+export type StatusPrResult = S['StatusPrResult']
 export type ExperimentResult = S['ExperimentResult']
 
 export type RunResult = S['RunResult']
@@ -173,6 +177,11 @@ export const api = {
   decisions: () => unwrap(client.GET('/decisions')).then((r) => r.items),
   decision: (id: string) =>
     unwrap(client.GET('/decisions/{adr_id}', { params: { path: { adr_id: id } } })),
+  /** 제안(proposed) 정리 (HYO-247) — 제안마다 지난 실험 · 남은 일 · 추천 status(코드 규칙, 표시일 뿐) */
+  proposals: () => unwrap(client.GET('/decisions/proposals')),
+  /** 사람이 고른 status들을 ADR repo PR 하나로 (HYO-247). 스텁은 PR 없이 stub: true. 검사 실패 · 이미 정리됨은 409 */
+  statusPr: (changes: StatusChange[]) =>
+    unwrap(client.POST('/decisions/status-pr', { body: { changes } })),
   runs: () => unwrap(client.GET('/runs')).then((r) => r.items),
   /** 지난 알림, 최근 것 먼저 — 행동 로그를 읽기만 한다 */
   notifications: (limit = 100) =>

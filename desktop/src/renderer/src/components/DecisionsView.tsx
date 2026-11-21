@@ -5,6 +5,7 @@ import { cn } from '@renderer/lib/utils'
 import { dateOnly, resultLabel, revisitParts, statusLabel } from '@renderer/lib/format'
 import { adrStatusKey, resultKey, type StatusKey } from '@renderer/lib/status'
 import { Markdown } from './Markdown'
+import { ProposalsView } from './ProposalsView'
 import { PageHeader, Status } from './Status'
 import { Button } from './ui/button'
 import { COPY } from '../../../copy'
@@ -338,7 +339,9 @@ export function DecisionsView({
           </label>
         </div>
       </PageHeader>
-      {err && !items ? (
+      {status === 'proposed' ? (
+        <ProposalsView onSelect={onSelect} refreshKey={refreshKey} />
+      ) : err && !items ? (
         <div className="empty-state">{err}</div>
       ) : !items ? (
         <div className="empty-state">{COPY.term.loading}</div>
