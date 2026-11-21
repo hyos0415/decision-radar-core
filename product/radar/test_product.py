@@ -178,6 +178,29 @@ with tempfile.TemporaryDirectory() as td:
     check("R16 표 읽기: 의존성 절만 · 외부 모델 절은 안 본다 · CLAUDE.md가 없는 repo는 빈 목록",
           dmap == {"a": [{"names": ["fastapi", "uvicorn"], "components": ["api"]}, {"names": ["langfuse"], "components": ["obs", "eval"]}],
                    "b": [{"names": ["FastAPI"], "components": ["desktop"]}, {"names": ["PyYAML"], "components": ["skill", "product"]}], "gone": []}, dmap)
+    # HYO-218: 거르기에는 스택 절의 두 표(+ manifest)만 싣는다 — 소개 · 명령 · 병목은 뺀다. 표가 없는 repo는 전체를 싣고 그렇다고 적는다
+    from common.core import Ctx  # noqa: E402
+    noise = "# 소개\n\nNOISE-INTRO 이 저장소는 ...\n\n## 명령\n\nNOISE-CMD pytest\n\n"
+    for name in ("a", "b"):
+        p = os.path.join(td, name, "CLAUDE.md")
+        body = open(p, encoding="utf-8").read()
+        open(p, "w", encoding="utf-8").write(noise + body + "\n### 알려진 병목\n\nNOISE-BOTTLENECK 느리다\n\n## 결정 대기\n\nNOISE-PENDING\n")
+    open(os.path.join(td, "a", "requirements.txt"), "w", encoding="utf-8").write("fastapi==1\n")
+    os.makedirs(os.path.join(td, "c"), exist_ok=True)
+    open(os.path.join(td, "c", "CLAUDE.md"), "w", encoding="utf-8").write("# c\n\nNOISE-NOTABLE 표 없는 repo\n")
+    os.makedirs(os.path.join(td, "d"), exist_ok=True)
+    json.dump([{"repo": r, "path": os.path.join(td, r)} for r in ("a", "b", "c", "d")], open(os.path.join(td, "radar-targets.json"), "w", encoding="utf-8"))
+    sc = Ctx.from_env({"RADAR_ADR_DIR": os.path.join(td, "docs", "adr"), "RADAR_TARGETS": os.path.join(td, "radar-targets.json")})
+    st, full = detect_ops.read_stack(sc), detect_ops.read_stack(sc, full=True)
+    sa, sb = st.split("## repo: b")[0], st.split("## repo: b")[1].split("## repo: c")[0]
+    check("HYO-218 거르기 스택: 표가 있는 repo는 두 표 + manifest만 — 소개 · 명령 · 병목 · 결정 대기는 없다",
+          "| fastapi · uvicorn | api (서버) |" in sa and "| Langfuse Cloud | cloud |" in sa and "fastapi==1" in sa and "#### 외부 모델·서비스" in sa
+          and "| PyYAML | skill · product |" in sb and not any(w in st for w in ("NOISE-INTRO", "NOISE-CMD", "NOISE-BOTTLENECK", "NOISE-PENDING")), st)
+    check("HYO-218 거르기 스택: 표 없는 repo는 CLAUDE.md 전체 + 그렇다는 표시, CLAUDE.md도 없는 repo는 예전 문구",
+          "NOISE-NOTABLE" in st and "발췌 못 함" in st and "### CLAUDE.md\n(없음" in st.split("## repo: d")[1], st)
+    check("HYO-218 거르기 스택: full=True는 예전처럼 전부 · 줄인 쪽이 더 짧다 · repo 순서·이름은 그대로",
+          all(w in full for w in ("NOISE-INTRO", "NOISE-BOTTLENECK", "NOISE-PENDING")) and len(st) < len(full)
+          and [ln for ln in st.split("\n") if ln.startswith("## repo:")] == [ln for ln in full.split("\n") if ln.startswith("## repo:")], (len(st), len(full)))
     A = lambda *xs: [{"repo": r, "component": c} for r, c in xs]   # noqa: E731
     cands = [{"technology": "FastAPI", "dependency": True, "affected": A(("a", "backend")), "source_urls": ["u1"]},       # 지어낸 component · 빠뜨린 repo
              {"technology": "Langfuse", "dependency": True, "affected": A(("a", "eval"), ("a", "obs")), "source_urls": ["u2"]},  # 순서만 다름 → 그대로
