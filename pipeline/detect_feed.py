@@ -247,6 +247,8 @@ def funnel(manifest, lane_a, chosen, slots=None, alarm_info=None, interest=None)
     f = {"snapshot": manifest.get("snapshot"), "gate_model": g.get("model"), "items": c.get("items"), "lane_a": c.get("lane_a"),
          "gate_status": statuses, "gate_counts": policy.gate_counts(own), "kept": g.get("total_kept"), "cap": g.get("label"),
          "to_detect": len(chosen)}
+    if manifest.get("stale_entries"):  # 관문 전에 뺀 한 달 넘은 changelog 블록 (HYO-254)
+        f["stale"] = len(manifest["stale_entries"])
     net = [e for e in lane_a if e.get("alarm")]
     if net or alarm_info:
         f["alarm"] = {"net": len(net), "kept": sum(1 for e in net if (e.get("gate") or {}).get("keep")),
@@ -275,7 +277,8 @@ def funnel_line(f):
     if gc:
         kept += (f" (모르는 기술 {gc['unknown']} · 분류 불가 {gc['unresolved']} · 팀원 스택 {gc['other_stack']}"
                  + (f" · 스택에서 뺌 {gc['retired']}" if gc.get("retired") else "") + (f" · 오류 {gc['error']}" if gc.get("error") else "") + ")")
-    line = f"수집 {f.get('items')} → 레인 A {f.get('lane_a')} → {kept} → detect 입력 {f.get('to_detect')}{cap}"
+    stale = f" (한 달 넘은 changelog 블록 뺌 {f['stale']})" if f.get("stale") else ""
+    line = f"수집 {f.get('items')}{stale} → 레인 A {f.get('lane_a')} → {kept} → detect 입력 {f.get('to_detect')}{cap}"
     if f.get("slots"):
         s = f["slots"]
         line += (f" · 자리 질의 후보 {s['candidates']} → 출시 {s['releases']} → 목록 {s['listed']} (detect {s['to_detect']}"

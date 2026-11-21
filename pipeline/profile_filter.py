@@ -20,12 +20,13 @@ from .interest_profile import ProfileError, load_profile
 REPO = Path(__file__).resolve().parents[1]
 
 
-def read_items(path):
-    """스냅숏 항목. changelog 페이지 diff는 날짜 블록마다 쪼갠다 (HYO-168 — 얼린 파일은 그대로, detect_feed도 이 함수로 읽는다)."""
+def read_items(path, stale=None):
+    """스냅숏 항목. changelog 페이지 diff는 날짜 블록마다 쪼갠다 (HYO-168 — 얼린 파일은 그대로, detect_feed도 이 함수로 읽는다).
+    한 달 넘은 날짜 블록은 뺀다 (HYO-254) — stale에 목록을 주면 뺀 블록을 담는다."""
     p = Path(path)
     if p.is_dir():
         p = p / "items.jsonl"
-    return page_entries.expand([json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()])
+    return page_entries.expand([json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()], stale)
 
 
 def load_stack(targets_path=None, adr_dir=None):
@@ -137,7 +138,8 @@ def cmd_run(a):
         except Exception as e:  # noqa: BLE001 — 스택을 못 읽어도 레인 분리·순위는 돈다 (표시만 빠진다)
             stack = {"terms": [], "sources": {"error": f"{type(e).__name__}: {e}"}}
     from . import union  # 합집합(HYO-167 D6) — 스킬만 잡은 항목도 같은 관문으로. 꺼져 있으면 빈 목록
-    items = read_items(a.snapshot) + union.extra_items(a.out)
+    stale = []
+    items = read_items(a.snapshot, stale) + union.extra_items(a.out)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     gate = backend = None
@@ -164,7 +166,8 @@ def cmd_run(a):
                             "NOT_PENALTY": keyword_match.NOT_PENALTY, "EXCLUDE_PENALTY": keyword_match.EXCLUDE_PENALTY},
                 "lane_a_gate": ({"model": a.gate, "tiers": str(a.tiers), **res["gate_summary"], "calls": backend.log.totals(),
                                  "other_stack": getattr(gate, "other_info", None), "versions": getattr(gate, "version_info", None)}
-                                if gate is not None else "not-implemented (--gate로 켠다: pipeline.importance)")}
+                                if gate is not None else "not-implemented (--gate로 켠다: pipeline.importance)"),
+                "stale_entries": [{"id": e["id"], "title": e.get("title"), "age_days": page_entries.stale_age(e)} for e in stale]}  # HYO-254 — 요약 줄에 건수
     write_json(out / "run.json", manifest)
     write_json(out / "profile.resolved.json", profile)
     c = res["counts"]
@@ -174,7 +177,7 @@ def cmd_run(a):
         from .detect_feed import funnel_line
         s = res["gate_summary"]
         print(funnel_line({"items": c["items"], "lane_a": c["lane_a"], "kept": s["total_kept"], "cap": s["label"],
-                           "gate_counts": s["status_counts"], "to_detect": len(s["shown"])}))
+                           "gate_counts": s["status_counts"], "to_detect": len(s["shown"]), "stale": len(stale)}))
         for x in s.get("newer_line_eol") or []:      # 판정이 아니라 알림 (HYO-148) — 우리 줄도 지원 밖일 수 있다
             print(f"  알림: {x['technology']} 우리 {', '.join(x['ours'])} < 지원 종료된 {x['announced']} 줄 — 우리 줄도 지원 밖일 수 있다 (확인 필요)")
     print(f"-> {out}")
