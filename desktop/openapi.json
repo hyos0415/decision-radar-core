@@ -2079,6 +2079,162 @@
         }
       }
     },
+    "/decisions/proposals": {
+      "get": {
+        "summary": "Proposals",
+        "operationId": "proposals",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/decisions/status-pr": {
+      "post": {
+        "summary": "Status Pr",
+        "operationId": "statusPr",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusPrRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusPrResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/decisions/{adr_id}": {
       "get": {
         "summary": "Decision",
@@ -5479,6 +5635,245 @@
         ],
         "title": "Ok"
       },
+      "Proposal": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "technology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technology"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days",
+            "description": "ADR 날짜에서 오늘까지 며칠 — 날짜를 못 읽으면 null"
+          },
+          "affected": {
+            "items": {
+              "$ref": "#/components/schemas/Affected"
+            },
+            "type": "array",
+            "title": "Affected"
+          },
+          "last_experiment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalExperiment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "가장 최근 실험 (없으면 null)"
+          },
+          "todo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Todo",
+            "description": "남은 일 한 줄 — 코드로 읽히는 것만 (실험 안 해 봄 · 통과했는데 아직 안 올림 …). 없으면 null"
+          },
+          "recommendation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProposalRecommendation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "추천 status + 이유. 없으면 null — 「추천 없음」(제안 유지)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "file",
+          "technology",
+          "use",
+          "date",
+          "age_days",
+          "affected"
+        ],
+        "title": "Proposal"
+      },
+      "ProposalExperiment": {
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "title": "Verdict"
+          },
+          "verdict_text": {
+            "type": "string",
+            "title": "Verdict Text"
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "stub": {
+            "type": "boolean",
+            "title": "Stub",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "verdict",
+          "verdict_text",
+          "ok",
+          "at"
+        ],
+        "title": "ProposalExperiment",
+        "description": "제안의 가장 최근 실험 한 줄 (스텁 흉내도 stub으로 표시해 보인다)."
+      },
+      "ProposalList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Proposal"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "replacements": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalReplacement"
+            },
+            "type": "array",
+            "title": "Replacements"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "replacements"
+        ],
+        "title": "ProposalList"
+      },
+      "ProposalRecommendation": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "rejected",
+              "hold",
+              "superseded"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "코드 규칙이 이 추천을 낸 이유 — 모델이 아니다"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "ProposalRecommendation"
+      },
+      "ProposalReplacement": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "status"
+        ],
+        "title": "ProposalReplacement",
+        "description": "대체됨을 고를 때 「대체한 결정」으로 고를 수 있는 ADR."
+      },
       "RealInfo": {
         "properties": {
           "adr_repo": {
@@ -6205,6 +6600,199 @@
           "detail"
         ],
         "title": "SourceHealthReason"
+      },
+      "StatusChange": {
+        "properties": {
+          "adr": {
+            "type": "string",
+            "title": "Adr"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "rejected",
+              "hold",
+              "superseded"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "한 줄 이유 — ADR 제목 아래 메모와 PR 본문에 그대로 들어간다"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By",
+            "description": "대체됨일 때만 — 대체한 결정 번호"
+          }
+        },
+        "type": "object",
+        "required": [
+          "adr",
+          "status",
+          "reason"
+        ],
+        "title": "StatusChange",
+        "description": "사람이 고른 status 하나. 이유는 필수(한 줄), 대체됨은 대체한 결정 번호도 필수 — 비어 있으면 400."
+      },
+      "StatusPrChange": {
+        "properties": {
+          "adr": {
+            "type": "string",
+            "title": "Adr"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "from_status": {
+            "type": "string",
+            "title": "From Status"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "rejected",
+              "hold",
+              "superseded"
+            ],
+            "title": "Status"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "replaced_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced By"
+          },
+          "watch_removed": {
+            "type": "boolean",
+            "title": "Watch Removed",
+            "description": "대체됨이라 재검토 조건의 watch: always를 뗐다",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "adr",
+          "title",
+          "from_status",
+          "status",
+          "reason"
+        ],
+        "title": "StatusPrChange"
+      },
+      "StatusPrRequest": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/StatusChange"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Changes",
+            "description": "한 번에 한 PR로 묶을 변경들"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes"
+        ],
+        "title": "StatusPrRequest"
+      },
+      "StatusPrResult": {
+        "properties": {
+          "stub": {
+            "type": "boolean",
+            "title": "Stub"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "pr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Number"
+          },
+          "pr_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Url"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/StatusPrChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stub",
+          "message",
+          "title",
+          "changes"
+        ],
+        "title": "StatusPrResult",
+        "description": "status PR 결과 — 스텁 · 데모는 PR을 내지 않고 하려던 일만 돌려준다(stub: true, branch · pr_url null)."
       },
       "Target": {
         "properties": {

@@ -271,26 +271,77 @@ class GitExporter(Exporter):
                     raise ExportRefused(f"검토 브랜치에는 새 ADR 파일만: {rel}")
                 if self._git("cat-file", "-e", f"{base}:{rel}", ok=None).returncode == 0:  # MUT:branch_new_only
                     raise ExportRefused(f"원격 main에 이미 있는 ADR 파일이다: {rel}")
-            if self._git("ls-remote", "--exit-code", "--heads", self.remote, branch, ok=None).returncode == 0:
-                return {"state": "blocked", "reason": "branch_exists", "branch": branch}
-            idx = os.path.join(self._out("rev-parse", "--absolute-git-dir"), f"radar-branch-{os.getpid()}.index")
-            env = {"GIT_INDEX_FILE": idx}
-            try:
-                self._git("read-tree", base, env=env)
-                for rel in paths:
-                    blob = self._out("hash-object", "-w", "--", rel)
-                    self._git("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", env=env)
-                tree = self._git("write-tree", env=env).stdout.strip()
-            finally:
-                if os.path.exists(idx):
-                    os.remove(idx)
-            sha = self._out("commit-tree", tree, "-p", base, "-m", message)
-            p = self._git("push", self.remote, f"{sha}:refs/heads/{branch}", ok=None)
-            if p.returncode:
-                return {"state": "blocked", "reason": "push_failed", "detail": (p.stderr or p.stdout).strip()[:300]}
-            return {"state": "pushed", "commit": sha, "branch": branch, "base": base, "paths": paths}
+            blobs = {rel: self._out("hash-object", "-w", "--", rel) for rel in paths}
+            return self._push_commit(base, blobs, branch, message)
         except ExportRefused as e:
             return {"state": "blocked", "reason": "refused", "detail": str(e)}
+
+    def remote_texts(self, rels):
+        """origin/main에 있는 파일들의 글({상대 경로: 글 | None(없음)}) — fetch한 뒤 object에서 바로 읽는다 (작업 사본 무변경, status 정리 PR의 바탕, HYO-247)."""
+        if self.dry_run:  # MUT:dry_run_remote_texts
+            raise ExportRefused("dry-run·eval에서는 git을 부르지 않는다: git fetch")
+        f = self._git("fetch", self.remote, ok=None)
+        if f.returncode:
+            raise ExportRefused(f"fetch 실패: {f.stderr.strip()[:200]}")
+        base = f"{self.remote}/{self.branch}"
+        out = {}
+        for rel in rels:
+            p = self._git("show", f"{base}:{rel}", ok=None)
+            out[rel] = p.stdout if p.returncode == 0 else None
+        return out
+
+    def push_edits(self, texts, branch, message):
+        """이미 origin/main에 있는 ADR 파일들의 **고친 글**({상대 경로: 글})을 origin/main 위의 커밋 1개로 만들어 `branch`에 push한다 —
+        status 정리 PR용 (HYO-247). `push_branch`와 같이 작업 사본·HEAD·스테이징은 건드리지 않고(글은 object로 바로 쓴다) main으로는 내지 않는다.
+        새 파일은 안 된다(수정만) · 허용 목록은 ADR 파일뿐. {"state": "pushed", "commit", "branch"} 또는 blocked."""
+        if self.dry_run:  # MUT:dry_run_edits
+            return {"state": "skipped", "reason": "dry_run"}
+        try:
+            if not branch or branch in (self.branch, "HEAD") or branch.startswith(("-", "refs/")):  # MUT:edits_branch_not_main
+                raise ExportRefused(f"브랜치 이름이 아니다: {branch!r}")
+            if not texts:
+                raise ExportRefused("고칠 파일이 없다")
+            f = self._git("fetch", self.remote, ok=None)
+            if f.returncode:
+                return {"state": "blocked", "reason": "fetch_failed", "detail": f.stderr.strip()[:200]}
+            base = self._out("rev-parse", f"{self.remote}/{self.branch}")
+            blobs = {}
+            for rel, text in texts.items():
+                if not ALLOW_ADR.match(rel):  # MUT:edits_allowlist
+                    raise ExportRefused(f"ADR 파일만: {rel}")
+                if self._git("cat-file", "-e", f"{base}:{rel}", ok=None).returncode:  # MUT:edits_existing_only
+                    raise ExportRefused(f"원격 main에 없는 ADR 파일이다 (수정만 한다): {rel}")
+                tmp = os.path.join(self._out("rev-parse", "--absolute-git-dir"), f"radar-edit-{os.getpid()}.txt")
+                try:
+                    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+                        fh.write(text)
+                    blobs[rel] = self._out("hash-object", "-w", "--no-filters", "--", tmp)
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+            return self._push_commit(base, blobs, branch, message)
+        except ExportRefused as e:
+            return {"state": "blocked", "reason": "refused", "detail": str(e)}
+
+    def _push_commit(self, base, blobs, branch, message):
+        """base 트리에 blobs({경로: object})를 얹은 커밋 1개를 `branch`로 push한다 (임시 index — 작업 사본 무변경). 이미 있는 브랜치는 덮지 않는다."""
+        if self._git("ls-remote", "--exit-code", "--heads", self.remote, branch, ok=None).returncode == 0:
+            return {"state": "blocked", "reason": "branch_exists", "branch": branch}
+        idx = os.path.join(self._out("rev-parse", "--absolute-git-dir"), f"radar-branch-{os.getpid()}.index")
+        env = {"GIT_INDEX_FILE": idx}
+        try:
+            self._git("read-tree", base, env=env)
+            for rel, blob in blobs.items():
+                self._git("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", env=env)
+            tree = self._git("write-tree", env=env).stdout.strip()
+        finally:
+            if os.path.exists(idx):
+                os.remove(idx)
+        sha = self._out("commit-tree", tree, "-p", base, "-m", message)
+        p = self._git("push", self.remote, f"{sha}:refs/heads/{branch}", ok=None)
+        if p.returncode:
+            return {"state": "blocked", "reason": "push_failed", "detail": (p.stderr or p.stdout).strip()[:300]}
+        return {"state": "pushed", "commit": sha, "branch": branch, "base": base, "paths": list(blobs)}
 
     # ── 기록 커밋 (사용자 10/26) ─────────────────────────────────────
     def publish_record(self, paths, message, *, only_record):

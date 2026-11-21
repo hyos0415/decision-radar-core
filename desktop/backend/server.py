@@ -160,6 +160,15 @@ def create_app(svc: RadarService = None, scheduler_on: bool = False, jobs: Jobs 
     def decisions():
         return {"items": svc.decisions()}
 
+    # 제안 정리 (HYO-247) — 고정 경로라 {adr_id}보다 먼저 둔다. 추천은 표시일 뿐이고 status는 사람이 골라 PR로 (R8)
+    @app.get("/decisions/proposals", response_model=S.ProposalList, operation_id="proposals")
+    def proposals():
+        return svc.proposals()
+
+    @app.post("/decisions/status-pr", response_model=S.StatusPrResult, operation_id="statusPr")
+    def status_pr(req: S.StatusPrRequest):
+        return svc.status_pr([c.model_dump() for c in req.changes])
+
     @app.get("/decisions/{adr_id}", response_model=S.DecisionDetail, operation_id="decision")
     def decision(adr_id: str):
         return svc.decision(adr_id)

@@ -155,6 +155,43 @@ export const COPY = {
     revisitConditions: '재검토 조건',
     noConditions: '등록된 조건이 없어요',
     statusNote: '상태는 ADR 파일에서 직접 바꿔요',
+    // 제안 정리 (HYO-247) — 추천은 표시일 뿐이고 status는 사람이 골라요. 앱은 ADR repo에 PR까지만 내요
+    proposals: {
+      intro:
+        '제안으로 남은 결정을 정리해요. 추천은 코드 규칙이 낸 표시일 뿐이고, 상태는 직접 골라요',
+      empty: '정리할 제안이 없어요',
+      loadFailed: (msg: string) => `제안을 불러오지 못했어요 — ${msg}`,
+      age: (n: number) => (n === 0 ? '오늘' : `${n}일째`),
+      noAge: '날짜 없음',
+      lastExperiment: '지난 실험',
+      noExperiment: '실험 기록 없음',
+      stub: '스텁',
+      todo: '남은 일',
+      noTodo: '남은 일 없어요',
+      recommend: '추천',
+      noRecommend: '추천 없음 — 제안으로 둬요',
+      pick: '선택',
+      statusLabel: {
+        adopted: '채택',
+        rejected: '기각',
+        hold: '보류',
+        superseded: '대체됨'
+      } as Record<string, string>,
+      statusPlaceholder: '상태 고르기',
+      reasonPlaceholder: '이유 한 줄 — ADR 제목 아래 메모와 PR에 그대로 들어가요',
+      replacedPlaceholder: '대체한 결정 고르기',
+      open: '상세 열기',
+      selected: (n: number) => `${n}건 선택`,
+      none: '고른 제안이 없어요',
+      missing: '상태와 이유(대체됨은 대체한 결정도)를 모두 채워 주세요',
+      make: 'status PR 만들기',
+      making: 'PR 만드는 중…',
+      note: '한 번 누르면 브랜치 하나와 PR 하나로 묶여요 — merge가 곧 결정이에요',
+      failed: (msg: string) => `PR을 만들지 못했어요 — ${msg}`,
+      stubResult: '스텁이라 PR을 내지 않았어요 — 하려던 일이에요',
+      openPr: (n: number) => `PR #${n} 열기`,
+      watchRemoved: 'watch: always를 뗐어요'
+    },
     // 실험해 보기 (HYO-116) — 승인한 결정을 격리된 사본에서 레시피로. 결정은 사람이다
     experiment: {
       title: '실험',
