@@ -285,6 +285,54 @@ html.platform-darwin .sidebar-header {
   font-size: 11px;
 }
 
+/* ── 실행 엔진 · Claude 구독 연결 (HYO-139) — run-menu 패널을 넓혀 쓴다 ─ */
+.engine-panel {
+  width: 300px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+}
+.engine-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.engine-line,
+.engine-note {
+  margin: 0;
+  line-height: 18px;
+}
+.engine-note {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 16px;
+}
+.engine-link {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+.engine-command {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.engine-command code {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: var(--radius-tag);
+  background: var(--accent);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* ── 지난 알림 (HYO-113) — 사이드바 벨 · 메인 영역 왼쪽에 겹치는 패널 ─ */
 .sidebar-bell {
   flex: 0 0 auto;

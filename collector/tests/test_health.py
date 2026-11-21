@@ -222,6 +222,35 @@ def test_alert_cli_without_key_skips(tmp=None):
             health.env_value = orig
 
 
+def test_retired_source_lines_dropped():
+    """HYO-253: 은퇴한 출처(pool.yaml retired)의 줄은 고장으로 알리지 않는다 — 이름 · 실패 키 · retired.hosts 주소로 알아본다.
+    W47을 얼릴 때(Reddit 은퇴 전) Reddit 실패 12줄이 남아 앱에 「출처 고장 12」가 떴다."""
+    rss = "https://www.reddit.com/r/LocalLLaMA/search.rss?q=flair%3A%22News%22"
+    doc = {"week": "2026-W47", "checked": 14, "line": "출처 고장 3 — www.reddit.com, reddit, google-gemini", "problems": [
+        {"key": f"url:{rss}", "kind": "url", "name": "www.reddit.com", "url": rss, "reasons": [{"rule": "failed"}], "streak": 1},
+        {"key": "url:reddit:r/LocalLLaMA:flair:News", "kind": "url", "name": "reddit", "url": "reddit:r/LocalLLaMA:flair:News",
+         "reasons": [{"rule": "failed"}], "streak": 1},
+        {"key": f"page:{GEM}", "kind": "page", "name": "google-gemini", "url": GEM, "reasons": [{"rule": "half"}], "streak": 1}]}
+    retired = {"reddit": {"since": "2026-11-17", "hosts": ["www.reddit.com"]}}
+    out = health.drop_retired(doc, retired)
+    assert [p["name"] for p in out["problems"]] == ["google-gemini"] and out["retired_hidden"] == 2, out
+    assert out["line"] == "출처 고장 1 — google-gemini" and doc["problems"][0]["name"] == "www.reddit.com", out   # 원본은 그대로
+    only = {**doc, "problems": doc["problems"][:2]}
+    assert health.drop_retired(only, retired)["line"] == "출처 이상 없음 (14곳)"
+    assert health.drop_retired(doc, {}) is doc   # 은퇴한 출처가 없으면 손대지 않는다
+    # 실제 pool.yaml — reddit이 은퇴했고 주소가 적혀 있다
+    assert health.retired_sources()["reddit"]["hosts"] == ["www.reddit.com"]
+    # 검사(check)도 같은 규칙 — 은퇴한 출처를 직접 돌린 주에도 실패로 알리지 않는다
+    cur = wk("2026-W47", [prow(GEM, 47400)], non_200=[{"url": PYPI, "status": 404}, {"url": rss, "status": 404}])
+    got = health.check(healthy(), cur, {}, {f"url:{PYPI}": "매주 404"})
+    assert got["problems"] == [] and got["retired_hidden"] == 1, got
+    snaps = Path(os.environ.get("RADAR_SNAPSHOT_REPO") or REPO.parent / "radar-snapshots")
+    w47 = snaps / "2026-W47" / "source-health.json"
+    if w47.exists():   # 실제로 얼린 W47 — Reddit 12줄뿐이었다
+        frozen = json.loads(w47.read_text(encoding="utf-8"))
+        assert health.drop_retired(frozen)["problems"] == [], frozen["line"]
+
+
 def test_real_frozen_weeks_regression():
     """옆에 radar-snapshots가 있으면 — W42~W44는 조용하고 W45는 Gemini 한 건(pypi python은 예외).
     W46은 문서 주소 이동 4건(HYO-175~178)만 — security 0건(HYO-179)은 빠져야 한다.

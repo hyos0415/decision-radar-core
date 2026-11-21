@@ -19,6 +19,7 @@ import { cn } from '@renderer/lib/utils'
 import { shortcutText, timeOnly } from '@renderer/lib/format'
 import type { RadarInfo, ThemeSource } from '../../../shared'
 import { COPY } from '../../../copy'
+import { EngineStatus } from './EngineStatus'
 
 export type View = 'inbox' | 'weekList' | 'decisions' | 'topics' | 'runs'
 
@@ -302,6 +303,7 @@ export function Sidebar({
             />
           )}
         </div>
+        <EngineStatus />
         <ThemeSwitch />
         {info && !info.shortcutOk && (
           <div className="sidebar-environment">{COPY.sidebar.shortcutFailed}</div>

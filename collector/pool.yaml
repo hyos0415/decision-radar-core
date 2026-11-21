@@ -10,6 +10,7 @@ reddit:
     since: 2026-11-17
     why: "Reddit이 RSS를 끝냈다 — www.reddit.com의 모든 .rss가 404 (11/17 19:08 UTC쯤부터, 외부 보고). 공식 Data API는 승인제"
     issue: HYO-189
+    hosts: [www.reddit.com]   # 건강 검사 · 앱이 지난 결과에서 이 출처의 실패 줄을 알아보는 주소 (HYO-253 — 수집 기준은 안 바뀐다)
   min_interval_s: 61          # 8초면 429, 60초면 통과 (probe 2026-10-02)
   limit: 100
   subreddits:

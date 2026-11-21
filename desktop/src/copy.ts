@@ -155,6 +155,43 @@ export const COPY = {
     revisitConditions: '재검토 조건',
     noConditions: '등록된 조건이 없어요',
     statusNote: '상태는 ADR 파일에서 직접 바꿔요',
+    // 제안 정리 (HYO-247) — 추천은 표시일 뿐이고 status는 사람이 골라요. 앱은 ADR repo에 PR까지만 내요
+    proposals: {
+      intro:
+        '제안으로 남은 결정을 정리해요. 추천은 코드 규칙이 낸 표시일 뿐이고, 상태는 직접 골라요',
+      empty: '정리할 제안이 없어요',
+      loadFailed: (msg: string) => `제안을 불러오지 못했어요 — ${msg}`,
+      age: (n: number) => (n === 0 ? '오늘' : `${n}일째`),
+      noAge: '날짜 없음',
+      lastExperiment: '지난 실험',
+      noExperiment: '실험 기록 없음',
+      stub: '스텁',
+      todo: '남은 일',
+      noTodo: '남은 일 없어요',
+      recommend: '추천',
+      noRecommend: '추천 없음 — 제안으로 둬요',
+      pick: '선택',
+      statusLabel: {
+        adopted: '채택',
+        rejected: '기각',
+        hold: '보류',
+        superseded: '대체됨'
+      } as Record<string, string>,
+      statusPlaceholder: '상태 고르기',
+      reasonPlaceholder: '이유 한 줄 — ADR 제목 아래 메모와 PR에 그대로 들어가요',
+      replacedPlaceholder: '대체한 결정 고르기',
+      open: '상세 열기',
+      selected: (n: number) => `${n}건 선택`,
+      none: '고른 제안이 없어요',
+      missing: '상태와 이유(대체됨은 대체한 결정도)를 모두 채워 주세요',
+      make: 'status PR 만들기',
+      making: 'PR 만드는 중…',
+      note: '한 번 누르면 브랜치 하나와 PR 하나로 묶여요 — merge가 곧 결정이에요',
+      failed: (msg: string) => `PR을 만들지 못했어요 — ${msg}`,
+      stubResult: '스텁이라 PR을 내지 않았어요 — 하려던 일이에요',
+      openPr: (n: number) => `PR #${n} 열기`,
+      watchRemoved: 'watch: always를 뗐어요'
+    },
     // 실험해 보기 (HYO-116) — 승인한 결정을 격리된 사본에서 레시피로. 결정은 사람이다
     experiment: {
       title: '실험',
@@ -311,6 +348,31 @@ export const COPY = {
     stubProfile: (profile: string) => `stub · ${profile}`,
     noModel: 'No real model',
     notifications: 'Notifications'
+  },
+
+  // 실행 엔진 · Claude 구독 연결 (EngineStatus.tsx, HYO-139)
+  engine: {
+    title: '실행 엔진',
+    name: { 'claude-cli': 'Claude 구독 CLI', api: 'Claude API', stub: '스텁 (모델 없음)' },
+    connected: (kind: string | null) =>
+      kind ? `Claude 구독 연결됨 (${kind})` : 'Claude 구독 연결됨',
+    disconnected: (reason: string | null) => (reason ? `연결 안 됨 — ${reason}` : '연결 안 됨'),
+    apiReady: 'API 키로 연결됨',
+    stubNote: '스텁 모드라 모델에 연결하지 않아요',
+    connect: 'Claude 구독 연결',
+    retry: '다시 시도',
+    checking: '연결 확인 중…',
+    guide:
+      '터미널 창에서 브라우저 로그인을 마치세요. 코드를 붙여 넣으라고 하면 그 터미널에 붙여 넣으세요 (앱에는 입력하지 않습니다)',
+    timeout: '5분 안에 연결되지 않았어요. 터미널 로그인을 마친 뒤 다시 시도해 주세요',
+    noTerminal: '터미널을 열지 못했어요. 아래 명령을 직접 터미널에 입력하세요',
+    copy: '복사',
+    copied: '복사했어요',
+    notInstalled: 'claude CLI가 설치돼 있지 않아요. 설치한 뒤 다시 확인해 주세요',
+    installGuide: '설치 안내 열기',
+    installUrl: 'https://code.claude.com/docs/en/setup',
+    notSubscription: '구독 로그인이 아니라서 연결로 보지 않아요 (API 과금 방지)',
+    loadFailed: '엔진 상태를 읽지 못했어요'
   },
 
   // 빠른 capture 창 (CaptureApp.tsx)

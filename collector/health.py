@@ -267,7 +267,8 @@ def check(hist, cur, feeds_cfg, known):
     problems.sort(key=lambda p: (-p["streak"], p["kind"], p["key"]))
     units = unit_counts(_by_source(cur), _registry())[0]
     checked = (len(units) + len([p for p in cur["manifest"].get("pages") or [] if p.get("status") != "replaced"]) + len(feeds_cfg))
-    return {"version": 1, "week": cur["week"], "checked": checked, "line": line(problems, checked), "problems": problems, "known": skipped}
+    doc = {"version": 1, "week": cur["week"], "checked": checked, "line": line(problems, checked), "problems": problems, "known": skipped}
+    return drop_retired(doc)   # 은퇴한 출처는 직접 돌려도(--sources reddit) 고장으로 알리지 않는다 (HYO-253)
 
 
 def line(problems, checked):
@@ -275,6 +276,37 @@ def line(problems, checked):
         return f"출처 이상 없음 ({checked}곳)"
     names = list(dict.fromkeys(p["name"] + (f" ({p['streak']}주째)" if p["streak"] > 1 else "") for p in problems))  # 같은 벤더 페이지 둘은 한 번
     return f"출처 고장 {len(problems)} — " + ", ".join(names[:3]) + (f" 외 {len(names) - 3}" if len(names) > 3 else "")
+
+
+# ── 은퇴한 출처 (HYO-253) ──
+
+def retired_sources(pool=None):
+    """pool.yaml에서 은퇴한 출처 → retired 설정 (HYO-189). 은퇴한 출처는 고장으로 알리지 않는다."""
+    if pool is None:
+        pool = yaml.safe_load((HERE / "pool.yaml").read_text(encoding="utf-8")) or {}
+    return {s: cfg["retired"] for s, cfg in pool.items() if isinstance(cfg, dict) and isinstance(cfg.get("retired"), dict)}
+
+
+def _retired_of(p, retired):
+    key = str(p.get("key") or "")
+    for s, cfg in retired.items():
+        hosts = set(cfg.get("hosts") or [])
+        if (p.get("name") == s or key == f"source:{s}" or key.startswith(f"url:{s}:")
+                or p.get("name") in hosts or _host(p.get("url")) in hosts):
+            return s
+    return None
+
+
+def drop_retired(doc, retired=None):
+    """결과 문서(source-health.json 모양)에서 은퇴한 출처의 줄을 빼고 머리 한 줄을 다시 만든다. 뺀 수는 retired_hidden.
+    알아보는 표시: 이름 · 수집 단위 키(source:<이름>) · 실패 키(url:<이름>:…) · pool.yaml retired.hosts의 주소.
+    건강 검사(check — 알림 포함)와 앱(은퇴 전에 얼린 지난 주를 읽을 때 — W47의 Reddit 12줄)이 같이 쓴다."""
+    retired = retired_sources() if retired is None else retired
+    problems = doc.get("problems") or []
+    keep = [p for p in problems if _retired_of(p, retired) is None]
+    if len(keep) == len(problems):
+        return doc
+    return {**doc, "problems": keep, "line": line(keep, int(doc.get("checked") or 0)), "retired_hidden": len(problems) - len(keep)}
 
 
 def check_build(repo, week, items, pages, manifest, runs, vendors_cfg=None, known=None):

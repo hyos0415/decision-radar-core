@@ -41,6 +41,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -51,6 +52,7 @@ sys.path.insert(0, os.path.join(REPO, "product"))
 sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한 줄 (HYO-84)
 
 import devprofiles  # noqa: E402
+import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
 from radar import detect_ops, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다
 from radar.adr_copy import copy_adr  # noqa: E402
@@ -64,8 +66,10 @@ from common import ops  # noqa: E402
 from pipeline.detect_feed import check_input, funnel_line, slot_entry, url_key  # noqa: E402
 from pipeline import basis  # noqa: E402
 from pipeline import experiment  # noqa: E402  — 실험해 보기 (HYO-116)
+from pipeline import tryout  # noqa: E402  — 제안의 고정 버전 읽기 (HYO-247)
 from pipeline import topic_hier  # noqa: E402
 from pipeline import skill_line  # noqa: E402
+from collector import health as source_health  # noqa: E402  — 은퇴한 출처 줄 빼기 (HYO-253)
 from pipeline.importance.card_action import card_action  # noqa: E402
 from common.core import SKILL_RADAR, Ctx, RadarError, radar  # noqa: E402
 from common.env import MODEL as REAL_MODEL, load_dotenv  # noqa: E402
@@ -1296,12 +1300,14 @@ class RadarService:
 
     def _source_health(self, week):
         """출처 건강 검사 결과 (HYO-172) — 수집 PC가 얼린 `<주차>/source-health.json`. 실사용은 radar-snapshots의 주차 폴더,
-        개발 예시는 list.json 옆. 없거나 못 읽으면 None (목록 전체를 막지 않는다)."""
+        개발 예시는 list.json 옆. 없거나 못 읽으면 None (목록 전체를 막지 않는다).
+        은퇴한 출처(pool.yaml retired)의 줄은 뺀다 — 은퇴 전에 얼린 주(W47의 Reddit 12줄)를 다시 고장으로 보이지 않는다 (HYO-253)."""
         base = self.snapshot_repo if self.mode == "real" else self._list_root()
         try:
             f = json.load(open(os.path.join(base, week, SOURCE_HEALTH_FILE), encoding="utf-8"))
             if not isinstance(f, dict) or not isinstance(f.get("problems"), list):
                 return None
+            f = source_health.drop_retired(f)
             return {"week": f.get("week") or week, "line": f.get("line") or "", "checked": int(f.get("checked") or 0),
                     "problems": [{"key": p["key"], "kind": p["kind"], "name": p["name"], "url": p.get("url"),
                                   "reasons": [{"rule": r["rule"], "detail": r.get("detail") or ""} for r in p.get("reasons") or []],
@@ -1645,6 +1651,137 @@ class RadarService:
                 "status": r.get("status"), "technology": r.get("technology"), "use": r.get("use"),
                 "date": str(fm.get("date")) if fm.get("date") else None, "affected": r.get("affected") or [],
                 "revisit": conds, "revisit_summary": summary, "last_checked": max(times) if times else None}
+
+    # ── 제안 정리 (HYO-247) — proposed ADR마다 추천 status(코드 규칙, proposals.py)를 보이고, 사람이 고른 status를 ADR repo PR 하나로 ──
+    # 앱은 ADR 파일을 직접 고치지 않는다 (R8) — 검토 PR(HYO-158)처럼 origin/main 위의 커밋 1개를 브랜치로 push하고 PR을 연다 (작업 사본 무변경).
+    # 스텁 · 데모는 PR을 내지 않고 하려던 일만 돌려준다. 쓰기 잠금을 잡지 않는다 — 작업 사본을 안 고치고(fetch만) PR 한 번에 몇 초라 정기 실행을 막지 않게
+
+    def proposals(self):
+        root = os.path.dirname(os.path.dirname(self.adr_dir))
+        rows = self.decisions()
+        repos = self.target_repos()
+        out = []
+        for r in rows:
+            if r["status"] != "proposed":
+                continue
+            path = os.path.join(self.adr_dir, r["file"])
+            try:
+                adr = tryout.read_adr(path)
+            except (SystemExit, OSError, ValueError):
+                continue
+            plan = experiment.plan(path, root)
+            exps = self.experiments(r["id"])
+            pin = proposals.pin_state(adr, root) if plan.get("recipe") == "dependency" else None
+            last = exps[0] if exps else None
+            out.append({"id": r["id"], "title": r["title"], "file": r["file"], "technology": r["technology"], "use": r["use"], "date": r["date"],
+                        "age_days": proposals.age_days(r["date"]), "affected": r["affected"],
+                        "last_experiment": {k: last.get(k) for k in ("verdict", "verdict_text", "ok", "at", "label", "stub")} if last else None,
+                        "todo": proposals.remaining(adr, plan=plan, pin=pin, exps=exps),
+                        "recommendation": proposals.recommend(adr, target_repos=repos, recipe=plan.get("recipe"), pin=pin, exps=exps)})
+        out.sort(key=lambda p: (p["age_days"] is None, -(p["age_days"] or 0), p["id"]))  # 오래된 것 먼저
+        return {"items": out, "replacements": [{"id": r["id"], "title": r["title"], "status": r["status"]} for r in rows]}
+
+    def status_pr(self, changes):
+        """사람이 고른 status들 → ADR repo에 브랜치 1개 + PR 1개. 검사(radar.py validate)가 실패하면 아무것도 push하지 않는다."""
+        today = dt.date.today().isoformat()
+        norm, seen = [], set()
+        for c in changes:
+            adr = str(c.get("adr") or "").strip()
+            if adr in seen:
+                raise ServiceError(400, f"ADR {adr}가 두 번 들어 있다")
+            seen.add(adr)
+            try:
+                reason = proposals.clean_reason(c.get("reason"))
+            except proposals.ProposalError as e:
+                raise ServiceError(400, f"ADR {adr}: {e}")
+            rb = str(c.get("replaced_by") or "").strip() or None
+            if c["status"] == "superseded":
+                if not rb:
+                    raise ServiceError(400, f"ADR {adr}: 대체됨은 대체한 결정 번호가 필요해요")
+                if rb == adr:
+                    raise ServiceError(400, f"ADR {adr}: 자기 자신이 대체할 수는 없어요")
+            elif rb:
+                raise ServiceError(400, f"ADR {adr}: 대체한 결정 번호는 대체됨일 때만 받는다")
+            norm.append({"adr": adr, "status": c["status"], "reason": reason, "replaced_by": rb})
+        real = self.mode == "real"
+        ex = None
+        if real:
+            ex = hitl.exporter_for(self.ctx())
+            if not hasattr(ex, "push_edits") or self._gh() is None:
+                raise ServiceError(409, "status PR을 낼 수 없다 — ADR repo가 git · github 원격이 아니다")
+        rels = {}
+        for c in norm:
+            for x in (c["adr"], c["replaced_by"]):
+                if x:
+                    rels[x] = f"docs/adr/{os.path.basename(self._adr_file(x))}"  # 없는 번호는 404
+        try:
+            if real:  # 실사용은 원격 main의 글이 바탕이다 — 작업 사본이 뒤처졌어도 PR은 지금 main 위에
+                texts = ex.remote_texts(sorted(set(rels.values())))
+            else:
+                texts = {rel: open(os.path.join(self.adr_dir, os.path.basename(rel)), encoding="utf-8").read() for rel in set(rels.values())}
+        except (ExportRefused, OSError) as e:
+            raise ServiceError(409, f"ADR 글을 읽지 못했어요 — {e}")
+        edits, shown = {}, []
+        for c in norm:
+            rel = rels[c["adr"]]
+            old = texts.get(rel)
+            if old is None:
+                raise ServiceError(409, f"ADR {c['adr']}가 원격 main에 없어요 — 먼저 merge돼야 해요")
+            rb_title = None
+            if c["replaced_by"]:
+                rb_text = texts.get(rels[c["replaced_by"]])
+                if rb_text is None:
+                    raise ServiceError(409, f"ADR {c['replaced_by']}가 원격 main에 없어요")
+                rb_title = proposals.title_of(rb_text)
+            try:
+                new = proposals.apply_status(old, c["status"], c["reason"], today=today, replaced_by=c["replaced_by"], replaced_title=rb_title)
+            except proposals.ProposalError as e:
+                raise ServiceError(409 if "이미" in str(e) else 400, f"ADR {c['adr']}: {e}")
+            edits[rel] = new
+            shown.append({**c, "title": proposals.title_of(old), "from_status": "proposed",
+                          "watch_removed": c["status"] == "superseded" and "watch: always" in old})
+        errs = self._validate_edits(edits)
+        if errs:
+            raise ServiceError(409, "radar.py validate 실패 — 아무것도 push하지 않았어요: " + " / ".join(errs)[:600])
+        title, body = proposals.pr_text(shown, today=today)
+        statuses = {c["adr"]: c["status"] for c in norm}
+        if not real:
+            self.log("status_pr", None, stub=True, statuses=statuses)
+            return {"stub": True, "title": title, "changes": shown, "branch": None, "commit": None, "pr_number": None, "pr_url": None,
+                    "message": "스텁 모드 — PR을 내지 않았어요. 실사용 모드에서는 아래 변경으로 브랜치 하나와 PR 하나를 만들어요"}
+        msg = f"{title}\n\n" + "\n".join(f"{c['adr']}: proposed → {c['status']} — {c['reason']}" for c in shown) + "\n"
+        name, r = proposals.branch_name(shown, today), None
+        for suffix in ("", dt.datetime.now().strftime("-%H%M%S")):   # 같은 이름이 이미 원격에 있으면(같은 날 다시) 시각을 붙여 한 번 더
+            r = ex.push_edits(edits, name + suffix, msg)
+            if r.get("reason") != "branch_exists":
+                name += suffix
+                break
+        if r["state"] != "pushed":
+            raise ServiceError(409, f"브랜치를 push하지 못했어요 ({r.get('reason')}): {str(r.get('detail') or '')[:200]}")
+        try:
+            pr = self._gh().create(name, ex.branch, title, body)
+        except ExportRefused as e:
+            raise ServiceError(409, f"브랜치 {name}는 push했지만 PR을 못 열었어요 — 그 브랜치로 직접 PR을 열어 주세요: {e}")
+        self.log("status_pr", None, pr=pr["number"], url=pr["url"], branch=name, statuses=statuses)
+        return {"stub": False, "title": title, "changes": shown, "branch": name, "commit": r.get("commit"), "pr_number": pr["number"],
+                "pr_url": pr["url"], "message": f"PR #{pr['number']}을 열었어요 — merge하면 결정이 돼요"}
+
+    def _validate_edits(self, edits):
+        """고친 글들을 임시 폴더(docs/adr)에 놓고 radar.py validate — 고친 파일의 오류 줄만 돌려준다 (이 PR이 안 건드린 ADR의 옛 오류는 탓하지 않는다)."""
+        tmp = tempfile.mkdtemp(prefix="status-pr-", dir=self.tmp)
+        try:
+            d = os.path.join(tmp, "docs", "adr")
+            os.makedirs(d)
+            for rel, text in edits.items():
+                with open(os.path.join(d, os.path.basename(rel)), "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+            try:
+                rep = radar(self.ctx(), "validate", d, ok_codes=(0, 1))
+            except (RadarError, ValueError) as e:
+                return [f"validate를 못 돌렸다: {e}"]
+            return [f"{os.path.basename(a['file'])}: {e}" for a in rep.get("adrs") or [] for e in a.get("errors") or []]
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     # ── 실행 (detect · revisit) ──────────────────────────────────
 

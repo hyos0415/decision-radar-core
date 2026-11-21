@@ -44,6 +44,10 @@ export type RevisitSummary = S['RevisitSummary']
 export type Decision = S['Decision']
 export type DecisionDetail = S['DecisionDetail']
 export type ExperimentPlan = S['ExperimentPlan']
+export type Proposal = S['Proposal']
+export type ProposalList = S['ProposalList']
+export type StatusChange = S['StatusChange']
+export type StatusPrResult = S['StatusPrResult']
 export type ExperimentResult = S['ExperimentResult']
 
 export type RunResult = S['RunResult']
@@ -65,6 +69,10 @@ export type TopicParentVerdict = S['TopicParentFeedbackRequest']['verdict']
 /** 이번 주 목록 (HYO-168 · HYO-170) — 수집 PC가 만든 list.json을 읽기만 한다 */
 export type WeekList = S['WeekList']
 export type WeekListItem = S['WeekListItem']
+
+/** 실행 엔진 상태 · 구독 로그인 창 (HYO-99 · HYO-139) */
+export type EngineInfo = S['EngineInfo']
+export type LoginResult = S['LoginResult']
 
 export type Health = S['Health']
 export type Mode = Health['mode']
@@ -113,6 +121,10 @@ async function unwrap<T>(
 
 export const api = {
   health: () => unwrap(client.GET('/health')),
+  /** refresh = CLI 상태를 새로 읽는다 (로그인 창을 닫은 뒤) */
+  engine: (refresh = false) => unwrap(client.GET('/engine', { params: { query: { refresh } } })),
+  /** OS 터미널에 로그인 창을 연다 — 로그인은 사람이 터미널에서 마친다. 앱은 코드를 받지 않는다 */
+  engineLogin: () => unwrap(client.POST('/engine/login')),
   inbox: () => unwrap(client.GET('/inbox')).then((r) => r.items),
   detail: (id: string) =>
     unwrap(client.GET('/inbox/{item_id}', { params: { path: { item_id: id } } })),
@@ -165,6 +177,11 @@ export const api = {
   decisions: () => unwrap(client.GET('/decisions')).then((r) => r.items),
   decision: (id: string) =>
     unwrap(client.GET('/decisions/{adr_id}', { params: { path: { adr_id: id } } })),
+  /** 제안(proposed) 정리 (HYO-247) — 제안마다 지난 실험 · 남은 일 · 추천 status(코드 규칙, 표시일 뿐) */
+  proposals: () => unwrap(client.GET('/decisions/proposals')),
+  /** 사람이 고른 status들을 ADR repo PR 하나로 (HYO-247). 스텁은 PR 없이 stub: true. 검사 실패 · 이미 정리됨은 409 */
+  statusPr: (changes: StatusChange[]) =>
+    unwrap(client.POST('/decisions/status-pr', { body: { changes } })),
   runs: () => unwrap(client.GET('/runs')).then((r) => r.items),
   /** 지난 알림, 최근 것 먼저 — 행동 로그를 읽기만 한다 */
   notifications: (limit = 100) =>

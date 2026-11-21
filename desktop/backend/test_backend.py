@@ -10,6 +10,7 @@ HYO-110: 지난 알림 목록(클릭 짝 · 열어 봄 · 항목의 지금 상�
 HYO-127: 화제 탭(레인 C) — 주차 목록 · k 자르기 · 저장/저장 빼기 · capture의 topic · 개발 예시.
 HYO-99: 실사용 모드 — 임시 git repo + 로컬 bare remote · 대역 모델로 시작 거부 · ctx 둘 · snapshots pull · 승인/거부/기록 커밋 · capture push.
 HYO-99: 엔진 상태(가짜 claude — 설치·버전·구독 로그인 · 키 지움 · 준비됨 판정) · 로그인 창(OS별 argv, 실제로 열지 않음).
+HYO-247: 제안 정리 — 추천 status(코드 규칙) · status PR(스텁은 흉내, 실사용은 브랜치 1 · 커밋 1 · PR 1, 작업 사본 무변경, validate 실패 시 push 0).
 HYO-245: 자리 질의 「확인 필요」 — 주당 Inbox 항목 · 자리마다 목록 · 초안 만들기(스텁 detect 한 건) · 기각(거부 기억) · 나머지 전부 기각 · 재시작 · 실사용 기록 커밋.
 """
 
@@ -198,6 +199,7 @@ def main():
         scenario_hyo245_real(tmp)
         scenario_hyo116(tmp)
         scenario_hyo217(tmp)
+        scenario_hyo247(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -1644,6 +1646,21 @@ def scenario_hyo168(tmp):
     check("출처 건강: 등록부에 없음(unregistered) · 통로(channel) 단위도 그대로 (HYO-180)",
           r.status_code == 200 and [(p["kind"], p["reasons"][0]["rule"]) for p in r.json()["source_health"]["problems"]]
           == [("source", "unregistered"), ("channel", "unregistered")], r.text[:300])
+    # HYO-253: 은퇴한 출처(pool.yaml retired — reddit)의 줄은 은퇴 전에 얼린 주에서도 빼고 머리 한 줄을 다시 만든다
+    rss = "https://www.reddit.com/r/LLMDevs/search.rss?q=flair%3A%22News%22"
+    sh3 = {**sh, "line": "출처 고장 3 — www.reddit.com, reddit, google-gemini (2주째)", "problems": [
+        {"key": f"url:{rss}", "kind": "url", "name": "www.reddit.com", "url": rss, "reasons": [{"rule": "failed", "detail": "HTTP 404"}],
+         "streak": 1, "since": "2026-W46"},
+        {"key": "url:reddit:r/LLMDevs:flair:News", "kind": "url", "name": "reddit", "url": "reddit:r/LLMDevs:flair:News",
+         "reasons": [{"rule": "failed", "detail": "404"}], "streak": 1, "since": "2026-W46"}, sh["problems"][0]]}
+    json.dump(sh3, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)
+    h = c.get("/week-list").json()["source_health"]
+    check("출처 건강: 은퇴한 출처(reddit) 줄은 빼고 머리 한 줄을 다시 만든다 (HYO-253)",
+          [p["name"] for p in h["problems"]] == ["google-gemini"] and h["line"] == "출처 고장 1 — google-gemini (2주째)", h)
+    json.dump({**sh3, "problems": sh3["problems"][:2]}, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)
+    h = c.get("/week-list").json()["source_health"]
+    check("출처 건강: 은퇴한 출처 줄뿐이면 고장 없음 (머리 줄이 사라진다)", h["problems"] == [] and h["line"] == "출처 이상 없음 (23곳)", h)
+    json.dump(sh2, open(sh_path, "w", encoding="utf-8"), ensure_ascii=False)   # 아래 검사는 sh2를 본다
     # 수집기 규칙 목록과 계약이 어긋나면 그 주 목록 전체가 ResponseValidationError(500)로 죽는다 (11/11 — 규칙을 더하다 실측). 두 목록을 대조한다
     import typing
     sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
@@ -2571,6 +2588,179 @@ def scenario_hyo217(tmp):
     check("스텁 접수 경로도 ADR을 썼다", len(adrs(stub)) == len(adrs(sync)), (adrs(stub), adrs(sync)))
     qe = qc.post(f"/inbox/{ids[2]}/edit", json={"draft": {"technology": "x"}}).json()
     check("접수 경로도 틀린 edit 초안은 접수 전에 돌려준다 (edit_errors · 답 기록 없음)", qe["outcome"] == "edit_errors" and ids[2] not in stub._answers(), qe)
+
+
+
+def _adr247(title, tech, use, repo, comp, *, status="proposed", date="2026-11-20", evidence="release_note", extra=""):
+    """HYO-247 시나리오용 제안 ADR 글 — 재검토 조건은 `extra`(frontmatter 줄들)로."""
+    return (f"---\nstatus: {status}\ndate: '{date}'\ntechnology: {tech}\nuse: {use}\naffected:\n- repo: {repo}\n  component: {comp}\n"
+            f"evidence:\n- url: github.example/{tech}/releases\n  source_type: {evidence}\n{extra or 'revisit_when: []'}\n---\n# {title}\n\n"
+            f"## Context and Problem Statement\n[예시]\n\n## Decision Outcome\n제안.\n\n## Research Note\n- 재검토 조건 없음: 대응 작업\n")
+
+
+WATCH_COND = ("revisit_when:\n- id: c1\n  check_type: web\n  condition: 새 릴리스가 나온다\n  source_hint: github.example/langchain/releases\n"
+              "  basis: 새 릴리스가 나온다\n  watch: always\n- id: c2\n  check_type: web\n  condition: 폐기된다\n"
+              "  source_hint: github.example/langchain/releases\n  basis: 폐기된다\n  watch: always")
+
+
+def scenario_hyo247(tmp):
+    """HYO-247 — Decisions 「제안」 정리: 추천 status(코드 규칙 5개 · 스텁 실험은 근거가 아니다) · 남은 일 · status PR 만들기.
+    스텁은 PR을 내지 않고(stub: true, ADR 무변경) · 이유 없음/대체됨의 번호 없음은 400 · 이미 정리된 ADR은 409 ·
+    실사용은 한 번에 브랜치 1개 · 커밋 1개 · PR 1개(여러 건을 한 PR로) — origin/main 위, 작업 사본 무변경 · 대체됨은 watch: always를 뗀다 ·
+    validate가 실패하면 아무것도 push하지 않는다."""
+    print("\n— HYO-247: 제안 정리 (추천 status · status PR) —")
+    from radar import script as stub_scripts
+    from radar.stub_model import StubChat
+
+    # 1. 스텁 — PR 없음, ADR 무변경
+    data = os.path.join(tmp, "data247")
+    devdata.seed(data)
+    devdata.ensure_experiment(data)
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc))
+    tree = _tree_hash(svc.adr_dir)
+    pr = c.get("/decisions/proposals").json()
+    check("제안 목록: proposed만 (스텁 예시 0006) · 대체 후보는 모든 ADR", [p["id"] for p in pr["items"]] == ["0006"] and len(pr["replacements"]) == 6, pr["items"])
+    p6 = pr["items"][0]
+    check("제안: 날짜에서 며칠 · 추천 없음(제안 유지) · 남은 일 = 실험 안 해 봄", p6["age_days"] is not None and p6["recommendation"] is None
+          and p6["todo"] == "실험 안 해 봄" and p6["last_experiment"] is None, p6)
+    ok = {"adr": "0006", "status": "adopted", "reason": "고정 버전이 이미 그 버전이다"}
+    r = c.post("/decisions/status-pr", json={"changes": [ok]})
+    j = r.json()
+    check("스텁: PR을 내지 않는다 — stub true · 브랜치 · PR 없음 · 하려던 변경만", r.status_code == 200 and j["stub"] is True and j["branch"] is None
+          and j["pr_url"] is None and j["changes"][0]["status"] == "adopted" and j["title"].startswith("status: 0006 채택"), r.text[:300])
+    check("스텁: ADR 파일은 그대로 (R8)", _tree_hash(svc.adr_dir) == tree)
+    check("스텁: 행동 로그 status_pr(stub)", any(e["event"] == "status_pr" and e["detail"].get("stub") for e in events(svc)))
+    for body, code, frag in (({"changes": [{**ok, "reason": ""}]}, 400, "이유"), ({"changes": [{**ok, "reason": "  "}]}, 400, "이유"),
+                             ({"changes": [{**ok, "reason": "두 줄\n이에요"}]}, 400, "한 줄"),
+                             ({"changes": [{**ok, "status": "superseded"}]}, 400, "대체한 결정 번호"),
+                             ({"changes": [{**ok, "replaced_by": "0001"}]}, 400, "대체됨일 때만"),
+                             ({"changes": [{**ok, "status": "superseded", "replaced_by": "0006"}]}, 400, "자기 자신"),
+                             ({"changes": [ok, ok]}, 400, "두 번"), ({"changes": []}, 422, None),
+                             ({"changes": [{**ok, "adr": "0001"}]}, 409, "이미 hold"), ({"changes": [{**ok, "adr": "9999"}]}, 404, None),
+                             ({"changes": [{**ok, "status": "proposed"}]}, 422, None)):
+        r = c.post("/decisions/status-pr", json=body)
+        check(f"스텁: 잘못된 요청 {code} — {frag or body['changes'][:1]}", r.status_code == code and (frag is None or frag in r.text), r.text[:200])
+    check("스텁: 거부된 요청은 ADR을 안 건드린다", _tree_hash(svc.adr_dir) == tree)
+
+    # 2. 실사용 — 임시 git repo + 로컬 bare remote, gh는 대역
+    with _Env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", RADAR_REVIEW=None):
+        root = os.path.join(tmp, "hyo247")
+        os.makedirs(root)
+        adr_remote, adr, base, snaps = _real_repos(root)
+        human = os.path.join(root, "human")
+        _clone(adr_remote, human)
+        d = os.path.join(human, "docs", "adr")
+        files = {
+            "0006-pydantic.md": _adr247("pydantic 2.12.3 대응", "pydantic", "의존성 릴리스 2.12.3 대응 (security)", "medical-mate", "chat-api"),
+            "0007-langchain.md": _adr247("langchain 1.5.0 대응", "langchain", "의존성 릴리스 1.5.0 대응", "medical-mate", "chat-api", extra=WATCH_COND),
+            "0008-fineprint.md": _adr247("fineprint 쪽 소식", "llama.cpp", "추론 엔진", "fineprint", "infer"),
+            "0009-embed.md": _adr247("새 임베딩 후보", "acme/embed-x", "검색 임베딩 후보", "medical-mate", "chat-api"),
+            "0010-plain.md": _adr247("그냥 제안", "foo", "어떤 용도", "finance-verifier", "verifier"),
+            "0011-bad.md": _adr247("검사가 깨지는 제안", "bar", "다른 용도", "finance-verifier", "verifier", evidence="community"),
+        }
+        for n, t in files.items():
+            open(os.path.join(d, n), "w", encoding="utf-8", newline="\n").write(t)
+        open(os.path.join(human, "radar-checks.json"), "w", encoding="utf-8").write(json.dumps(devdata.EXPERIMENT_CHECKS))
+        open(os.path.join(human, "radar-slots.yaml"), "w", encoding="utf-8").write(
+            "slots:\n- id: retrieval-dense\n  repo: medical-mate\n  component: [chat-api]\n")
+        _git(human, "add", "-A")
+        _git(human, "commit", "-q", "-m", "제안 6건")
+        _git(human, "push", "-q", "origin", "main")
+        _git(adr, "pull", "-q", "--ff-only")
+        main_head = _git(adr_remote, "rev-parse", "main")
+        req = os.path.join(root, "medical-mate", "requirements.txt")
+        req_old = open(req, encoding="utf-8").read()
+        svc =RadarService(os.path.join(root, "data"), app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="api",
+                           chat_factory=lambda flow: StubChat(script=stub_scripts.detect_script(), flow=flow))
+        gh = svc._gh_client = _FakeGh(adr_remote, human)
+        c = TestClient(server.create_app(svc))
+
+        def exp(adr_id, verdict, ok, stub, recipe="dependency", at="2026-11-21T10:00:00+09:00"):
+            row = {"adr": adr_id, "recipe": recipe, "label": "x", "at": at, "seconds": 1.0, "verdict": verdict, "verdict_text": verdict, "ok": ok,
+                   "summary": "x", "report_md": None, "export": None, "stub": stub}
+            open(os.path.join(svc.data_dir, service.EXPERIMENTS_FILE), "a", encoding="utf-8").write(json.dumps(row, ensure_ascii=False) + "\n")
+
+        def recs():
+            return {p["id"]: p for p in c.get("/decisions/proposals").json()["items"]}
+        p = recs()
+        check("제안 목록: proposed 6건", sorted(p) == ["0006", "0007", "0008", "0009", "0010", "0011"], sorted(p))
+        rec = {k: (v["recommendation"] or {}).get("status") for k, v in p.items()}
+        check("추천 규칙 1: affected repo가 감시 대상에 없다 → rejected", rec["0008"] == "rejected" and "감시 대상" in p["0008"]["recommendation"]["reason"], p["0008"])
+        check("추천 규칙 2: 고정 줄 없음(의존성을 뺐다) → superseded · 대체한 결정은 사람이 고른다",
+              rec["0007"] == "superseded" and "고정 줄이 없다" in p["0007"]["recommendation"]["reason"], p["0007"])
+        check("추천: 실험 안 해 봄 → 추천 없음 · 남은 일 = 실험 안 해 봄", rec["0006"] is None and p["0006"]["todo"] == "실험 안 해 봄", p["0006"])
+        open(req, "w", encoding="utf-8", newline="\n").write(req_old.replace("pydantic==2.12.0", "pydantic==2.12.3"))  # 이제 고정 버전이 이미 2.12.3
+        exp("0006", "pass", True, stub=True)
+        p = recs()
+        check("추천: 스텁 실험(흉내)은 근거가 아니다 · 마지막 실험은 stub으로 보인다", p["0006"]["recommendation"] is None and p["0006"]["last_experiment"]["stub"] is True, p["0006"])
+        exp("0006", "pass", True, stub=False, at="2026-11-21T11:00:00+09:00")
+        p = recs()
+        check("추천 규칙 3: 실험 통과 + 고정 버전이 이미 그 버전 → adopted · 남은 일 없음",
+              p["0006"]["recommendation"]["status"] == "adopted" and "2.12.3" in p["0006"]["recommendation"]["reason"] and p["0006"]["todo"] is None, p["0006"])
+        req_text = open(req, encoding="utf-8").read()
+        open(req, "w", encoding="utf-8", newline="\n").write(req_old)
+        p = recs()
+        check("추천: 고정 버전이 아직 옛것이면 adopted가 아니다 · 남은 일 = 올리는 PR", p["0006"]["recommendation"] is None and "고정 버전이 아직 2.12.0" in (p["0006"]["todo"] or ""), p["0006"])
+        open(req, "w", encoding="utf-8", newline="\n").write(req_old.replace("pydantic==2.12.0", "pydantic==2.12.3"))
+        check("추천 규칙 4: 모델 후보는 실험 전엔 추천 없음", rec["0009"] is None, p["0009"])
+        exp("0009", "indistinguishable", False, stub=False, recipe="embedding")
+        exp("0010", "pass", True, stub=False)
+        p = recs()
+        check("추천 규칙 4: 모델 후보 + 실험 「안 바꿈」 → hold", p["0009"]["recommendation"]["status"] == "hold" and p["0009"]["last_experiment"]["verdict"] == "indistinguishable", p["0009"])
+        check("추천 규칙 5: 그 밖은 추천 없음 · 남은 일 = 레시피 없음", p["0010"]["recommendation"] is None and "레시피가 없어요" in p["0010"]["todo"], p["0010"])
+
+        # 한 PR에 여러 건 — 채택 · 대체됨(watch 뗌) · 기각
+        wc = _tree_hash(adr)
+        body = {"changes": [{"adr": "0006", "status": "adopted", "reason": "2.12.3으로 올렸고 실험이 통과했다"},
+                            {"adr": "0007", "status": "superseded", "replaced_by": "0003", "reason": "langchain을 걷어냈다"},
+                            {"adr": "0008", "status": "rejected", "reason": "fineprint는 감시 대상이 아니다"}]}
+        r = c.post("/decisions/status-pr", json=body)
+        j = r.json()
+        check("실사용: 한 번에 PR 하나 (번호 · 링크 · 브랜치)", r.status_code == 200 and j["stub"] is False and j["pr_number"] == 1 and j["pr_url"] and len(gh.prs) == 1
+              and j["branch"] == gh.prs[1]["branch"] and j["branch"].startswith("status/") and len(j["changes"]) == 3, r.text[:400])
+        br = j["branch"]
+        heads = _git(adr_remote, "branch", "--format=%(refname:short)").split()
+        diff = _git(adr_remote, "diff-tree", "--no-commit-id", "--name-status", "-r", br)
+        check("실사용: 브랜치 = origin/main 위 커밋 1개 · 고친 ADR 셋(M)만 · main은 그대로",
+              sorted(heads) == sorted(["main", br]) and _git(adr_remote, "rev-parse", f"{br}~1") == main_head and _git(adr_remote, "rev-parse", "main") == main_head
+              and sorted(diff.splitlines()) == ["M\tdocs/adr/0006-pydantic.md", "M\tdocs/adr/0007-langchain.md", "M\tdocs/adr/0008-fineprint.md"], (heads, diff))
+        check("실사용: 작업 사본 무변경 (HEAD · 스테이징 · 파일)", _git(adr, "rev-parse", "HEAD") == main_head and not _git(adr, "status", "--porcelain") and _tree_hash(adr) == wc)
+        t6, t7, t8 = (_git(adr_remote, "show", f"{br}:docs/adr/{n}") for n in ("0006-pydantic.md", "0007-langchain.md", "0008-fineprint.md"))
+        today = dt.date.today().isoformat()
+        check("실사용: status만 바뀌고 제목 아래 메모 한 줄 (날짜 · 라벨 · 사용자 결정 · 이유)",
+              "status: adopted" in t6 and f"> {today} 채택 — 사용자 결정. 2.12.3으로 올렸고 실험이 통과했다" in t6 and "status: rejected" in t8
+              and f"> {today} 기각 — 사용자 결정. fineprint는 감시 대상이 아니다" in t8 and t6.count("status:") == 1, t6[:300])
+        check("실사용: 대체됨 = 대체한 결정 번호 · 제목 + watch: always를 뗀다", "status: superseded" in t7 and "watch:" not in t7
+              and f"> {today} 대체됨 — 0003(Bedrock Guardrails를 PII masking에 쓸지)이 대체한다. 사용자 결정. langchain을 걷어냈다" in t7
+              and "id: c1" in t7 and "id: c2" in t7 and "watch: always" in files["0007-langchain.md"], t7[:500])
+        check("실사용: PR 제목 · 본문 머리 메모 한 줄 · 이유 목록", gh.prs[1]["title"].startswith("status: 제안 3건 정리 — 0006 채택 · 0007 대체됨 · 0008 기각")
+              and gh.prs[1]["body"].splitlines()[0].startswith("Decision Radar 앱에서 사람이 고른 status") and "langchain을 걷어냈다" in gh.prs[1]["body"], gh.prs[1])
+        check("실사용: 행동 로그 status_pr(PR 번호)", any(e["event"] == "status_pr" and e["detail"].get("pr") == 1 for e in events(svc)))
+        # 사람이 PR을 merge하면 목록에서 빠진다 (작업 사본이 따라잡은 뒤)
+        gh.merge(1)
+        _git(adr, "pull", "-q", "--ff-only")
+        check("merge 뒤: 제안 목록에서 빠진다 (정리됨)", sorted(recs()) == ["0009", "0010", "0011"], sorted(recs()))
+
+        # 같은 ADR을 또 — 원격 main이 이미 정리했으면 409 (작업 사본이 뒤처졌어도 원격 글로 본다)
+        r = c.post("/decisions/status-pr", json={"changes": [{"adr": "0006", "status": "rejected", "reason": "또"}]})
+        check("실사용: 이미 정리된 ADR은 409 · PR 안 만든다", r.status_code == 409 and "이미 adopted" in r.text and len(gh.prs) == 1, r.text[:200])
+
+        # validate 실패 — 아무것도 push하지 않는다
+        before = (_git(adr_remote, "branch", "--format=%(refname:short)"), len(gh.prs))
+        r = c.post("/decisions/status-pr", json={"changes": [{"adr": "0010", "status": "hold", "reason": "고른다"},
+                                                              {"adr": "0011", "status": "hold", "reason": "evidence에 community가 있다"}]})
+        check("validate 실패 → 409 · 이유에 파일과 오류 · 브랜치 · PR 0", r.status_code == 409 and "validate" in r.text and "0011-bad.md" in r.text and "community" in r.text
+              and (_git(adr_remote, "branch", "--format=%(refname:short)"), len(gh.prs)) == before and "0010-plain.md:" not in r.text, r.text[:300])
+        # gh가 PR을 못 열면 — 브랜치는 이미 push됐다는 것을 이유에 적는다
+        orig_create = gh.create
+        gh.create = lambda *a, **k: (_ for _ in ()).throw(service.ExportRefused("gh pr create exit 1"))
+        r = c.post("/decisions/status-pr", json={"changes": [{"adr": "0010", "status": "hold", "reason": "나중에"}]})
+        gh.create = orig_create
+        check("gh 실패: 409 · 브랜치는 push했다고 알린다", r.status_code == 409 and "push했지만 PR을 못 열었어요" in r.text, r.text[:300])
+        r = c.post("/decisions/status-pr", json={"changes": [{"adr": "0010", "status": "hold", "reason": "나중에"}]})
+        check("같은 날 같은 ADR을 다시 내면 시각을 붙인 새 브랜치로 (덮어쓰지 않는다)", r.status_code == 200 and r.json()["branch"].startswith(f"status/{today.replace('-', '')}-0010-")
+              and r.json()["pr_number"] == 2, r.text[:300])
 
 
 if __name__ == "__main__":
