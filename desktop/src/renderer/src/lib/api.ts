@@ -66,6 +66,10 @@ export type TopicParentVerdict = S['TopicParentFeedbackRequest']['verdict']
 export type WeekList = S['WeekList']
 export type WeekListItem = S['WeekListItem']
 
+/** 실행 엔진 상태 · 구독 로그인 창 (HYO-99 · HYO-139) */
+export type EngineInfo = S['EngineInfo']
+export type LoginResult = S['LoginResult']
+
 export type Health = S['Health']
 export type Mode = Health['mode']
 
@@ -113,6 +117,10 @@ async function unwrap<T>(
 
 export const api = {
   health: () => unwrap(client.GET('/health')),
+  /** refresh = CLI 상태를 새로 읽는다 (로그인 창을 닫은 뒤) */
+  engine: (refresh = false) => unwrap(client.GET('/engine', { params: { query: { refresh } } })),
+  /** OS 터미널에 로그인 창을 연다 — 로그인은 사람이 터미널에서 마친다. 앱은 코드를 받지 않는다 */
+  engineLogin: () => unwrap(client.POST('/engine/login')),
   inbox: () => unwrap(client.GET('/inbox')).then((r) => r.items),
   detail: (id: string) =>
     unwrap(client.GET('/inbox/{item_id}', { params: { path: { item_id: id } } })),
