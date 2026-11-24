@@ -253,21 +253,117 @@ def recall_at(ranked, grades, mg, depth):
     return {"recall": (len(rel & top) / len(rel)) if rel else None}
 
 
+R4_ORIG_WEIGHT = 3          # R4b — 원 질의 가중치 (등록 변경 60dfd61, 격자 고정)
+ARMS4 = ("R1", "R4a", "R4b")
+
+
+def alias_queries(it):
+    """관심사 → 별칭마다 · 예시마다 · 영어 머리말 1개 (등록: 별칭 단위 질의 분해). 중복 · 빈 값은 뺀다."""
+    out, seen = [], set()
+    for q in [RI.TOPIC_EN[it["id"]], *(it.get("aliases") or []), *(it.get("examples") or [])]:
+        k = q.strip().lower()
+        if k and k not in seen:
+            seen.add(k)
+            out.append(q.strip())
+    return out
+
+
+def cmd_rank4(a):
+    prof, qs, out = profile(), queries(), Path(a.out)
+    for w in WEEKS:
+        idx, _ = index_for(Path(a.snapshots_root) / w, True)
+        ra, rb, nq = {}, {}, {}
+        for i, q in qs.items():
+            lists = [[d for d, _ in idx.search(x, K)] for x in alias_queries(prof[i])]
+            orig = [d for d, _ in idx.search(q, K)]
+            ra[i] = rrf(lists)
+            rb[i] = rrf([orig, *lists], weights=[R4_ORIG_WEIGHT] + [1.0] * len(lists))
+            nq[i] = len(lists)
+        write_json(out / w / "R4a.json", ra)
+        write_json(out / w / "R4b.json", rb)
+        print(f"{w}: R4a · R4b (관심사당 별칭 질의 {min(nq.values())}~{max(nq.values())}개)")
+
+
+def cmd_pool60(a):
+    out, gold = Path(a.out), gold_all(a.new_gold)
+    pool, seen = {}, set()
+    for w in WEEKS:
+        runs = {arm: read_json(out / w / f"{arm}.json") for arm in ARMS4}
+        for i in gold:
+            for arm in ARMS4:
+                for d in runs[arm].get(i, [])[:K]:
+                    if d not in gold[i] and (i, d) not in seen:
+                        seen.add((i, d))
+                        pool.setdefault(i, []).append([w, d])
+    write_json(out / "pool60.json", pool)
+    n = sum(len(v) for v in pool.values())
+    print(f"미판정 {n}쌍 · 관심사 {len(pool)} · 세션 {sum(-(-len(v) // RI.BATCH_MAX) for v in pool.values())}")
+
+
+def cmd_score4(a):
+    out, gold = Path(a.out), gold_all(a.new_gold)
+    week_ids = {w: {it['id'] for it in RI.lane_b_items(Path(a.snapshots_root) / w)} for w in WEEKS}
+    rows = {}
+    for w in WEEKS:
+        runs = {arm: read_json(out / w / f"{arm}.json") for arm in ARMS4}
+        for i, grades in gold.items():
+            g = {d: v for d, v in grades.items() if d in week_ids[w]}
+            for arm in ARMS4:
+                ranked = [(d, 0) for d in runs[arm].get(i, [])]
+                for mg in (1, 2):
+                    for depth in (30, 60):
+                        rows[(arm, w, i, mg, depth)] = recall_at(ranked, g, mg, depth)
+                rows[(arm, w, i, "nd")] = RI.per_query_metrics(ranked, g, 1)
+                top = [d for d, _ in ranked[:K]]
+                rows[(arm, w, i, "j60")] = sum(d in grades for d in top) / max(len(top), 1)
+
+    def macro(arm, mg, depth):
+        v = [rows[(arm, w, i, mg, depth)]["recall"] for w in WEEKS for i in gold if rows[(arm, w, i, mg, depth)]["recall"] is not None]
+        return round(sum(v) / len(v), 3), len(v)
+
+    table = {}
+    for arm in ARMS4:
+        nd = [rows[(arm, w, i, "nd")]["ndcg10"] for w in WEEKS for i in gold if rows[(arm, w, i, "nd")]["ndcg10"] is not None]
+        j = [rows[(arm, w, i, "j60")] for w in WEEKS for i in gold]
+        table[arm] = {"recall60": macro(arm, 1, 60)[0], "recall60_grade2": macro(arm, 2, 60)[0], "recall30": macro(arm, 1, 30)[0],
+                      "ndcg10": round(sum(nd) / len(nd), 3), "judged60": round(sum(j) / len(j), 3), "n": macro(arm, 1, 60)[1]}
+
+    def diff(x, y, depth, mg=1):
+        d = {}
+        for i in gold:
+            for w in WEEKS:
+                rx, ry = rows[(x, w, i, mg, depth)]["recall"], rows[(y, w, i, mg, depth)]["recall"]
+                if rx is not None and ry is not None:
+                    d.setdefault(i, []).append(rx - ry)
+        flat = [v for vs in d.values() for v in vs]
+        wins, losses = sum(v > 0 for v in flat), sum(v < 0 for v in flat)
+        return {"mean": round(sum(flat) / len(flat), 3), "ci95_cluster": RI.cluster_ci(d), "wins": wins, "losses": losses,
+                "ties": len(flat) - wins - losses}
+
+    comps = {f"{x}-R1@{dp}": diff(x, "R1", dp) for x in ("R4a", "R4b") for dp in (60, 30)}
+    comps.update({f"{x}-R1@60 grade2": diff(x, "R1", 60, 2) for x in ("R4a", "R4b")})
+    res = {"table": table, "comparisons": comps}
+    write_json(out / "score4.json", res)
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("rank", "expand", "rank2", "rank3", "score"):
+    for name in ("rank", "expand", "rank2", "rank3", "rank4", "score", "score4", "pool60"):
         p = sub.add_parser(name)
-        p.add_argument("--snapshots-root", required=True)
+        if name != "pool60":
+            p.add_argument("--snapshots-root", required=True)
         p.add_argument("--out", required=True)
         if name == "expand":
             p.add_argument("--engine", choices=("claude", "stub"), default="claude")
-        if name == "score":
+        if name in ("score", "score4", "pool60"):
             p.add_argument("--new-gold")
     p = sub.add_parser("pool")
     p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    {"rank": cmd_rank, "expand": cmd_expand, "rank2": cmd_rank2, "rank3": cmd_rank3, "pool": cmd_pool, "score": cmd_score}[a.cmd](a)
+    {"rank": cmd_rank, "expand": cmd_expand, "rank2": cmd_rank2, "rank3": cmd_rank3, "rank4": cmd_rank4, "pool": cmd_pool, "pool60": cmd_pool60,
+     "score": cmd_score, "score4": cmd_score4}[a.cmd](a)
 
 
 if __name__ == "__main__":
