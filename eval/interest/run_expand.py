@@ -347,23 +347,86 @@ def cmd_score4(a):
     print(json.dumps(res, ensure_ascii=False, indent=1))
 
 
+DEPTH_HI = 100          # 깊이 100 실험 A단계 (등록 변경, HYO-47)
+
+
+def cmd_rank100(a):
+    qs, out = queries(), Path(a.out)
+    for w in WEEKS:
+        idx, _ = index_for(Path(a.snapshots_root) / w, True)
+        write_json(out / w / "R1d100.json", {i: [d for d, _ in idx.search(q, DEPTH_HI)] for i, q in qs.items()})
+        print(f"{w}: R1 상위 {DEPTH_HI}")
+
+
+def cmd_pool100(a):
+    out, gold = Path(a.out), gold_all(a.new_gold)
+    pool, seen = {}, set()
+    for w in WEEKS:
+        run = read_json(out / w / "R1d100.json")
+        for i in gold:
+            for d in run.get(i, [])[:DEPTH_HI]:
+                if d not in gold[i] and (i, d) not in seen:
+                    seen.add((i, d))
+                    pool.setdefault(i, []).append([w, d])
+    write_json(out / "pool100.json", pool)
+    print(f"미판정 {sum(len(v) for v in pool.values())}쌍 · 세션 {sum(-(-len(v) // RI.BATCH_MAX) for v in pool.values())}")
+
+
+def cmd_score100(a):
+    out, gold = Path(a.out), gold_all(a.new_gold)
+    week_ids = {w: {it['id'] for it in RI.lane_b_items(Path(a.snapshots_root) / w)} for w in WEEKS}
+    d1, d2, extra2, seg_n, seg_g2, judged = {}, {}, [], 0, 0, []
+    for w in WEEKS:
+        run = read_json(out / w / "R1d100.json")
+        for i, grades in gold.items():
+            g = {d: v for d, v in grades.items() if d in week_ids[w]}
+            top = run[i]
+            for mg, store in ((1, d1), (2, d2)):
+                rel = {d for d, v in g.items() if v >= mg}
+                if rel:
+                    store.setdefault(i, []).append(len(rel & set(top[:DEPTH_HI])) / len(rel) - len(rel & set(top[:K])) / len(rel))
+            seg = top[K:DEPTH_HI]
+            extra2.append(sum(g.get(d, 0) == 2 for d in seg))
+            seg_n += len(seg)
+            seg_g2 += extra2[-1]
+            judged.append(sum(d in grades for d in top[:DEPTH_HI]) / max(len(top[:DEPTH_HI]), 1))
+
+    def summ(store):
+        flat = [v for vs in store.values() for v in vs]
+        return {"mean": round(sum(flat) / len(flat), 4), "ci95_cluster": RI.cluster_ci(store), "n": len(flat)}
+
+    rec = {}
+    for mg, name in ((1, "grade>=1"), (2, "grade2")):
+        for depth in (60, 100):
+            v = [len({d for d, x in {d: x for d, x in {k: val for k, val in gold[i].items() if k in week_ids[w]}.items() if x >= mg}.items()}
+                     & set(read_json(out / w / "R1d100.json")[i][:depth]))
+                 / len({d for d, x in gold[i].items() if x >= mg and d in week_ids[w]})
+                 for w in WEEKS for i in gold if any(x >= mg and d in week_ids[w] for d, x in gold[i].items())]
+            rec[f"recall@{depth} {name}"] = round(sum(v) / len(v), 3)
+    res = {"recall": rec, "gain_grade>=1": summ(d1), "gain_grade2": summ(d2),
+           "extra_grade2_per_interest_week": round(sum(extra2) / len(extra2), 3), "seg61_100_grade2_density": round(seg_g2 / seg_n, 4),
+           "judged@100": round(sum(judged) / len(judged), 3)}
+    write_json(out / "score100.json", res)
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("rank", "expand", "rank2", "rank3", "rank4", "score", "score4", "pool60"):
+    for name in ("rank", "expand", "rank2", "rank3", "rank4", "score", "score4", "pool60", "rank100", "pool100", "score100"):
         p = sub.add_parser(name)
-        if name != "pool60":
+        if name not in ("pool60", "pool100"):
             p.add_argument("--snapshots-root", required=True)
         p.add_argument("--out", required=True)
         if name == "expand":
             p.add_argument("--engine", choices=("claude", "stub"), default="claude")
-        if name in ("score", "score4", "pool60"):
+        if name in ("score", "score4", "pool60", "pool100", "score100"):
             p.add_argument("--new-gold")
     p = sub.add_parser("pool")
     p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     {"rank": cmd_rank, "expand": cmd_expand, "rank2": cmd_rank2, "rank3": cmd_rank3, "rank4": cmd_rank4, "pool": cmd_pool, "pool60": cmd_pool60,
-     "score": cmd_score, "score4": cmd_score4}[a.cmd](a)
+     "rank100": cmd_rank100, "pool100": cmd_pool100, "score100": cmd_score100, "score": cmd_score, "score4": cmd_score4}[a.cmd](a)
 
 
 if __name__ == "__main__":
