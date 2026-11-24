@@ -2153,8 +2153,13 @@ def scenario_hyo245(tmp):
 
     row = next((i for i in c.get("/inbox").json()["items"] if i["id"] == iid), None)
     check("확인 필요: 주당 한 항목 · 제목에 열린 줄 수 · 답은 나머지 전부 기각 (이미 거부한 소식은 안 셈)",
-          row and row["kind"] == "check" and row["state"] == "check" and row["title"] == f"자리 질의 확인 필요 — {week} · 4건"
+          row and row["kind"] == "check" and row["state"] == "check" and row["title"] == "자리 질의 확인 필요 — 2026.11.17 ~ 2026.11.24 · 4건"
           and row["actions"] == ["reject_rest"] and row["since"] == chk["made_at"], row)
+    from service import week_range
+    check("주 표기: YYYY.mm.dd — 화요일 ~ 다음 화요일 · 연말 · 이상한 형식은 그대로",
+          week_range("2026-W48") == "2026.11.24 ~ 2026.12.01" and week_range("2026-W41") == "2026.10.06 ~ 2026.10.13"
+          and week_range("2026-W53") == "2026.12.29 ~ 2027.01.05" and week_range("2027-W01") == "2027.01.05 ~ 2027.01.12"
+          and week_range("weird") == "weird" and week_range("2026-W60") == "2026-W60" and week_range(None) is None)
     det = c.get(f"/inbox/{iid}").json()
     groups = {g["slot"]: g for g in det["check"]["groups"]}
     check("상세: 자리마다 묶음 (이름 · repo) · 줄은 처음 자리 아래 한 번 · 다른 자리 이름",

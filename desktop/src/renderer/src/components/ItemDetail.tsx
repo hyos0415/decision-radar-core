@@ -15,6 +15,7 @@ import {
 import { CheckList } from './CheckList'
 import { EditDialog } from './EditDialog'
 import { Markdown } from './Markdown'
+import { weekLabel } from '@renderer/lib/format'
 import { STATE_ICON, STATE_LABEL, waitText } from '@renderer/lib/inbox'
 import { shortcutKey } from '@renderer/lib/shortcuts'
 import {
@@ -212,7 +213,7 @@ export function ItemDetail({
       <div className="panel-scroll">
         <header className="detail-header">
           <h2 className="panel-title">
-            {isCheck && check ? COPY.check.title(check.week, check.open) : detail.title}
+            {isCheck && check ? COPY.check.title(weekLabel(check.week), check.open) : detail.title}
           </h2>
           <div className="detail-meta">
             <span className="tag mono">{detail.kind}</span>

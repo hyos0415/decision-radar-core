@@ -128,6 +128,20 @@ def now_iso():
     return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def week_range(week):
+    """ISO 주(`2026-W48`) → 「2026.11.24 ~ 2026.12.01」 — 화면에 보이는 주 표기 (2026-11-25 사용자: 날짜는 YYYY.mm.dd).
+    주간 수집이 화요일에 돌아 한 주를 화요일 ~ 다음 화요일로 본다. 프론트 `weekLabel`(lib/format.ts)과 같은 식이다.
+    형식이 다르면 그대로 돌려준다. 항목 id · 파일 이름은 그대로 `2026-W48`이다 — 이 표기는 제목에만 쓴다."""
+    m = re.fullmatch(r"(\d{4})-W(\d{2})", week or "")
+    if not m:
+        return week
+    try:
+        tue = dt.date.fromisocalendar(int(m[1]), int(m[2]), 2)
+    except ValueError:
+        return week
+    return f"{tue:%Y.%m.%d} ~ {tue + dt.timedelta(days=7):%Y.%m.%d}"
+
+
 def _days(since):
     try:
         t = dt.datetime.fromisoformat(since)
@@ -1012,7 +1026,7 @@ class RadarService:
     def _check_item_row(self, week, v):
         since = self._check_since(week, v["file"])
         slots = {(rec.get("slots") or [{}])[0].get("id") for rec, _, s in v["rows"] if s == "open"}
-        return {"id": CHECK_PREFIX + week, "kind": "check", "title": f"자리 질의 확인 필요 — {week} · {v['open']}건", "technology": None, "affected": [],
+        return {"id": CHECK_PREFIX + week, "kind": "check", "title": f"자리 질의 확인 필요 — {week_range(week)} · {v['open']}건", "technology": None, "affected": [],
                 "since": since, "waiting_days": _days(since), "state": "check", "actions": ["reject_rest"], "why": None, "action": None, "adr": None,
                 "message": f"후보 {v['open']}건 · 자리 {len(slots)}곳 — 초안으로 만들 것만 고르고 나머지는 기각해요"}
 
