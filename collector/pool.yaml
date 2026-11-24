@@ -1,6 +1,7 @@
 # 출처 풀 — 수집 기준 (docs/design/doc-pipeline.md §4, 2026-10-02 사용자 결정)
 # 기준을 바꾸면 이 파일을 고치고 version을 올린다. 결과를 본 뒤 바꾸면 doc-pipeline에 `변경`으로 남긴다.
-version: 4                  # 2026-11-22: reddit 은퇴 — Reddit이 RSS를 끝냈다 (HYO-189, doc-pipeline §4-1 변경)
+version: 5                  # 2026-11-24: GitHub 통로 ③ 스타 급증 (HYO-47, doc-pipeline §4-3 변경)
+# version 4 (2026-11-22): reddit 은퇴 — Reddit이 RSS를 끝냈다 (HYO-189, doc-pipeline §4-1 변경)
 # version 3 (2026-11-04): 공식 보안 채널(security — OSV · Python · Node.js 공지) 추가 (HYO-170 다)
 # version 2 (2026-10-08): 의존성 릴리스에 npm 경로(package.json 직접 읽기) 추가
 
@@ -36,6 +37,19 @@ github:
     created_from_days: 30
     created_to_days: 7
     min_stars: 500
+  star_surge:                 # 통로 ③ 오래됐는데 지금 뜨는 것 (생긴 지 30일 넘음 — ①·②가 못 본다, HYO-47)
+    # 후보: topic 검색 (sort=updated 상위 100씩). ①·②와 달리 topic으로 미리 자른다 — 오래된 repo 전체는 너무 많다
+    topics: [claude-code, claude, mcp, model-context-protocol, agent-skills, ai-agents, llm, rag,
+             retrieval-augmented-generation, embeddings, reranker, vector-search, llama-cpp, vllm,
+             local-llm, langchain, llm-evaluation, knowledge-graph, ocr, electron, fastapi]
+    min_stars: 500
+    older_than_days: 30       # 통로 ②의 창이 끝나는 곳
+    pushed_within_days: 23
+    history_interval_s: 0.8   # stargazers/history는 core 한도(시간당 5,000) — 검색 간격(2.1초)을 쓰지 않는다
+    # 남기는 기준 — 잠정값 (W48 한 주로 잡음, 2026-11-24). 4주 실사용 뒤 다시 본다
+    surge_ratio: 3            # 지난 7일 ≥ 앞 4주 주평균 × 3
+    surge_min_week: 300       #   그리고 지난 7일 ≥ 300
+    steady_min_30d: 3000      # 또는 지난 30일 ≥ 3,000 (꾸준히 큰 것 — first-seen이 다음 주부터 new:false)
   # 의존성 → GitHub repo. PyPI의 project_urls로 못 찾는 것만 적는다
   dependency_repos:
     vllm: vllm-project/vllm

@@ -147,10 +147,35 @@ def test_reddit_best_pool_wins():
     assert p["r:1"]["pool"] == "reddit:r/LocalLLaMA:flair:News" and p["r:1"]["rank"] == 1
 
 
+def test_surge_slots_after_top_k():
+    # 급증 자리 (HYO-47): 큰 pool의 0.99들 사이에서 216위로 밀리던 급증 repo가 상위 k 바로 뒤 따로 보인다 — steady는 자리 없음
+    hn = [{"id": f"hn:{i}", "source": "hn", "channels": ["stories"], "title": f"story {i}", "url": f"https://e.com/{i}",
+           "signals": {"points": 1000 - i}, "meta": {}} for i in range(30)]
+    def repo(name, gain, kind):
+        return {"id": f"github:o/{name}", "source": "github", "channels": ["star-surge"], "title": f"o/{name}",
+                "url": f"https://github.com/o/{name}", "signals": {"stars": 70000, "stars_7d": gain}, "meta": {"surge": kind}}
+    gh = [repo("big-steady", 9000, "steady"), repo("last30days", 5385, "surge"), repo("small", 400, "surge")]
+    res = topics.build_topics(hn + gh, week="2026-W48", k=10)
+    out = res["topics"]
+    assert res["k"] == 12 and res["base_k"] == 10 and res["counts"]["surge_topics"] == 2, (res["k"], res["counts"])
+    assert [t["title"] for t in out[10:12]] == ["o/last30days", "o/small"] and {t["section"] for t in out[10:12]} == {"surge"}
+    assert [t["section"] for t in out[:10]] == ["single"] * 10                    # 상위 k는 그대로
+    assert next(t for t in out if t["title"] == "o/big-steady")["section"] == "single"
+    plain = topics.build_topics(hn, week="2026-W48", k=10)
+    assert plain["k"] == 10 and plain["counts"]["surge_topics"] == 0               # 급증 없는 주는 예전과 같다
+
+
+def test_star_surge_pool_uses_weekly_gain():
+    # 오래된 repo의 누적 ★(7만)로 새 repo(★500)와 겨루면 늘 이긴다 — 통로 ③은 지난 7일 증가로 따로 잰다 (HYO-47)
+    old = {"id": "github:o/old", "source": "github", "channels": ["star-surge"], "signals": {"stars": 73749, "stars_7d": 5385}}
+    assert topics.pool_values(old) == [("github:star-surge=stars_7d", 5385, None)]
+
+
 def test_signal_label():
     L = topics.signal_label
     assert L("hn=points", 1, 2123) == "HN 2,123점"
     assert L("github:new-repos=stars", 4, 9691) == "GitHub ★9,691"
+    assert L("github:star-surge=stars_7d", 1, 4436) == "GitHub 주간 ★+4,436"
     assert L("huggingface:daily-papers=upvotes", 1, 265) == "HF 논문 265표"
     assert L("reddit:r/LocalLLaMA:top-week", 3, None) == "r/LocalLLaMA 주간 3위"
     assert L("reddit:r/LocalLLaMA:flair:New Model", 7, None) == "r/LocalLLaMA New Model 7위"

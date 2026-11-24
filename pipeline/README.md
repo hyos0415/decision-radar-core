@@ -208,6 +208,7 @@ python pipeline/tests/test_topics.py           # 오프라인 + 변이 5개
 - **1단계 묶기 = 같은 링크 + 크로스포스트만** (`link+crosspost@v1`). 링크 키는 정규화한다: arXiv abs·pdf·HF papers → `arxiv:<id>` · GitHub은 repo 단위(issues·pull·release는 따로) · HF 모델·데이터셋·스페이스 · YouTube `v`. 토론 페이지(HN·Reddit)·이미지 업로더·사이트 첫 화면·localhost는 키가 아니다. 링크가 `MAX_LINKS`(3)개를 넘는 글은 모음 글로 보고 링크로 묶지 않는다. 같은 글쓴이 + 같은 제목의 Reddit 글은 한 글
 - **인기 = 출처 안 순위의 백분위** `1 − (순위 − 0.5)/pool 크기` — pool은 HN points · GitHub stars(new-repos·slow-growers 따로) · HF 논문 upvotes · Reddit·HF의 피드 순위(`rank:*`). 항목은 가장 높은 pool을 쓰고, 화면용 한 마디(`signal`, 예 「HN 2,123점」 「r/LocalLLaMA 주간 3위」)를 붙인다
 - **순위 = 자리 나눔**: 상위 k(잠정 10)의 절반은 여러 출처 토픽(출처 수 → 인기), 나머지는 한 출처 토픽(인기). 한쪽이 모자라면 다른 쪽으로 채운다. 파일에는 전체 순위(`rank` · `section`)가 들어간다
+- **급증 자리** (HYO-47, 2026-11-24): GitHub 통로 ③에서 `surge`로 들어온 글이 든 토픽은 상위 k 바로 뒤 `SURGE_SLOTS`(잠정 5) 칸에 `section: surge`로 따로 둔다 — 순서는 지난 7일 ★ 증가. 파일의 `k`(앱이 보일 개수) = `base_k` + 급증 자리 수. 백분위 인기로는 W48 last30days(작은 pool 6위)가 216위였다 → 급증 자리 13위
 - 후보 = 레인 B 중 인기 신호가 있는 것. 레인 A(의존성 릴리스 · 벤더)는 관문의 일이라 넣지 않는다
 - 토픽 id = 묶인 항목 id들의 해시 — 같은 주를 다시 돌리면 같다 (저장 버튼이 쓴다)
 - W41·W42: 후보 2,062 · 1,993 → 토픽 1,988 · 1,908, 출처를 넘어 묶인 토픽 28 · 31. **묶기 정밀도는 아직 재지 않았다** — 2단계 손 묶음 정답지(HYO-127)에서. 눈으로 본 느슨한 묶음: 한 Reddit 글이 다른 앱 repo를 같이 링크해 두 앱이 한 토픽(W42 DigUp) · 모델 카드와 그 모델을 쓰는 도구 글(GLM-5.3-Flash + Project Maya)

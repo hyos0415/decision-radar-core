@@ -80,6 +80,11 @@ channel:slow-growers a radar:Channel ;
     radar:channelOf source:github ;
     rdfs:comment "통로 2 — 생긴 지 8~30일 ★500" .
 
+channel:star-surge a radar:Channel ;
+    skos:prefLabel "star-surge" ;
+    radar:channelOf source:github ;
+    rdfs:comment "통로 3 — 생긴 지 30일 넘음 · topic 후보 · stargazers/history로 급증(지난 7일 ≥ 4주 주평균×3, 300↑) 또는 30일 ★3,000 (HYO-47)" .
+
 channel:stories a radar:Channel ;
     skos:prefLabel "stories" ;
     radar:channelOf source:hn .

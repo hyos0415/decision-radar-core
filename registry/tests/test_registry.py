@@ -70,7 +70,8 @@ def test_sources_shape():
     assert reg.collection_units() == ["github", "hn", "huggingface", "reddit", "security", "vendor"], reg.collection_units()
     assert reg.of_type("ItemSource") == ["source:github", "source:hn", "source:huggingface", "source:nodejs", "source:osv",
                                          "source:python", "source:reddit", "source:vendor"]
-    assert len(reg.of_type("Channel")) == 11
+    assert len(reg.of_type("Channel")) == 12      # HYO-47: star-surge
+    assert reg.resolve("Channel", "star-surge") == "channel:star-surge"
     # HYO-179: python · nodejs · osv는 security로 묶인다 (OWL 역관계로 채운 items)
     assert {reg.unit_of_source(s) for s in ("python", "nodejs", "osv")} == {"security"}
     assert reg.objects["source:security"]["items"] == ["source:nodejs", "source:osv", "source:python"]

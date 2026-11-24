@@ -89,7 +89,7 @@
 |---|---|---|
 | `CollectionUnit` (수집 단위) | 수집기가 한 번에 돌리고 `run.json`에 실패를 남기는 단위. `health.py` `SOURCES` · `pool.yaml` 절과 같다 | `source:reddit` · `source:hn` · `source:github` · `source:huggingface` · `source:vendor` · `source:security` (6) |
 | `ItemSource` (항목 출처) | 항목의 `source` 값 | 위 다섯(reddit · hn · github · huggingface · vendor)은 **같은 개체가 두 클래스에 다 든다**. 그 밖에 `source:osv` · `source:python` · `source:nodejs`는 ItemSource만이다 (모두 8) |
-| `Channel` (통로) | 항목의 `channels` 값의 종류. 접두(`channelPrefix`)로 알아본다 | `channel:dependency-releases` · `channel:new-repos` · `channel:slow-growers` · `channel:stories` · `channel:trending` · `channel:task` · `channel:daily-papers` · `channel:subreddit`(`r/`) · `channel:vendor`(`vendor:`) · `channel:runtime-security`(`runtime-security:`) · `channel:security-advisories` (11) |
+| `Channel` (통로) | 항목의 `channels` 값의 종류. 접두(`channelPrefix`)로 알아본다 | `channel:dependency-releases` · `channel:new-repos` · `channel:slow-growers` · `channel:star-surge` · `channel:stories` · `channel:trending` · `channel:task` · `channel:daily-papers` · `channel:subreddit`(`r/`) · `channel:vendor`(`vendor:`) · `channel:runtime-security`(`runtime-security:`) · `channel:security-advisories` (12 — star-surge는 2026-11-24 HYO-47) |
 
 | 속성 | 주어 → 대상 | 왜 |
 |---|---|---|

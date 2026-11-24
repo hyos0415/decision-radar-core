@@ -1,4 +1,4 @@
-"""GitHub (doc-pipeline §4-3). 신규 repo 두 통로 + 스택 의존성의 릴리스(조회).
+"""GitHub (doc-pipeline §4-3). 신규 repo 두 통로 + 오래됐는데 지금 뜨는 것(통로 ③ 스타 급증) + 스택 의존성의 릴리스(조회).
 
 repo 자체가 1차 출처라 2단계 검증이 거의 공짜다. topic·언어·키워드로 미리 자르지 않는다.
 토큰: GITHUB_TOKEN 환경 변수, 없으면 `gh auth token`.
@@ -69,6 +69,90 @@ def search(cfg, fetcher, q, channel, report, headers):
             report.setdefault("totals", {})[channel] = d.get("total_count")
             return items
         page += 1
+
+
+# ---- 통로 ③ 스타 급증 (HYO-47) ----------------------------------------------
+# stargazers 목록(starred_at)은 2026-06-30부터 admin · collaborator 전용이다 — 남의 repo는 REST 404 · GraphQL 빈 목록.
+# 대신 stargazers/history가 주별 묶음(`week` 주 시작 unix · `total` · `days` 일요일부터 7일)을 최신 주부터 준다 (repo당 1콜).
+
+def star_surge_query(cfg, now, topic):
+    return (f"topic:{topic} stars:>={cfg['min_stars']} created:<{day(now, cfg['older_than_days'])} "
+            f"pushed:>{day(now, cfg['pushed_within_days'])}")
+
+
+def daily_counts(history):
+    """history 응답 → {YYYY-MM-DD(UTC): 그날 스타 수}."""
+    out = {}
+    for w in history or []:
+        for i, n in enumerate(w.get("days") or []):
+            out[time.strftime("%Y-%m-%d", time.gmtime(w["week"] + i * 86400))] = n
+    return out
+
+
+def surge_stats(history, now):
+    """→ {"stars_7d", "stars_30d", "base_week", "surge_ratio"}. 오늘은 덜 찼으니 어제까지만 센다.
+    기준선 = 그 앞 4주(8~35일 전)의 주평균. 기준선이 0이면 ratio는 None (새로 뜬 것은 ①·②의 몫)."""
+    d = daily_counts(history)
+    ago = lambda a, b: sum(d.get(day(now, k), 0) for k in range(a, b + 1))   # noqa: E731
+    s7, s30 = ago(1, 7), ago(1, 30)
+    base = ago(8, 35) / 4
+    return {"stars_7d": s7, "stars_30d": s30, "base_week": round(base, 1),
+            "surge_ratio": round(s7 / base, 2) if base else None}
+
+
+def surge_kind(stats, cfg):
+    """남길지 — "surge"(급증) · "steady"(꾸준히 큼) · None."""
+    r = stats.get("surge_ratio")
+    if r is not None and r >= cfg["surge_ratio"] and stats["stars_7d"] >= cfg["surge_min_week"]:
+        return "surge"
+    if stats["stars_30d"] >= cfg["steady_min_30d"]:
+        return "steady"
+    return None
+
+
+def star_surge(cfg, fetcher, now, report, headers):
+    cands = {}
+    for topic in cfg.get("topics") or []:
+        url = f"{API}/search/repositories?" + urllib.parse.urlencode(
+            {"q": star_surge_query(cfg, now, topic), "sort": "updated", "order": "desc", "per_page": 100})
+        report["requests"] += 1
+        try:
+            d = fetcher.get_json(url, headers)
+        except Exception as e:  # noqa: BLE001
+            report["failed"].append({"channel": "star-surge", "topic": topic, "error": str(e)[:200]})
+            continue
+        for r in d.get("items", []):
+            cands.setdefault(r["full_name"].lower(), r)
+    host = "api.github.com"
+    search_gap = fetcher.min_interval.get(host)
+    fetcher.min_interval[host] = cfg.get("history_interval_s", 0.8)
+    kept, failed = [], 0
+    try:
+        for r in cands.values():
+            report["requests"] += 1
+            try:
+                hist = fetcher.get_json(f"{API}/repos/{r['full_name']}/stargazers/history?per_page=6", headers)
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                if failed <= 5:   # 같은 고장이 1,000줄 쌓이지 않게
+                    report["failed"].append({"channel": "star-surge", "repo": r["full_name"], "error": str(e)[:200]})
+                continue
+            stats = surge_stats(hist, now)
+            kind = surge_kind(stats, cfg)
+            if not kind:
+                continue
+            it = parse_repos([r], "star-surge")[0]
+            it.signals.update(stats)
+            it.meta["surge"] = kind
+            kept.append(it)
+    finally:
+        if search_gap is None:
+            fetcher.min_interval.pop(host, None)
+        else:
+            fetcher.min_interval[host] = search_gap
+    report["star_surge"] = {"candidates": len(cands), "kept": len(kept), "history_failed": failed,
+                            "surge": sum(i.meta["surge"] == "surge" for i in kept)}
+    return kept
 
 
 # ---- 스택 의존성의 릴리스 ---------------------------------------------------
@@ -295,6 +379,8 @@ def collect(cfg, fetcher, now=None, claude_md_texts=None, target_roots=None, tar
     items, report = [], {"requests": 0, "failed": [], "authenticated": authed}
     for channel, q in queries(cfg, now):
         items += search(cfg, fetcher, q, channel, report, headers)
+    if cfg.get("star_surge"):
+        items += star_surge(cfg["star_surge"], fetcher, now, report, headers)
     if claude_md_texts or target_roots:
         # 하루 겹치게 받는다 — 같은 릴리스는 id가 같아 스냅숏 단계에서 합쳐진다
         window = cfg.get("release_window_days", 8)

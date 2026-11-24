@@ -131,6 +131,75 @@ def test_github_queries():
     assert q["slow-growers"] == "created:2026-09-02..2026-09-25 stars:>=500", q
 
 
+# mvanhorn/last30days-skill stargazers/history?per_page=6 실측 (2026-11-24) — 8주 코퍼스에 한 번도 없던 repo (HYO-47)
+L30_HISTORY = [
+    {"week": 1795305600, "total": 1570, "days": [793, 703, 74, 0, 0, 0, 0]},      # 11/22 주 (오늘 11/24는 덜 참)
+    {"week": 1794700800, "total": 4603, "days": [117, 597, 1026, 926, 722, 585, 630]},
+    {"week": 1794096000, "total": 786, "days": [97, 121, 105, 112, 113, 119, 119]},
+    {"week": 1793491200, "total": 846, "days": [150, 117, 135, 130, 124, 105, 85]},
+    {"week": 1792886400, "total": 834, "days": [149, 125, 110, 96, 120, 117, 117]},
+    {"week": 1792281600, "total": 791, "days": [89, 125, 110, 132, 120, 96, 119]},
+]
+SURGE_CFG = {"topics": ["agent-skills", "claude-code"], "min_stars": 500, "older_than_days": 30, "pushed_within_days": 23,
+             "history_interval_s": 0.8, "surge_ratio": 3, "surge_min_week": 300, "steady_min_30d": 3000}
+NOW_1124 = time.mktime((2026, 11, 24, 12, 0, 0, 0, 0, 0)) - time.timezone
+
+
+def test_github_surge_stats_last30days():
+    s = github.surge_stats(L30_HISTORY, NOW_1124)
+    # 어제(11/23)까지 7일 = 11/17~11/23 · 기준선 = 10/20~11/16 4주
+    assert s["stars_7d"] == 1026 + 926 + 722 + 585 + 630 + 793 + 703 == 5385, s
+    assert s["base_week"] == round((117 + 597 + 786 + 846 + 834 + 110 + 132 + 120 + 96 + 119) / 4, 1), s
+    assert s["surge_ratio"] == round(5385 / 939.25, 2), s
+    assert github.surge_kind(s, SURGE_CFG) == "surge"
+
+
+def test_github_surge_kind_steady_and_none():
+    flat = [{"week": 1795305600 - 7 * 86400 * i, "total": 700, "days": [100] * 7} for i in range(6)]
+    s = github.surge_stats(flat, NOW_1124)
+    assert s["stars_30d"] == 3000 and s["surge_ratio"] == 1.0, s
+    assert github.surge_kind(s, SURGE_CFG) == "steady"                 # 급증은 아니지만 30일 3,000
+    small = [{"week": w["week"], "total": 70, "days": [10] * 7} for w in flat]
+    assert github.surge_kind(github.surge_stats(small, NOW_1124), SURGE_CFG) is None
+    assert github.surge_stats([], NOW_1124)["surge_ratio"] is None       # 기준선 0 → 새로 뜬 것은 ①·②의 몫
+
+
+def test_github_star_surge_query():
+    q = github.star_surge_query(SURGE_CFG, NOW_1124, "agent-skills")
+    assert q == "topic:agent-skills stars:>=500 created:<2026-10-25 pushed:>2026-11-01", q
+
+
+def test_github_star_surge_channel():
+    repo = {"full_name": "mvanhorn/last30days-skill", "html_url": "https://github.com/mvanhorn/last30days-skill",
+            "created_at": "2026-01-23T20:37:37Z", "description": "research skill", "stargazers_count": 73749,
+            "forks_count": 1, "homepage": None, "language": "Python", "topics": ["agent-skills"], "license": None}
+    quiet = {**repo, "full_name": "o/quiet", "html_url": "https://github.com/o/quiet"}
+
+    class F:
+        def __init__(self):
+            self.min_interval = {"api.github.com": 2.1}
+            self.calls, self.gaps = [], []
+        def get_json(self, url, headers=None):
+            self.calls.append(url)
+            self.gaps.append(self.min_interval["api.github.com"])
+            if "/search/" in url:
+                return {"items": [repo, quiet]}                       # 두 topic이 같은 repo를 준다 → 한 번만
+            if "o/quiet" in url:
+                raise RuntimeError("404 not found")
+            return L30_HISTORY
+    f = F()
+    rep = {"requests": 0, "failed": []}
+    items = github.star_surge(SURGE_CFG, f, NOW_1124, rep, {})
+    assert [i.id for i in items] == ["github:mvanhorn/last30days-skill"], items
+    it = items[0]
+    assert it.channels == ["star-surge"] and it.meta["surge"] == "surge" and it.signals["stars_7d"] == 5385, it
+    assert sum("/stargazers/history" in c for c in f.calls) == 2           # 중복 후보는 한 번만 조회
+    assert f.gaps[:2] == [2.1, 2.1] and f.gaps[2:] == [0.8, 0.8], f.gaps    # 검색은 검색 간격, history는 core 간격
+    assert f.min_interval["api.github.com"] == 2.1                          # 끝나면 되돌린다
+    assert rep["star_surge"] == {"candidates": 2, "kept": 1, "history_failed": 1, "surge": 1}, rep
+    assert rep["failed"][0]["repo"] == "o/quiet"
+
+
 def test_github_resolve_override_before_pypi():
     class NoNet:
         def get(self, url):

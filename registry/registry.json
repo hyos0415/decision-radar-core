@@ -8,6 +8,7 @@
    "runtime-security": "channel:runtime-security",
    "security-advisories": "channel:security-advisories",
    "slow-growers": "channel:slow-growers",
+   "star-surge": "channel:star-surge",
    "stories": "channel:stories",
    "subreddit": "channel:subreddit",
    "task": "channel:task",
@@ -78,6 +79,13 @@
     "Channel"
    ]
   },
+  "channel:star-surge": {
+   "channelOf": "source:github",
+   "label": "star-surge",
+   "types": [
+    "Channel"
+   ]
+  },
   "channel:stories": {
    "channelOf": "source:hn",
    "label": "stories",
@@ -120,7 +128,8 @@
    "channels": [
     "channel:dependency-releases",
     "channel:new-repos",
-    "channel:slow-growers"
+    "channel:slow-growers",
+    "channel:star-surge"
    ],
    "collectedBy": "source:github",
    "items": [
@@ -230,7 +239,7 @@
  "sources_sha256": {
   "ontology.ttl": "b87d5d596c41f650b76d4a8a3660458914dd6721d9f88111175be546b9524982",
   "shapes.ttl": "032e3094924a9c44314f5c16fdbf16ae16f6dfd1df3f7dfcd278edbab62b941a",
-  "sources.ttl": "c249dd088d03bdcb7659d41e75b6120266aed4cdfef566bda4fb2b2db36bba78"
+  "sources.ttl": "046f98013dbe474efa6472f58cd170407e39b33f09f6672fcb3b7830104a85ca"
  },
  "version": 1
 }

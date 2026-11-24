@@ -222,7 +222,7 @@ export const COPY = {
   topics: {
     week: '주차',
     tabs: { week: '이번 주', saved: '저장한 화제' },
-    sections: { multi: '여러 출처에 나온 화제', single: '한 출처 화제' },
+    sections: { multi: '여러 출처에 나온 화제', single: '한 출처 화제', surge: 'GitHub 스타 급증' },
     // 더 보기 (HYO-154) — 상위 k 아래는 파일 순위 그대로
     moreSection: (from: number) => `더 보기 — ${from}위부터`,
     more: (shown: number, max: number) => `더 보기 (${shown} / ${max})`,

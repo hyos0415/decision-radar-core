@@ -241,6 +241,21 @@ excludes:
 변경 (2026-10-08, 데스크톱 앱(Electron·React)이 생겨 CLAUDE.md 표의 npm 이름을 PyPI로 찾으면 엉뚱한 repo가 잡힘): 의존성 이름을 대상 repo의 `package.json`에서 직접 읽고 npm registry의 `repository`로 GitHub repo를 찾는다. CLAUDE.md 표의 `(npm, …)` 행은 건너뛴다. 수집 기준 `pool.yaml` version 1 → 2.
 
 - 통로 ②가 필요한 이유: 7일 창만 보면 첫 주 30★ → 둘째 주 300★인 repo는 한 번도 잡히지 않는다. HYO-47(스타 증가 속도)이 생기면 대체 후보
+
+변경 (2026-11-24, 사용자 — HYO-47 재개): **통로 ③ 스타 급증**(`star-surge`)을 더한다. ①·②와 의존성 릴리스는 그대로 둔다. 수집 기준 `pool.yaml` version 4 → 5.
+
+- 이유: 생긴 지 30일 넘은 repo는 우리 의존성이 아니면 들어올 통로가 없다. `mvanhorn/last30days-skill`(★7.4만, Claude Code 스킬 — detect와 겹친다)이 W41\~W48 8주 코퍼스에 0회였다. 사전 측정(스택·관심사 topic 21개 × ★500↑ × 30일 넘음 × 11월 push, 1,160 repo): 30일 ★1,000↑ 166개 중 **130개가 코퍼스에 한 번도 없었다**. 급증(아래 기준) 10개 중 8개도 없었다 (`stablyai/orca` · `nexu-io/openmotion` …)
+- 왜 ②를 대체하지 않나: ②는 생긴 지 8\~30일 · 누적 ★로 본다. ③은 30일 넘은 것만 · 증가로 본다. 겹치지 않는다
+- 「매주 쌓아야 계산된다」(§3 표)가 바뀌었다: `GET /repos/{o}/{r}/stargazers`(starred_at)는 **2026-06-30부터 admin · collaborator 전용**이다(남의 repo는 REST 404 · GraphQL 빈 목록). 대신 `GET /repos/{o}/{r}/stargazers/history`가 주별 묶음(주 시작 · 합 · 일요일부터 7일)을 준다 — repo당 1콜, 첫 주부터 4주 기준선이 나온다
+- 후보: topic 검색(`topic:<t> stars:>=500 created:<30일 전 pushed:>23일 전`, sort=updated 상위 100). ①·②의 「topic 필터 없음」과 다르다 — 오래된 repo 전체는 너무 많아 스택·관심사 topic으로 미리 자른다. 이 topic 밖에서 뜬 것은 여전히 놓친다 (topic 목록은 `pool.yaml`)
+- 남기는 기준 (잠정 — W48 한 주로 잡음. 4주 실사용 뒤 다시 본다):
+  - **급증** `surge`: 어제까지 7일 ★ ≥ 그 앞 4주 주평균 × 3, 그리고 ≥ 300
+  - **꾸준히 큼** `steady`: 어제까지 30일 ★ ≥ 3,000 — 첫 주에 몰려 들어오고(W48 측정 57개), 다음 주부터 first-seen이 `new: false`
+- 신호: `signals.stars_7d · stars_30d · base_week · surge_ratio`, `meta.surge`. 화제(레인 C) 인기는 누적 ★가 아니라 `stars_7d`로 잰다(pool `github:star-surge=stars_7d`, 「GitHub 주간 ★+4,436」)
+- 화제 **급증 자리** (사용자 2026-11-24): 백분위 인기만으로는 급증 repo가 묻혔다 — W48 + 통로 ③으로 재 보니 last30days 216위 · orca 113위, 상위 10은 그대로. `surge` 토픽은 상위 k 뒤 5칸(잠정)에 따로 둔다 → last30days 13위. `steady`는 자리 없이 백분위 순위대로
+- detect(레인 B 관심사 질의)까지는 아직 안 간다: W48 재생(모델 없음)에서 82개 중 28개가 관심사 BM25 상위 60에 들었고, last30days · orca는 8개 관심사 어디에도 없었다 — 「Claude Code 스킬 · 에이전트 개발 도구」 같은 관심사가 없다. 관심사 추가는 따로 (HYO-47 댓글)
+- 요청: 검색 21회(2.1초 간격) + history 후보 수(약 1,100회, 0.8초 간격 — core 한도 시간당 5,000). 수집이 약 15분 늘어난다
+- 홍보성 repo가 많다(agent-skills · claude-code topic) — 「뜬 것」을 거르는 건 레인 B(관심사) · C(화제)의 몫이고 수집은 거르지 않는다(원칙 1)
 - topic 필터 없음(상위 100 중 58개가 topic 없음) · 언어 필터 없음(`jevgrep`은 TypeScript) · 키워드 사전 컷 없음
 - 한도: 검색 분당 30회, REST 시간당 5,000회 (확인)
 

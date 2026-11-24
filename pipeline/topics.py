@@ -123,6 +123,8 @@ def pool_values(item):
         for ch in chans:
             if ch in ("new-repos", "slow-growers"):
                 out.append((f"github:{ch}=stars", s["stars"], None))
+            elif ch == "star-surge" and s.get("stars_7d") is not None:   # 오래된 repo — 누적 ★가 아니라 지난 7일 증가로 잰다 (HYO-47)
+                out.append(("github:star-surge=stars_7d", s["stars_7d"], None))
     elif src == "huggingface" and "daily-papers" in chans and s.get("upvotes") is not None:
         out.append(("huggingface:daily-papers=upvotes", s["upvotes"], None))
     return out
@@ -168,6 +170,8 @@ def signal_label(pool, rank, value):
         return f"HN {value:,}점"
     if sig == "stars":
         return f"GitHub ★{value:,}"
+    if sig == "stars_7d":
+        return f"GitHub 주간 ★+{value:,}"
     if sig == "upvotes":
         return f"HF 논문 {value:,}표"
     src, _, feed = name.partition(":")
@@ -237,7 +241,8 @@ def build_topics(items, week=None, k=K_DEFAULT):
             sources[it["source"]] += 1
             rows.append({"id": it["id"], "source": it["source"], "title": it.get("title") or "", "url": it.get("url") or "",
                          "pop": p["pop"], "pool": p["pool"], "rank": p["rank"], "pool_size": p["size"], "value": p["value"],
-                         "signal": signal_label(p["pool"], p["rank"], p["value"]), "new": it.get("new", True)})
+                         "signal": signal_label(p["pool"], p["rank"], p["value"]), "new": it.get("new", True),
+                         **({"surge": (it.get("meta") or {}).get("surge")} if "star-surge" in (it.get("channels") or []) else {})})
         ids = sorted(r["id"] for r in rows)
         keys = sorted({k for i in g for k in keys_of[i] if not k.startswith("xpost:")})
         head = rows[0]
@@ -248,15 +253,25 @@ def build_topics(items, week=None, k=K_DEFAULT):
             "popularity": head["pop"], "links": keys, "items": rows,
         })
     topics = rank_topics(topics, k)
+    n_surge = sum(t["section"] == "surge" for t in topics)
     counts = {"items": len(items), "lane_b": len(lane_b), "candidates": len(cands), "list_posts": list_posts,
               "topics": len(topics), "multi_item_topics": sum(t["n_items"] > 1 for t in topics),
-              "cross_source_topics": sum(t["n_sources"] > 1 for t in topics)}
-    return {"lane": "C", "method": METHOD, "week": week, "k": k, "multi_slots": multi_slots(k), "counts": counts,
-            "topics": topics}
+              "cross_source_topics": sum(t["n_sources"] > 1 for t in topics), "surge_topics": n_surge}
+    # k = 보일 개수 (앱이 파일의 k를 읽는다) — 상위 k + 급증 자리. 급증이 없는 주는 예전과 같다
+    return {"lane": "C", "method": METHOD, "week": week, "k": k + n_surge, "base_k": k, "multi_slots": multi_slots(k),
+            "surge_slots": SURGE_SLOTS, "counts": counts, "topics": topics}
 
 
 def multi_slots(k):
     return k // 2
+
+
+SURGE_SLOTS = 5   # 급증 자리 (HYO-47, 사용자 2026-11-24) — 상위 k와 따로. 잠정 (W48 급증 14개)
+
+
+def is_surge(t):
+    """GitHub 통로 ③에서 「급증」으로 들어온 글이 든 토픽 (꾸준히 큰 것 steady는 아니다)."""
+    return any(r.get("surge") == "surge" for r in t.get("items") or [])
 
 
 def rank_topics(topics, k):
@@ -264,18 +279,28 @@ def rank_topics(topics, k):
 
     출처 수만으로 줄 세우면 W42에서 여러 출처 토픽 31개가 상위를 다 차지해 HN 2,042점 Mistral Large 4가 35위로 밀렸다.
     한쪽이 모자라면 다른 쪽으로 채운다. 상위 k 뒤는 두 줄을 같은 방식으로 이어 붙인다 (보이지 않는 순위 — 측정용).
-    각 토픽에 `section`(multi · single)과 `rank`를 붙인다.
+    각 토픽에 `section`(multi · single · surge)과 `rank`를 붙인다.
+
+    급증 자리 (HYO-47, 2026-11-24): 급증 토픽은 상위 k 바로 뒤 SURGE_SLOTS 칸에 따로 둔다 — 백분위 인기로는 82개짜리 작은 pool의
+    6위(last30days, 0.93)가 216위로 밀렸다. 급증 안 순서는 지난 7일 ★ 증가. 그 수만큼 파일의 보일 개수(`k`)가 는다 — build_topics.
     """
-    multi = sorted((t for t in topics if t["n_sources"] > 1), key=lambda t: (-t["n_sources"], -t["popularity"], t["id"]))
-    single = sorted((t for t in topics if t["n_sources"] == 1), key=lambda t: (-t["popularity"], t["id"]))
+    week_gain = lambda t: max(r.get("value") or 0 for r in t["items"] if r.get("surge") == "surge")   # noqa: E731 — stars_7d pool 값
+    surge = sorted((t for t in topics if is_surge(t)), key=lambda t: (-week_gain(t), t["id"]))
+    shown_surge = surge[:SURGE_SLOTS]
+    held = {t["id"] for t in shown_surge}
+    rest = [t for t in topics if t["id"] not in held]
+    multi = sorted((t for t in rest if t["n_sources"] > 1), key=lambda t: (-t["n_sources"], -t["popularity"], t["id"]))
+    single = sorted((t for t in rest if t["n_sources"] == 1), key=lambda t: (-t["popularity"], t["id"]))
     for t in multi:
         t["section"] = "multi"
     for t in single:
         t["section"] = "single"
+    for t in shown_surge:
+        t["section"] = "surge"
     m = min(multi_slots(k), len(multi))
     s = min(k - m, len(single))
     m = min(k - s, len(multi))                                  # 한 출처가 모자라면 여러 출처로 채운다
-    head = multi[:m] + single[:s]
+    head = multi[:m] + single[:s] + shown_surge
     out = head + multi[m:] + single[s:]
     for r, t in enumerate(out, 1):
         t["rank"] = r
@@ -317,10 +342,10 @@ def main(argv=None):
     path.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     c = res["counts"]
     print(f"{res['week'] or '?'} · 후보 {c['candidates']} (레인 B {c['lane_b']}, 모음 글 {c['list_posts']}) → 토픽 {c['topics']} · "
-          f"여러 글 {c['multi_item_topics']} · 출처를 넘은 {c['cross_source_topics']}")
-    for t in res["topics"][:a.k]:
+          f"여러 글 {c['multi_item_topics']} · 출처를 넘은 {c['cross_source_topics']} · 급증 자리 {c['surge_topics']}")
+    for t in res["topics"][:res["k"]]:
         srcs = " · ".join(f"{s} {n}" for s, n in t["sources"].items())
-        print(f"{t['rank']:>3}. {t['section'][0]} [{srcs}] {t['title'][:80]}  ({t['items'][0]['signal']})")
+        print(f"{t['rank']:>3}. {dict(multi='m', single='s', surge='g')[t['section']]} [{srcs}] {t['title'][:80]}  ({t['items'][0]['signal']})")
     print(f"-> {path}")
     return 0
 

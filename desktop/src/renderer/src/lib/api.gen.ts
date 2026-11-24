@@ -2422,10 +2422,10 @@ export interface components {
       rank: number
       /**
        * Section
-       * @description multi: 여러 출처에 나온 화제 자리 · single: 한 출처 화제 자리
+       * @description multi: 여러 출처에 나온 화제 자리 · single: 한 출처 화제 자리 · surge: GitHub 스타 급증 자리 (상위 k와 따로, HYO-47)
        * @enum {string}
        */
-      section: 'multi' | 'single'
+      section: 'multi' | 'single' | 'surge'
       /**
        * Title
        * @description 가장 인기 있는 글의 제목

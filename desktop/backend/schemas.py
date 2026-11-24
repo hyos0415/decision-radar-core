@@ -591,7 +591,8 @@ class TopicRow(BaseModel):
     id: str = Field(description="토픽 id (t-<해시>) — 같은 글 묶음이면 주를 다시 만들어도 같다")
     week: str
     rank: int = Field(description="그 주의 순위 (1부터)")
-    section: Literal["multi", "single"] = Field(description="multi: 여러 출처에 나온 화제 자리 · single: 한 출처 화제 자리")
+    section: Literal["multi", "single", "surge"] = Field(
+        description="multi: 여러 출처에 나온 화제 자리 · single: 한 출처 화제 자리 · surge: GitHub 스타 급증 자리 (상위 k와 따로, HYO-47)")
     title: str = Field(description="가장 인기 있는 글의 제목")
     url: str = Field(description="그 글의 링크")
     n_sources: int

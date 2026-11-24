@@ -401,7 +401,7 @@ export function TopicsView({ refreshKey }: { refreshKey: number }): React.JSX.El
   // 상위 k 뒤는 파이프라인 파일 순위 그대로 한 묶음 — 출처 자리 나눔은 상위 k에만 있다
   const more = rows.slice(k)
   const groups = [
-    ...(['multi', 'single'] as const).map((s) => ({
+    ...(['multi', 'single', 'surge'] as const).map((s) => ({
       key: s as string,
       title: T.sections[s],
       items: head.filter((r) => r.section === s)

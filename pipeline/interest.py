@@ -58,6 +58,10 @@ TOPIC_EN = {
     "preference-optimization": "Reinforcement learning and preference optimization (DPO, ORPO)",
     "code-impact": "Code understanding and impact analysis",
     "model-routing-cost": "Model routing and cost reduction",
+    # radar-profile v4 (2026-11-24, HYO-47 — adr PR #74)
+    "research-agents": "Research agents that monitor and summarize recent news and community discussion",
+    "coding-agent-ops": "Tools for running and orchestrating coding agents",
+    "agent-skills": "Claude Code skills, plugins and agent extensions",
 }
 
 # ---- 1단계: BM25 -----------------------------------------------------------------------------------------------
