@@ -219,6 +219,19 @@ def test_detect_feed_adds_week_picks_as_new_technology():
         assert detect_feed.build(run, empty)["to_detect"] == 0, "interest.json이 없으면 예전 그대로"
 
 
+def test_github_topics_indexed_not_shown_to_judge():
+    # HYO-47: W48 Orca — 설명엔 「fleet of bots」뿐, orchestration · worktrees는 topic에만. 색인에는 넣고 판정자 본문엔 안 보인다
+    orca = _it("github:stablyai/orca", "stablyai/orca", "Orca lets you run a fleet of bots with your own subscription.",
+               source="github", meta={"topics": ["agent-ide", "orchestration", "worktrees"]})
+    other = _it("github:o/notes", "o/notes", "A note taking app with markdown.", source="github", meta={"topics": ["notes"]})
+    hn = _it("hn:1", "Show HN: my blog", "orchestration of my thoughts", source="hn", meta={"topics": ["worktrees"]})   # GitHub만
+    idx = interest.BM25([orca, other])
+    assert [d for d, _ in idx.search("agent orchestration, worktree", 5)] == ["github:stablyai/orca"]
+    assert "Topics: agent ide, orchestration, worktrees" in interest.index_text(orca)
+    assert "Topics" not in interest.index_text(hn)
+    assert "Topics" not in interest.doc_brief(orca), "판정자에게 보이는 본문은 그대로"
+
+
 TESTS = [(n, f) for n, f in globals().items() if n.startswith("test_")]
 
 
@@ -258,6 +271,7 @@ def mutations():
          lambda: setattr(interest, "TOPK", 60) or setattr(interest.run, "__defaults__", ("claude", interest.DEFAULT_MODEL, None, False, 60))),
         ("어미를 안 뗌", lambda: setattr(interest, "stem", lambda t: t), lambda: setattr(interest, "stem", orig_stem)),
         ("첫 조각만 봄", lambda: setattr(interest, "chunks_of", first_chunk_only), lambda: setattr(interest, "chunks_of", orig_chunks)),
+        ("GitHub topic을 색인 안 함", lambda: setattr(interest, "INDEX_TOPICS", False), lambda: setattr(interest, "INDEX_TOPICS", True)),
         ("등급 1도 picks에", lambda: setattr(interest, "run", picks_with_grade1), lambda: setattr(interest, "run", orig_run)),
         ("주 10건 상한 없음", lambda: setattr(interest, "check_picks", no_cap), lambda: setattr(interest, "check_picks", orig_picks)),
         ("모델 실패 시 대신 고르지 않음", lambda: setattr(interest, "choose_week", no_fallback), lambda: setattr(interest, "choose_week", orig_choose_week)),
