@@ -28,7 +28,8 @@ import run_interest as RI                                    # noqa: E402  판�
 
 HERE = Path(__file__).resolve().parent
 WEEKS = ["2026-W43", "2026-W44", "2026-W45", "2026-W46"]
-ARMS = ("R0", "R1", "R2")
+ARMS = ("R0", "R1", "R2", "R3a", "R3b")
+R3_WEIGHTS = {"R3a": 2, "R3b": 4}      # 원 질의 가중치 (등록 변경 2026-11-24) — 확장 질의는 1
 K = 60                       # 순위 길이 (제품 TOPK) — 주 지표는 @30
 RRF_K = 60
 PRF_TOP = 10                 # 확장 세션에 보이는 관심사별 R1 상위 제목 수
@@ -66,11 +67,12 @@ def index_for(snapshot, topics):
         PI.INDEX_TOPICS = orig
 
 
-def rrf(lists, k=RRF_K, depth=K):
+def rrf(lists, k=RRF_K, depth=K, weights=None):
     score = {}
-    for rows in lists:
+    for n, rows in enumerate(lists):
+        w = weights[n] if weights else 1.0
         for r, d in enumerate(rows, 1):
-            score[d] = score.get(d, 0.0) + 1.0 / (k + r)
+            score[d] = score.get(d, 0.0) + w / (k + r)
     return [d for d, _ in sorted(score.items(), key=lambda kv: (-kv[1], kv[0]))][:depth]
 
 
@@ -160,6 +162,20 @@ def cmd_rank2(a):
         print(f"{w}: R2")
 
 
+def cmd_rank3(a):
+    qs, out = queries(), Path(a.out)
+    for w in WEEKS:
+        ex = read_json(out / w / "expand.json")["extra"]
+        idx, _ = index_for(Path(a.snapshots_root) / w, True)
+        for arm, wt in R3_WEIGHTS.items():
+            res = {}
+            for i, q in qs.items():
+                lists = [[d for d, _ in idx.search(x, K)] for x in [q, *ex.get(i, [])]]
+                res[i] = rrf(lists, weights=[wt] + [1.0] * (len(lists) - 1))
+            write_json(out / w / f"{arm}.json", res)
+        print(f"{w}: R3a · R3b")
+
+
 def gold_all(new_gold=None):
     g = {i: {d: v["grade"] for d, v in docs.items()} for i, docs in read_json(HERE / "gold-v2.json").items()}
     if new_gold and Path(new_gold).exists():
@@ -219,7 +235,8 @@ def cmd_score(a):
         return {"mean": round(sum(flat) / len(flat), 3) if flat else None, "ci95_cluster": RI.cluster_ci(d),
                 "wins": wins, "losses": losses, "ties": len(flat) - wins - losses}
 
-    comps = {"R1-R0": diff("R1", "R0"), "R2-R1": diff("R2", "R1"), "R2-R0": diff("R2", "R0")}
+    comps = {"R1-R0": diff("R1", "R0"), "R2-R1": diff("R2", "R1"), "R2-R0": diff("R2", "R0"),
+             "R3a-R1": diff("R3a", "R1"), "R3b-R1": diff("R3b", "R1"), "R3a-R2": diff("R3a", "R2"), "R3b-R2": diff("R3b", "R2")}
     cost = [read_json(out / w / "expand.json") for w in WEEKS]
     res = {"weeks": WEEKS, "table": table, "comparisons": comps,
            "expand": {"sessions": sum(1 for c in cost if c.get("engine") != "stub"),
@@ -239,7 +256,7 @@ def recall_at(ranked, grades, mg, depth):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("rank", "expand", "rank2", "score"):
+    for name in ("rank", "expand", "rank2", "rank3", "score"):
         p = sub.add_parser(name)
         p.add_argument("--snapshots-root", required=True)
         p.add_argument("--out", required=True)
@@ -250,7 +267,7 @@ def main(argv=None):
     p = sub.add_parser("pool")
     p.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    {"rank": cmd_rank, "expand": cmd_expand, "rank2": cmd_rank2, "pool": cmd_pool, "score": cmd_score}[a.cmd](a)
+    {"rank": cmd_rank, "expand": cmd_expand, "rank2": cmd_rank2, "rank3": cmd_rank3, "pool": cmd_pool, "score": cmd_score}[a.cmd](a)
 
 
 if __name__ == "__main__":
