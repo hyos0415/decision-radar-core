@@ -7,6 +7,8 @@
   관심사마다 영어 낱말 질의(영어 topic + 별칭 + 예시)로 레인 B 후보 상위 TOPK(60)를 뽑는다.
   사용자 11/12 「상위 60으로」: 상위 30에서 이름이 그대로 나오는 정답이 밀려나는 것 같아서다.
   문서는 「제목 + 본문 창(WINDOW 낱말)」 조각으로 나누고, 문서 점수는 가장 높은 조각의 점수다(Arena S2와 같은 모양).
+  GitHub repo는 topic도 색인한다 (`index_text`, HYO-47 — `eval/interest/results-2026-11-24-expand.md`: recall@30 +0.015,
+  모델 질의 확장은 가를 수 없어 넣지 않았다).
 2단계 판정 — 구독 `claude -p`로 관심사마다 한 세션 돌린다. 등급 0~2는 eval 정답과 같은 규칙이다.
   2 = 이 관심사의 특정한 새 도구·모델·기법·논문·벤치마크, 1 = 주제만 맞음, 0 = 주제 아님.
 
@@ -100,10 +102,23 @@ def item_text(item):
     return text
 
 
+INDEX_TOPICS = True          # GitHub topic도 색인한다 (HYO-47 — eval/interest/results-2026-11-24-expand.md R1, recall@30 +0.015 [0.004, 0.026])
+
+
+def index_text(item):
+    """BM25가 읽는 본문 — 본문 + GitHub repo면 topic 줄. 판정자에게 보이는 본문(doc_brief)은 그대로 item_text다.
+    Orca는 설명(「fleet of bots」)에 없고 topic(orchestration · worktrees · agent-ide)에만 있었다."""
+    text = item_text(item)
+    tp = (item.get("meta") or {}).get("topics") or []
+    if INDEX_TOPICS and item.get("source") == "github" and tp:
+        text += "\nTopics: " + ", ".join(x.replace("-", " ") for x in tp)
+    return text
+
+
 def chunks_of(item):
     """[(조각 토큰)] — 제목 + 본문 창. 본문이 없으면 제목만."""
     title = tokens(item.get("title") or "")
-    body = tokens(item_text(item))
+    body = tokens(index_text(item))
     if not body:
         return [title]
     return [title + body[i:i + WINDOW] for i in range(0, len(body), WINDOW)]
