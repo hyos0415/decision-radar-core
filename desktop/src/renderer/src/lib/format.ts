@@ -24,8 +24,9 @@ export function revisitParts(s: RevisitSummary): { text: string; strong: boolean
   return out
 }
 
-// ISO 주(`2026-W48`) → 「11.24 ~ 12.1 (W48)」. 주간 수집이 화요일에 돌아 한 주의 구간을 화요일 ~ 다음 화요일로 보인다
-// (W48 = 11/24 수집). 형식이 다르면 그대로 돌려준다. UTC로만 계산해 시간대에 따라 하루가 밀리지 않는다.
+// ISO 주(`2026-W48`) → 「2026.11.24 ~ 2026.12.01」 (날짜는 YYYY.mm.dd — 2026-11-25 사용자). 주간 수집이 화요일에 돌아
+// 한 주의 구간을 화요일 ~ 다음 화요일로 보인다(W48 = 11/24 수집). 형식이 다르면 그대로 돌려준다. UTC로만 계산해 시간대에 따라
+// 하루가 밀리지 않는다. 서버 제목(`service.week_range`)과 같은 식이다.
 export function weekLabel(week: string): string {
   const m = /^(\d{4})-W(\d{2})$/.exec(week)
   if (!m) return week
@@ -36,8 +37,9 @@ export function weekLabel(week: string): string {
   const day = 86_400_000
   const tue = new Date(jan4 - dow * day + (wk - 1) * 7 * day + day)
   const end = new Date(tue.getTime() + 7 * day)
-  const md = (d: Date): string => `${d.getUTCMonth() + 1}.${d.getUTCDate()}`
-  return `${md(tue)} ~ ${md(end)} (W${m[2]})`
+  const ymd = (d: Date): string =>
+    `${d.getUTCFullYear()}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${String(d.getUTCDate()).padStart(2, '0')}`
+  return `${ymd(tue)} ~ ${ymd(end)}`
 }
 
 export function dateOnly(iso: string | null | undefined): string {

@@ -103,7 +103,8 @@ export const COPY = {
   // 자리 질의 「확인 필요」 (components/CheckList.tsx, HYO-245) — 주당 한 항목, 후보마다 초안 만들기 · 기각
   check: {
     // 서버 제목(service._check_item_row)과 같은 모양 — 답할 때마다 남은 건수로 다시 그린다
-    title: (week: string, open: number) => `자리 질의 확인 필요 — ${week} · ${open}건`,
+    // range = weekLabel(week) — 「2026.11.24 ~ 2026.12.01」
+    title: (range: string, open: number) => `자리 질의 확인 필요 — ${range} · ${open}건`,
     intro: '자리 질의가 적합도 1로 본 후보예요. 초안으로 만들 것만 고르고 나머지는 기각해요',
     draft: '초안 만들기',
     drafting: '초안을 만들고 있어요…',
