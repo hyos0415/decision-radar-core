@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { api, type WeekList, type WeekListItem } from '@renderer/lib/api'
+import { weekLabel } from '@renderer/lib/format'
 import { cn } from '@renderer/lib/utils'
 import { PageHeader } from './Status'
 import { COPY } from '../../../copy'
@@ -253,7 +254,7 @@ export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.
             >
               {data.weeks.map((w) => (
                 <option key={w} value={w}>
-                  {w}
+                  {weekLabel(w)}
                 </option>
               ))}
             </select>

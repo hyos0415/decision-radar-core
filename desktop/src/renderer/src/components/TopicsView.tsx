@@ -11,7 +11,7 @@ import {
   type TopicRow
 } from '@renderer/lib/api'
 import { cn } from '@renderer/lib/utils'
-import { dateOnly } from '@renderer/lib/format'
+import { dateOnly, weekLabel } from '@renderer/lib/format'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { PageHeader } from './Status'
@@ -319,7 +319,7 @@ function SavedList({
               {t.title}
             </ExternalLinkText>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="mono">{t.week}</span>
+              <span className="mono">{weekLabel(t.week)}</span>
               <SourceBadges sources={t.sources} />
               <span>{T.posts(t.n_items)}</span>
               <span>{T.savedAt(dateOnly(t.saved_at))}</span>
@@ -436,7 +436,7 @@ export function TopicsView({ refreshKey }: { refreshKey: number }): React.JSX.El
               >
                 {data.weeks.map((w) => (
                   <option key={w} value={w}>
-                    {w}
+                    {weekLabel(w)}
                   </option>
                 ))}
               </select>
