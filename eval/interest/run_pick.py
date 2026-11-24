@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 WEEKS = E.WEEKS
 ACTIVE8 = ["hybrid-sparse-retrieval", "embeddings-rerankers", "graph-rag", "vector-index-efficiency",
            "agent-runtime", "llm-eval", "small-local-models", "guardrails-pii"]
-DEPTHS = (60, 100)
+DEPTHS = (30, 60, 100)
 RATE_BATCH = 100
 SEED = 20261124
 
@@ -77,10 +77,11 @@ def build_per(week, depth, runs, labels, items):
 def cmd_cands(a):
     work, labels = Path(a.work), labels_all(a.work)
     docs = {}
+    depths = tuple(int(x) for x in a.depths.split(",")) if a.depths else DEPTHS
     for w in WEEKS:
         items = {it["id"]: it for it in RI.lane_b_items(Path(a.snapshots_root) / w)}
         runs = read_json(Path(a.src) / w / "R1d100.json")
-        for depth in DEPTHS:
+        for depth in depths:
             per = build_per(w, depth, runs, labels, items)
             cands = PI.pick_candidates(per)
             write_json(work / "cands" / f"{w}-{depth}.json", {"per": per, "cands": cands})
@@ -88,6 +89,11 @@ def cmd_cands(a):
                 docs.setdefault(c["id"], {"id": c["id"], "title": c["title"], "source": c["source"], "week": w,
                                            "text": " ".join(PI.item_text(items[c["id"]]).split())[:PI.BODY_CHARS], "interests": []})["interests"].append(c["interest"])
             print(f"{w} 깊이 {depth}: 후보 {len(cands)}")
+    if a.depths:      # 일부 깊이만 다시 만들 때는 평가 대상 · 평가 파일을 건드리지 않는다 (이미 매긴 점수 재사용)
+        rated = ratings(work)
+        miss = [d for d in docs if d not in rated]
+        print(f"평가 점수 없는 후보 {len(miss)}개" + (" — rate를 먼저 돌린다" if miss else ""))
+        return
     write_json(work / "rate_docs.json", list(docs.values()))
     print(f"평가 대상 글 {len(docs)}개 · 세션 {-(-len(docs) // RATE_BATCH)}")
 
@@ -167,9 +173,12 @@ def ratings(work):
 
 def cmd_pick(a):
     work, prof = Path(a.work), profile8()
-    reps = {"P1@60": (60, 0), "P1@100": (100, 0), "P1@100r": (100, 1)}
+    reps = {"P1@60": (60, 0), "P1@100": (100, 0), "P1@100r": (100, 1), "P1@30": (30, 0), "P1@30r": (30, 1), "P1@60r": (60, 1)}
+    only = set(a.arms.split(",")) if a.arms else set(reps)
     for w in WEEKS:
         for name, (depth, rep) in reps.items():
+            if name not in only:
+                continue
             path = work / "pick" / f"{w}-{name}.json"
             if path.exists():
                 continue
@@ -205,25 +214,25 @@ def cmd_score(a):
                                           "got3": round(sum(r["got3"] for r in rnd) / 200, 2), "of3": n3, "n": 10}
             rows[(w, depth, "P3 규칙")] = stat(arms["P3 규칙"])
             rows[(w, depth, "oracle 상위 10")] = stat([i for i, _ in sorted(sc.items(), key=lambda kv: -kv[1])[:10]])
-            for name in (("P1@60",) if depth == 60 else ("P1@100", "P1@100r")):
+            for name in {30: ("P1@30", "P1@30r"), 60: ("P1@60", "P1@60r"), 100: ("P1@100", "P1@100r")}[depth]:
                 f = work / "pick" / f"{w}-{name}.json"
                 if f.exists():
                     rows[(w, depth, name)] = stat([p["id"] for p in read_json(f)["picks"]])
             rows[(w, depth, "후보")] = {"n": len(cands), "mean": round(sum(sc.values()) / len(sc), 3), "of3": n3}
     out = {f"{w}|{dp}|{arm}": v for (w, dp, arm), v in rows.items()}
     write_json(work / "score_pick.json", out)
-    arms = ["P1@60", "P1@100", "P1@100r", "P3 규칙", "P4 무작위", "oracle 상위 10", "후보"]
+    arms = ["P1@30", "P1@30r", "P1@60", "P1@60r", "P1@100", "P1@100r", "P3 규칙", "P4 무작위", "oracle 상위 10", "후보"]
     print("주 · 팔 별 평균 점수 (3점 만점)")
     for arm in arms:
-        vals = [rows[(w, dp, arm)] for w in WEEKS for dp in DEPTHS if (w, dp, arm) in rows]
         if arm in ("P3 규칙", "P4 무작위", "oracle 상위 10", "후보"):
             for dp in DEPTHS:
                 v = [rows[(w, dp, arm)]["mean"] for w in WEEKS]
                 print(f"{arm:12} 깊이{dp:>4}  주별 {v}  평균 {round(sum(v) / len(v), 3)}")
         else:
-            v = [rows[(w, 60 if arm == 'P1@60' else 100, arm)]["mean"] for w in WEEKS if (w, 60 if arm == 'P1@60' else 100, arm) in rows]
+            dp = int(arm.split("@")[1].rstrip("r"))
+            v = [rows[(w, dp, arm)]["mean"] for w in WEEKS if (w, dp, arm) in rows]
             if v:
-                print(f"{arm:12} 주별 {v}  평균 {round(sum(v) / len(v), 3)}")
+                print(f"{arm:12} 주별 {v}  평균 {round(sum(v) / len(v), 3)}  점수3 잡음 {[rows[(w, dp, arm)]['got3'] for w in WEEKS if (w, dp, arm) in rows]} / {[rows[(w, dp, arm)]['of3'] for w in WEEKS if (w, dp, arm) in rows]}")
 
 
 def main(argv=None):
@@ -233,10 +242,13 @@ def main(argv=None):
     p.add_argument("--snapshots-root", required=True)
     p.add_argument("--work", required=True)
     p.add_argument("--src", required=True, help="R1d100.json이 든 작업 폴더 (<주>/R1d100.json)")
+    p.add_argument("--depths", default="", help="쉼표로 구분한 깊이만 만든다(예: 30). 평가 대상은 건드리지 않는다")
     for name in ("rate", "pick"):
         p = sub.add_parser(name)
         p.add_argument("--work", required=True)
         p.add_argument("--engine", choices=("claude", "stub"), default="claude")
+        if name == "pick":
+            p.add_argument("--arms", default="", help="쉼표로 구분한 팔만 돌린다(예: P1@30,P1@30r,P1@60r)")
     p = sub.add_parser("score")
     p.add_argument("--work", required=True)
     a = ap.parse_args(argv)
