@@ -73,6 +73,10 @@ class World:
             out.mkdir(parents=True, exist_ok=True)
             (out / "feed.json").write_text("[]", encoding="utf-8")
             (out / "index.json").write_text("{}", encoding="utf-8")
+        if module == "pipeline.topics":
+            out = Path(args[args.index("--out") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / f"{args[args.index('--week') + 1]}.json").write_text("{}", encoding="utf-8")
         if module == "pipeline.revisit_feed" and self.revisit_index:
             out = Path(args[args.index("--out") + 1])
             out.mkdir(parents=True, exist_ok=True)
@@ -103,7 +107,8 @@ def test_order_and_args():
     w = World()
     rc, _ = w.go("--no-push")
     assert rc == 0, rc
-    assert w.mods() == ["collector.run", "collector.snapshot", "pipeline.importance", "pipeline.profile_filter", "pipeline.detect_feed", "pipeline.revisit_feed"], w.mods()
+    assert w.mods() == ["collector.run", "collector.snapshot", "pipeline.importance", "pipeline.profile_filter", "pipeline.detect_feed",
+                        "pipeline.topics", "pipeline.revisit_feed"], w.mods()
     gate = w.calls[3]
     assert arg(gate, "--snapshot") == str(w.snaps / WEEK)
     assert arg(gate, "--gate") == "claude-cli/claude-haiku-5-5" and "--real-api" in gate[1]   # W48부터 구독 CLI (HYO-169)
@@ -113,7 +118,9 @@ def test_order_and_args():
     feed = w.calls[4]
     assert arg(feed, "--run") == str(w.pout / WEEK) and arg(feed, "--out") == str(w.snaps / "detect" / WEEK)
     assert w.calls[1][1][-2:] == ["freeze", "--push"]
-    rv = w.calls[5]
+    tp = w.calls[5]       # 화제 (#399) — 얼린 주에서 radar-snapshots/topics/로
+    assert arg(tp, "--snapshot") == str(w.snaps / WEEK) and arg(tp, "--week") == WEEK and arg(tp, "--out") == str(w.snaps / "topics")
+    rv = w.calls[6]
     assert arg(rv, "--adr-dir") == w.env["RADAR_ADR_DIR"] and arg(rv, "--snapshots") == str(w.snaps) and arg(rv, "--week") == WEEK
     assert arg(rv, "--out") == str(w.snaps / "revisit" / WEEK)
 
@@ -343,6 +350,7 @@ def test_publish_pushes_only_detect():
     assert rc == 0
     files = w.remote_files()
     assert f"detect/{WEEK}/feed.json" in files and f"revisit/{WEEK}/index.json" in files and "stray.txt" not in files, files
+    assert f"topics/{WEEK}.json" in files, files                          # 화제도 같은 커밋으로 (#399)
     assert git(w.remote, "log", "-1", "--format=%s", "main").strip() == f"detect 입력 {WEEK} (corpus@{WEEK} → 관문 → detect_feed)"
 
 
@@ -379,6 +387,8 @@ def test_other_machine_published():
     (other / "detect" / WEEK / "feed.json").write_text("[]", encoding="utf-8")
     (other / "revisit" / WEEK).mkdir(parents=True)
     (other / "revisit" / WEEK / "index.json").write_text("{}", encoding="utf-8")
+    (other / "topics").mkdir()
+    (other / "topics" / f"{WEEK}.json").write_text("{}", encoding="utf-8")
     git(other, "add", "-A")
     git(other, "commit", "-q", "-m", "other machine")
     git(other, "push", "-q", "origin", "HEAD:main")
@@ -386,6 +396,29 @@ def test_other_machine_published():
     rc, out = w.go("--from", "gate", "--week", WEEK)
     assert rc == 0 and w.mods() == [], (w.mods(), out)
     assert "이미 만듦" in out and git(w.remote, "rev-parse", "main") == before
+
+
+def test_topics_added_to_published_week():
+    """화제 단계 전에 게시한 주(W41~W48) — 다시 돌리면 모델 없이 화제만 만들어 따로 커밋한다 (#399)."""
+    w = World()
+    assert w.go()[0] == 0
+    git(w.snaps, "rm", "-q", f"topics/{WEEK}.json")
+    git(w.snaps, "commit", "-q", "-m", "화제 없던 때")
+    git(w.snaps, "push", "-q", "origin", "HEAD:main")
+    w.calls.clear()
+    rc, out = w.go("--from", "gate", "--week", WEEK)
+    assert rc == 0 and w.mods() == ["pipeline.topics"], (w.mods(), out)
+    assert git(w.remote, "log", "-1", "--format=%s", "main").strip() == f"화제 {WEEK} (레인 C, pipeline.topics)"
+    assert git(w.remote, "diff-tree", "--no-commit-id", "--name-only", "-r", "main").split() == [f"topics/{WEEK}.json"]
+
+
+def test_topics_fail_still_publishes_detect():
+    w = World(fail={"pipeline.topics"})
+    rc, _ = w.go()
+    assert rc == 0, rc
+    files = w.remote_files()
+    assert f"detect/{WEEK}/feed.json" in files and not any(f.startswith("topics/") for f in files), files
+    assert [s["ok"] for s in w.summary()["steps"] if s["name"] == "topics"] == [False]
 
 
 def test_revisit_fail_still_publishes_detect():
@@ -435,7 +468,7 @@ def test_step_log_not_scheduler_log():
 def test_from_gate_week():
     w = World()
     rc, _ = w.go("--from", "gate", "--week", WEEK, "--no-push")
-    assert rc == 0 and w.mods() == ["pipeline.profile_filter", "pipeline.detect_feed", "pipeline.revisit_feed"], w.mods()
+    assert rc == 0 and w.mods() == ["pipeline.profile_filter", "pipeline.detect_feed", "pipeline.topics", "pipeline.revisit_feed"], w.mods()
     s = w.summary()
     assert s["week"] == WEEK and [x["skipped"] for x in s["steps"][:3]] == [True, True, True]
 

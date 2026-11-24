@@ -2341,6 +2341,14 @@ def scenario_hyo158(tmp):
         gh = svc._gh_client = _FakeGh(adr_remote, human)
         c = TestClient(server.create_app(svc))
         check("검토 PR: 실사용 기본 켜짐", svc.review_pr and c.get("/health").json()["real"]["review"] == "pr")
+        # 화제 (#399): 실사용은 수집 PC가 push한 radar-snapshots/topics/를 읽는다 — <data>/topics는 아무도 안 썼다
+        os.makedirs(os.path.join(snaps, "topics"), exist_ok=True)
+        import pipeline.topics as _pt
+        res = _pt.build_topics(_pt.read_items(devdata.TOPICS_FIXTURE), week="2026-W48", k=_pt.K_DEFAULT)
+        with open(os.path.join(snaps, "topics", "2026-W48.json"), "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False)
+        check("화제: 실사용 폴더 = <snapshot_repo>/topics", svc.topics_dir == os.path.join(snaps, "topics")
+              and c.get("/topics").json()["weeks"] == ["2026-W48"], svc.topics_dir)
         r = c.post("/runs/detect", json={}).json()
         prs = [x for x in r["summary"] if "→ PR #" in x]
         check("검토 PR: detect 초안마다 PR 1개 · 요약 줄", r["ok"] and len(prs) == len(r["drafts"]) >= 3, r["summary"])

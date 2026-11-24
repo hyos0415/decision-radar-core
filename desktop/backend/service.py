@@ -112,6 +112,7 @@ APP_MODES = ("stub", "real")
 ENGINES = ("claude-cli", "api")
 SNAPSHOT_REPO_DEFAULT = os.path.join(os.path.dirname(REPO), "radar-snapshots")
 DETECT_FEEDS = "detect"  # radar-snapshots/detect/<주차>/ — 수집 PC가 관문 → detect 입력까지 만들어 push한다
+TOPICS_DIR_REAL = "topics"  # radar-snapshots/topics/<주차>.json — 수집 PC의 주간 사슬 topics 단계 (collector/weekly.py TOPICS_DIR, #399)
 REVISIT_FEEDS = "revisit"  # radar-snapshots/revisit/<주차>/ — 같은 주 ADR source_hint 문서 + detect 입력 (HYO-159)
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
@@ -271,6 +272,9 @@ class RadarService:
         self.adr_dir = os.path.join(adr_root, "docs", "adr")
         self.targets = os.path.join(adr_root, "radar-targets.json")
         self.snapshot_dir = _latest_feed(snapshot_repo) or os.path.join(snapshot_repo, DETECT_FEEDS)
+        # 화제 (HYO-127, #399): 수집 PC의 주간 사슬이 radar-snapshots/topics/<주차>.json을 push한다 — <data>/topics는 아무도 안 쓴다
+        if not os.environ.get("RADAR_TOPICS_DIR"):
+            self.topics_dir = os.path.join(snapshot_repo, TOPICS_DIR_REAL)
         # API 그림자 (사용자 10/26): 주 엔진이 구독 CLI면 같은 입력을 API로도 돌려 기록만 — 4주 뒤 엔진 비교. RADAR_SHADOW=off로 끈다
         self.shadow = engine == "claude-cli" and os.environ.get("RADAR_SHADOW", "on") != "off"
         # 스킬 그림자 (HYO-166, 사용자 11/3): 정기 detect 뒤 같은 기기에서 스킬 detect를 구독 CLI로 — 기록만, 봉인. RADAR_SKILL_SHADOW=off로 끈다

@@ -97,7 +97,7 @@ edit의 `draft`만 모양 검사 없이(dict) 받는다 — 모델로 받으면 
 detect 초안은 Inbox에서 승인·수정·거부한다 (로컬 내보내기 — 승인은 사본에 `proposed`로 남고 별도 파일에 승인이 적힌다, git 없음). 검토 대기 초안은 아직 「세상」이 아니어서(지문이 보지 않는다) 다른 대기 항목을 낡게 하지 않는다 — 승인하면 낡게 한다.
 읽기(Inbox·상세·Decisions)는 쓰기 잠금을 기다리지 않는다 — 실제 모델 실행(분 단위) 중에도 화면이 멈추지 않는다.
 
-**화제 폴더 (HYO-127)** — `RADAR_TOPICS_DIR`(없으면 `<data>/topics`)의 `<YYYY-Www>.json`이다. 주차 이름이 아닌 파일은 무시한다. 스텁 개발 데이터는 처음 뜰 때 합성 항목(`backend/topics_example.jsonl`, 제목이 전부 `[예시]`)으로 `2026-W42.json`을 만든다(`devdata.ensure_topics`) — 비공개 스냅숏 repo 없이도 화제 탭이 보인다. 데모 모드는 만들지 않는다. 저장·저장 빼기는 행동 로그에 `topic_saved`(detail.week) · `topic_unsaved`.
+**화제 폴더 (HYO-127)** — `RADAR_TOPICS_DIR`(없으면 실사용은 `<snapshot_repo>/topics` — 수집 PC 주간 사슬의 `topics` 단계가 push한다(#399), 그 밖은 `<data>/topics`)의 `<YYYY-Www>.json`이다. 주차 이름이 아닌 파일은 무시한다. 스텁 개발 데이터는 처음 뜰 때 합성 항목(`backend/topics_example.jsonl`, 제목이 전부 `[예시]`)으로 `2026-W42.json`을 만든다(`devdata.ensure_topics`) — 비공개 스냅숏 repo 없이도 화제 탭이 보인다. 데모 모드는 만들지 않는다. 저장·저장 빼기는 행동 로그에 `topic_saved`(detail.week) · `topic_unsaved`.
 
 **자리 질의 「확인 필요」 예시 (HYO-245)** — 스텁 개발 데이터(default 프로필)는 서버가 뜰 때 `<data>/lists/<주차>/check.json`이 하나도 없으면 합성 예시(`backend/check_example.json`, 전부 `[예시]`, 자리 repo는 픽스처 대상 repo)를 목록 예시 주차에 둔다(`devdata.ensure_check`) — Inbox에 「확인 필요」 항목이 뜨고 초안 만들기(스텁 detect 한 건) · 기각을 눌러 볼 수 있다. 시드(`devdata.seed`)에는 넣지 않는다(회귀의 Inbox 건수를 흔들지 않게). 다시 보려면 `<data>/check-rows.json`을 지운다(기각 기록은 `<data>/adr-fixture/.radar/items/`에 남는다).
 

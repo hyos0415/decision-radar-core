@@ -35,8 +35,9 @@ from pipeline import basis, union  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 STEP_LOG = "last-weekly-steps.log"  # 예약 작업 콘솔 로그(last-weekly.log)와 달라야 한다 — 위 머리말
-STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "revisit", "publish"]
+STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "topics", "revisit", "publish"]
 PUBLISHED = {"detect": "feed.json", "revisit": "index.json"}  # 게시하는 폴더 → 다 만들어졌다는 표시 파일
+TOPICS_DIR = "topics"  # radar-snapshots/topics/<주차>.json — 레인 C 화제 (HYO-127). 실사용 앱이 읽는다 (#399)
 DEFAULT_GATE = "claude-cli/claude-haiku-5-5"  # W48(11/24)부터 구독 claude -p, 묶음 10 (HYO-169 — 11/22 뒤 Claude Pro만). W47까지 gpt-6.1-sol API
 
 
@@ -95,17 +96,35 @@ def committed(repo, week, kind="detect"):
     return p.returncode == 0 and bool(p.stdout.strip())
 
 
+def topics_rel(week):
+    return f"{TOPICS_DIR}/{week}.json"
+
+
+def topics_pending(repo, week):
+    """화제 파일이 있는데 HEAD에 없거나 내용이 다르다 — 화제는 이미 게시한 주에도 다시 만들 수 있다 (#399)."""
+    rel = topics_rel(week)
+    if not (Path(repo) / rel).exists():
+        return False
+    return _git(repo, "ls-tree", "--name-only", "HEAD", "--", rel).stdout.strip() != rel or \
+        _git(repo, "diff", "--quiet", "HEAD", "--", rel).returncode != 0
+
+
 def unpublished(repo, week):
-    """다 만들어졌는데 아직 커밋 안 된 게시 폴더 — ["detect", "revisit"] 중."""
-    return [k for k, mark in PUBLISHED.items() if (Path(repo) / k / week / mark).exists() and not committed(repo, week, k)]
+    """다 만들어졌는데 아직 커밋 안 된 게시 폴더 — ["detect", "revisit", "topics"] 중."""
+    kinds = [k for k, mark in PUBLISHED.items() if (Path(repo) / k / week / mark).exists() and not committed(repo, week, k)]
+    return kinds + ([TOPICS_DIR] if topics_pending(repo, week) else [])
+
+
+def _prefix(kind, week):
+    return topics_rel(week) if kind == TOPICS_DIR else f"{kind}/{week}/"
 
 
 def publish(repo, week, no_push):
-    """detect/<주>/ · revisit/<주>/만 커밋·push한다. (ok, detail)"""
+    """detect/<주>/ · revisit/<주>/ · topics/<주>.json만 커밋·push한다. (ok, detail)"""
     if not committed(repo, week) and not (Path(repo) / "detect" / week / "feed.json").exists():
         return False, f"detect/{week}/feed.json 이 없다"
     kinds = unpublished(repo, week)
-    prefixes = tuple(f"{k}/{week}/" for k in kinds)
+    prefixes = tuple(_prefix(k, week) for k in kinds)
     if not no_push:
         p = _git(repo, "pull", "--ff-only", "-q")
         if p.returncode != 0:
@@ -121,8 +140,11 @@ def publish(repo, week, no_push):
     if not staged:
         return True, "바뀐 것 없음"
     msg = (f"detect 입력 {week} (corpus@{week} → 관문 → detect_feed)" if "detect" in kinds
-           else f"revisit 출처 {week} (ADR source_hint → revisit_feed)")
-    body = f"revisit/{week}/ — 재검토 출처 (HYO-159)" if "detect" in kinds and "revisit" in kinds else None
+           else f"revisit 출처 {week} (ADR source_hint → revisit_feed)" if "revisit" in kinds
+           else f"화제 {week} (레인 C, pipeline.topics)")
+    extra = [f"revisit/{week}/ — 재검토 출처 (HYO-159)" if "detect" in kinds and "revisit" in kinds else None,
+             f"{topics_rel(week)} — 화제 (HYO-127)" if TOPICS_DIR in kinds and ("detect" in kinds or "revisit" in kinds) else None]
+    body = "\n".join(x for x in extra if x) or None
     p = _git(repo, "commit", "-q", "-m", msg, *(["-m", body] if body else []))
     if p.returncode != 0:
         return False, f"git commit 실패: {p.stderr.strip() or p.stdout.strip()}"
@@ -274,6 +296,18 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
                 record(name, ok, str(feed_out) if ok else f"종료 코드 {rc}" + ("" if rc else " — feed.json 이 없다"), t0=t0)
                 if not ok:
                     stop("feed 실패 — 게시를 하지 않는다")
+            elif name == "topics":           # 레인 C 화제 (HYO-127, #399) — 모델 없음. 게시한 주라도 화제가 없으면 만든다(지난 주 채우기). 실패해도 계속
+                if _git(p["snapshots"], "ls-tree", "--name-only", "HEAD", "--", topics_rel(week)).stdout.strip() == topics_rel(week):
+                    record(name, True, f"이미 만듦: {topics_rel(week)}", skipped=True)
+                    continue
+                if not (p["snapshots"] / week).exists():
+                    record(name, True, f"얼린 주 폴더가 없다: {p['snapshots'] / week}", skipped=True)
+                    continue
+                rc = runner("pipeline.topics", ["run", "--snapshot", str(p["snapshots"] / week), "--week", week,
+                                                "--out", str(p["snapshots"] / TOPICS_DIR)], log)
+                f = p["snapshots"] / topics_rel(week)
+                ok = rc == 0 and f.exists()
+                record(name, ok, str(f) if ok else f"종료 코드 {rc} — 계속 (화제 탭만 비고 detect는 게시한다, {log})", t0=t0)
             elif name == "revisit":
                 if committed(p["snapshots"], week, "revisit"):
                     record(name, True, f"이미 만듦: revisit/{week}/", skipped=True)
@@ -315,8 +349,9 @@ def dry_run(a, env=None, root=REPO):
         "slots": f"{py} -m pipeline.slots run --snapshot {p['snapshots'] / wk} --slots {p['slots']} --out {run_out}",
         "interest": f"{py} -m pipeline.interest run --snapshot {p['snapshots'] / wk} --profile {p['profile']} --out {run_out}",
         "feed": f"{py} -m pipeline.detect_feed --run {run_out} --out {p['snapshots'] / 'detect' / wk}",
+        "topics": f"{py} -m pipeline.topics run --snapshot {p['snapshots'] / wk} --week {wk} --out {p['snapshots'] / TOPICS_DIR}",
         "revisit": f"{py} -m pipeline.revisit_feed --adr-dir {p['adr_dir']} --snapshots {p['snapshots']} --week {wk} --out {p['snapshots'] / 'revisit' / wk}",
-        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk}; commit; " + ("(push 없음)" if a.no_push else "push"),
+        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} {topics_rel(wk)}; commit; " + ("(push 없음)" if a.no_push else "push"),
     }
     for name in STEPS[STEPS.index(a.start):]:
         print(f"{name}: {cmds[name]}")
