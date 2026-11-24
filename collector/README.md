@@ -29,7 +29,8 @@ python collector/tests/test_weekly.py                     # 오프라인 — 가
 ```
 
 - 관문(`pipeline.profile_filter --gate claude-cli/claude-haiku-5-5`, `RADAR_GATE`/`--gate`로 바꿈 — W47까지 `gpt-6.1-sol` API, HYO-169)은 **수집을 돌리는 기기에 구독 로그인된 `claude`가 있어야** 한다(맥 예약은 plist의 `RADAR_CLAUDE_BIN` — `schedule_mac --check`로 확인). 소식 10개를 한 세션에 묻는다. 일부 소식만 오류(구독 한도 등)로 버려지면 사슬은 계속 가되 `lane_a.json`의 `gate.status == "error"` 수를 `last-weekly.json` gate 단계 detail(`관문 오류 N건 버림`)과 `"warn": true`에 남기고, 끝날 때 콘솔 맨 끝에 `주의 [gate]: …`를 찍는다 (HYO-243). 모델에 물은 소식이 전부 오류면 관문에서 멈추고 feed·게시는 없다 (단계 로그 `collector/out/last-weekly-steps.log` · 예약 작업 콘솔 `last-weekly.log` · 요약 `last-weekly.json`). Sol로 돌리려면 `RADAR_GATE=gpt-6.1-sol` + `.env`의 `OPENAI_API_KEY`.
-- 게시는 `radar-snapshots`의 `detect/<주>/` · `revisit/<주>/`만 커밋·push한다 (그 밖의 경로가 스테이징돼 있으면 거부). 이미 커밋돼 있으면 「이미 만듦」으로 건너뛰고 유료 관문도 다시 돌리지 않는다. detect만 커밋된 주를 다시 돌리면(`--from gate --week <주>`) revisit 출처만 받아 따로 커밋한다.
+- **화제** (`pipeline.topics`, HYO-127 · #399): `feed` 뒤에 얼린 주로 레인 C 화제를 만들어 `topics/<주>.json`에 쓴다 — 모델 없음. 실사용 앱 화제 탭이 이 폴더를 읽는다(전에는 이 단계가 없어 실사용 화제 탭이 늘 비었다). 실패해도 detect는 게시한다. 화제가 없는 지난 주는 `--from topics --week <주>`로 채운다(이미 있으면 「이미 만듦」).
+- 게시는 `radar-snapshots`의 `detect/<주>/` · `revisit/<주>/` · `topics/<주>.json`만 커밋·push한다 (그 밖의 경로가 스테이징돼 있으면 거부). 이미 커밋돼 있으면 「이미 만듦」으로 건너뛰고 유료 관문도 다시 돌리지 않는다. detect만 커밋된 주를 다시 돌리면(`--from gate --week <주>`) revisit 출처만 받아 따로 커밋한다.
 - **revisit 출처** (`pipeline.revisit_feed`, HYO-159): ADR들의 `revisit_when` 중 웹 `source_hint` URL을 그 자리에서 받아 `revisit/<주>/`(index.json · pages · hints.json)로 얼린다. 같은 주 detect 입력 항목과 주간 수집본 벤더 페이지도 같은 폴더에 복사한다. 데스크톱 실사용 revisit이 이 폴더를 본다 — 모델은 웹에 안 나간다. 실패(네트워크)해도 detect 입력은 게시하고, 앱은 지난 주 출처를 본다. 출처를 하나도 못 받으면 단계 실패로 남는다. 본문이 짧은 페이지(스크립트로 그리는 문서)는 `hints.json`의 `thin`.
 - 프로필·대상·ADR 경로는 env `RADAR_PROFILE` · `RADAR_TARGETS` · `RADAR_ADR_DIR`, 없으면 `<레포 부모>/adr/...`.
 - **한 기기에서만** 돌린다 (아래 주간 스냅숏 참고) — Windows에서 Mac으로 옮길 때는 한쪽을 먼저 `-Remove`/`--remove`한다.
