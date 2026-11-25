@@ -1903,6 +1903,30 @@ def test_gemini_paces_input_tokens_per_minute_before_the_limit_not_after():
         fake.close()
 
 
+def test_gemini_pace_default_free_and_env_raises_it_for_paid_keys():
+    old = os.environ.pop(gemini.PACE_ENV, None)
+    try:
+        assert gemini.default_pace_tpm() == 45_000                                  # 기본은 Free 한도의 90%
+        os.environ[gemini.PACE_ENV] = "900_000"
+        assert gemini.default_pace_tpm() == 900_000
+        b = gemini.GeminiDecisionBackend("gemini-decision-1", key="k", guard=False)
+        assert b.pace_tpm == 900_000                                                 # 유료 키면 환경 변수로 올린다
+        b2 = gemini.GeminiDecisionBackend("gemini-decision-1", key="k", guard=False, pace_tpm=20_000)
+        assert b2.pace_tpm == 20_000                                                 # 인자가 환경 변수보다 앞선다
+        for bad in ("abc", "0", "-5"):
+            os.environ[gemini.PACE_ENV] = bad
+            try:
+                gemini.default_pace_tpm()
+                raise AssertionError(f"{bad!r}가 받아들여졌다")
+            except SystemExit:
+                pass
+    finally:
+        if old is None:
+            os.environ.pop(gemini.PACE_ENV, None)
+        else:
+            os.environ[gemini.PACE_ENV] = old
+
+
 def test_gemini_key_gating_and_backend_choice():
     with tempfile.TemporaryDirectory() as d:
         env = Path(d) / ".env"
@@ -2923,6 +2947,7 @@ def mutations():
          test_gemini_request_shape_differs_from_jev_only_where_the_api_does),
         ("Gemini 입력 토큰 속도 맞춤을 끔 — 429를 맞고서야 물러남 (HYO-258)", [(gemini.GeminiDecisionBackend, "_pace", lambda self: None)],
          test_gemini_paces_input_tokens_per_minute_before_the_limit_not_after),
+        ("Gemini 속도 맞춤 기본값이 Free 한도를 넘음 — 무료 키면 429 (HYO-258)", [(gemini, "PACE_TPM", 500_000)], test_gemini_pace_default_free_and_env_raises_it_for_paid_keys),
         ("Gemini 응답에 model이 없는 것을 불일치로 셈 (HYO-258)", [(gemini.GeminiDecisionBackend, "REPORTS_MODEL", True)], test_gemini_usage_names_cost_and_unreported_model),
         ("Gemini가 Jev 이름(input_tokens)으로 사용량을 읽음 — 비용을 모르는 호출이 성공이 됨 (HYO-258)", [(gemini.GeminiDecisionBackend, "_usage", jev_backend.JevBackend._usage)],
          test_gemini_usage_names_cost_and_unreported_model),
