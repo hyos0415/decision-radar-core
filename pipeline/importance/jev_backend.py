@@ -101,28 +101,54 @@ def _prob(x, where):
 
 
 class JevBackend(Backend):
+    # 아래 이름들은 같은 모양의 「타입이 있는 판단(decision) API」 후보가 덮어쓰는 자리다 — gemini_decision_backend.GeminiDecisionBackend (HYO-258).
+    # Jev 자신의 값은 그대로다: 바꾸면 등록된 Jev 측정과 달라진다.
+    PINNED = PINNED_MODELS
+    ALLOWED = ALLOWED_HOSTS
+    PATH = SYSTEM_ONE_PATH
+    REPORTS_MODEL = True            # 응답 본문에 답한 모델의 버전 ID가 있는가 (없으면 요청과 다른 모델이 답했는지 못 가린다)
+
     def __init__(self, model=MODEL_ID, *, key=None, log=None, base_url=BASE_URL, opener=None, guard=True, timeout=DEFAULT_TIMEOUT_S):
         """key를 주지 않으면 .env에서 읽는다. opener(.open(request, timeout=)) — 테스트가 가짜 HTTP를 꽂는 자리 (없으면 urllib 기본).
         guard=True면 NetGuard로 ALLOWED_HOSTS(+루프백)만 열어 둔다."""
         super().__init__(log)
-        if model not in PINNED_MODELS:
-            raise ValueError(f"{model}: 고정 버전 ID만 쓴다 {sorted(PINNED_MODELS)} — alias(jev-latest·jev-preview)는 거부")
+        if model not in self.PINNED:
+            raise ValueError(f"{model}: 고정 버전 ID만 쓴다 {sorted(self.PINNED)} — alias(jev-latest·jev-preview)는 거부")
         self.name = self.model = model
         self.base_url, self.timeout = base_url.rstrip("/"), timeout
         self.retry = load_retry()
-        self.key = key if key is not None else typesafe_key()
+        self.key = key if key is not None else self._load_key()
         self.opener = opener or urllib.request.build_opener()
         self.models_returned = set()
         self.guard = None
         if guard:
-            self.guard = load_guard().NetGuard(allow=ALLOWED_HOSTS)
+            self.guard = load_guard().NetGuard(allow=self.ALLOWED)
             self.guard.__enter__()
+
+    # -- 후보마다 다른 자리 (Jev 기본값)
+    def _load_key(self):
+        return typesafe_key()
+
+    def _headers(self):
+        return {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT}
+
+    def _body(self, state, questions):
+        return {"state": state, "model": self.model, "questions": questions}
+
+    def _usage(self, data):
+        """응답 → (입력 토큰, 출력 토큰). 못 읽으면 None — 비용을 모르는 호출을 성공으로 세지 않는다."""
+        usage = data.get("usage") or {}
+        return usage.get("input_tokens"), usage.get("output_tokens")
+
+    def _returned_model(self, data):
+        return data.get("model")
+
+    def _cost(self, input_tokens):
+        return cost_usd(input_tokens)
 
     # -- HTTP 한 번
     def _once(self, body):
-        req = urllib.request.Request(self.base_url + SYSTEM_ONE_PATH, data=body, method="POST",
-                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json",
-                                              "Accept": "application/json", "User-Agent": USER_AGENT})
+        req = urllib.request.Request(self.base_url + self.PATH, data=body, method="POST", headers=self._headers())
         try:
             with self.opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read()
@@ -144,7 +170,7 @@ class JevBackend(Backend):
     def _call(self, flow, state, questions, parse):
         """한 요청(질문 여럿 병렬) → (parse(answers)의 결과, 호출 기록). 실패하면 기록을 남기고 예외를 올린다.
         응답이 왔지만 모양이 깨져 parse가 실패한 호출은 토큰·비용을 그대로 적고 error를 단다 (돈은 이미 나갔다)."""
-        body = json.dumps({"state": state, "model": self.model, "questions": questions}, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(self._body(state, questions), ensure_ascii=False).encode("utf-8")
         r, retried, t0 = self.retry, [], time.perf_counter()
         guard = self.guard
         before = len(guard.attempts) if guard else 0
@@ -169,23 +195,22 @@ class JevBackend(Backend):
                     r.SLEEPER.sleep(wait)
             if not isinstance(data, dict) or not isinstance(data.get("answers"), dict):
                 raise JevResponseError("answers가 없다")
-            usage = data.get("usage") or {}
-            i, o = usage.get("input_tokens"), usage.get("output_tokens")
+            i, o = self._usage(data)
             if not isinstance(i, int) or isinstance(i, bool):
-                raise JevResponseError("usage.input_tokens가 없다 — 비용을 모르는 호출을 성공으로 세지 않는다")
-            returned = data.get("model")
+                raise JevResponseError("usage의 입력 토큰이 없다 — 비용을 모르는 호출을 성공으로 세지 않는다")
+            returned = self._returned_model(data)
             self.models_returned.add(returned)
             o = o if isinstance(o, int) and not isinstance(o, bool) else 0
             result = parse(data["answers"])
         except Exception as e:  # noqa: BLE001
             billed = i if isinstance(i, int) and not isinstance(i, bool) else 0
             self.log.add({**rec, "model": locals().get("returned"), "input_tokens": billed, "output_tokens": o if isinstance(o, int) else 0,
-                          "cost_usd": cost_usd(billed), "latency_s": round(time.perf_counter() - t0, 3),
+                          "cost_usd": self._cost(billed), "latency_s": round(time.perf_counter() - t0, 3),
                           "error": f"{type(e).__name__}: {str(e)[:200]}", "attempts": attempts, **({"retried": retried} if retried else {}),
                           **({"blocked_hosts": sorted(set(guard.attempts))} if isinstance(e, BoundaryError) and guard else {})})
             raise
-        call = self.log.add({**rec, "model": returned, "model_mismatch": returned != self.model, "input_tokens": i,
-                             "output_tokens": o, "cost_usd": cost_usd(i), "latency_s": round(time.perf_counter() - t0, 3),
+        call = self.log.add({**rec, "model": returned, "model_mismatch": (returned != self.model) if self.REPORTS_MODEL else False, "input_tokens": i,
+                             "output_tokens": o, "cost_usd": self._cost(i), "latency_s": round(time.perf_counter() - t0, 3),
                              "attempts": attempts, **({"retried": retried} if retried else {})})
         return result, call
 
@@ -224,7 +249,8 @@ class JevBackend(Backend):
 
     def run_info(self):
         return {"models_returned": sorted(m for m in self.models_returned if m), "requested_model": self.model, "threshold": THRESHOLD,
-                "blocked_hosts": sorted(set(self.guard.attempts)) if self.guard else []}
+                "blocked_hosts": sorted(set(self.guard.attempts)) if self.guard else [],
+                **({} if self.REPORTS_MODEL else {"model_unreported": True})}      # 응답에 모델 ID가 없다 — 요청한 고정 ID가 실제로 답했는지는 못 가린다
 
     def close(self):
         if self.guard:

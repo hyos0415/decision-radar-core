@@ -9,7 +9,7 @@ speculative fan-out). 판정 근거 텍스트(reason)가 없다. 그래서 결�
   LabelAnswer.reason     근거 텍스트 — 선택 (Jev는 None)
   LabelAnswer.calls      호출 기록 (모델·토큰·비용·시도 횟수 — llm_call 형식)
 
-백엔드를 고르는 곳은 `make_backend(model)` 하나다. 지금: `stub` · `gpt-*`(openai SDK 직접 — openai_backend.py, 처음엔 Agents SDK) · `jev-1.13.0`(urllib 직접 — jev_backend.py) · `claude-*`(Anthropic SDK — claude_backend.py) · `claude-cli/<모델>`(구독 `claude -p` — cli_backend.py, HYO-169).
+백엔드를 고르는 곳은 `make_backend(model)` 하나다. 지금: `stub` · `gpt-*`(openai SDK 직접 — openai_backend.py, 처음엔 Agents SDK) · `jev-1.13.0`(urllib 직접 — jev_backend.py) · `gemini-decision-1`(Jev와 같은 종류의 API — gemini_decision_backend.py, HYO-258) · `claude-*`(Anthropic SDK — claude_backend.py) · `claude-cli/<모델>`(구독 `claude -p` — cli_backend.py, HYO-169).
 """
 import json
 from abc import ABC, abstractmethod
@@ -187,6 +187,11 @@ def make_backend(model, *, allow_real=False, **kw):
             raise PermissionError(f"{model}: 실제 API 실행은 --real-api 없이는 거부한다")    # 키 파일도 읽기 전에 거부
         from .jev_backend import JevBackend
         return JevBackend(model, **{k: v for k, v in kw.items() if k in ("key", "log", "base_url", "opener", "guard", "timeout")})
+    if model.startswith("gemini-decision-"):  # Google Gemini Decision 1 (HYO-258) — Jev와 같은 종류의 API, 요청·응답 모양만 다르다
+        if not allow_real:
+            raise PermissionError(f"{model}: 실제 API 실행은 --real-api 없이는 거부한다")    # 키 파일도 읽기 전에 거부
+        from .gemini_decision_backend import GeminiDecisionBackend
+        return GeminiDecisionBackend(model, **{k: v for k, v in kw.items() if k in ("key", "log", "base_url", "opener", "guard", "timeout", "pace_tpm")})
     if model.startswith("codex-cli/"):       # 구독 `codex exec` (HYO-169 — Sol을 Claude CLI 후보와 같은 조건으로)
         if not allow_real:
             raise PermissionError(f"{model}: 실제 모델 실행(구독 CLI)은 --real-api 없이는 거부한다")
@@ -202,7 +207,7 @@ def make_backend(model, *, allow_real=False, **kw):
             raise PermissionError(f"{model}: 실제 API 실행은 --real-api 없이는 거부한다")    # 키 파일도 읽기 전에 거부
         from .claude_backend import ClaudeBackend
         return ClaudeBackend(model, **{k: v for k, v in kw.items() if k in ("key", "log", "effort", "guard", "client")})
-    raise ValueError(f"모르는 모델 {model!r} (stub · gpt-6-luna · gpt-6.1-sol · jev-1.13.0 · claude-sonnet-5-5 · claude-haiku-5-5 · claude-cli/claude-sonnet-5-5)")
+    raise ValueError(f"모르는 모델 {model!r} (stub · gpt-6-luna · gpt-6.1-sol · jev-1.13.0 · gemini-decision-1 · claude-sonnet-5-5 · claude-haiku-5-5 · claude-cli/claude-sonnet-5-5)")
 
 
 def check_labels(labels, universe, what):
