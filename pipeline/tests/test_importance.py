@@ -1777,6 +1777,173 @@ def test_jev_end_to_end_lane_a_and_evaluate():
         fake.close()
 
 
+# ---------------------------------------------------------------- Gemini Decision 1 백엔드 (HYO-258 — Jev와 같은 종류, 로컬 가짜 HTTP · 실제 API 없음)
+
+from pipeline.importance import gemini_decision_backend as gemini  # noqa: E402
+
+
+def _g_ok(answers, i=3000, o=0):
+    """구글 응답 모양 — usage 이름이 total_*이고 응답에 model 필드가 없다."""
+    return 200, {}, {"answers": answers, "usage": {"total_input_tokens": i, "total_output_tokens": o, "total_tokens": i + o}}
+
+
+class _FakeClock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, s):
+        self.t += s
+
+
+def _gem(fake, clock=None, **kw):
+    clock = clock or _FakeClock()
+    b = gemini.GeminiDecisionBackend("gemini-decision-1", key="g-test", base_url=fake.url, guard=False, clock=clock,
+                                     opener=urllib.request.build_opener(urllib.request.ProxyHandler({})), **kw)
+    b.sleeps = []
+    b.retry.SLEEPER.sleep = lambda s: (b.sleeps.append(s), clock.advance(s))      # 실제로 기다리지 않고 가짜 시계만 간다
+    return b
+
+
+def test_gemini_request_shape_differs_from_jev_only_where_the_api_does():
+    fake = FakeJev([_g_ok(_noul_answers(breaking=0.9)), _g_ok(_choice("L4", {"L4": 0.9, "L6": 0.1}))])
+    b = _gem(fake)
+    try:
+        a = b.classify_changes(NewsQuery("n1", "pydantic", "pydantic v3 — breaking", "Breaking changes: validators removed."))
+        t = b.classify_tiers(TechQuery("pydantic", usage="앱 뼈대", source="pyproject"))
+        assert a.labels == ["breaking"] and t.labels == ["L4"] and a.reason is None
+        r = fake.seen[0]
+        assert r["path"] == "/v1beta/decisions" and r["headers"]["x-goog-api-key"] == "g-test" and "authorization" not in r["headers"]
+        assert sorted(r["body"]) == ["input", "model", "questions"] and r["body"]["model"] == "gemini-decision-1"     # Jev의 state가 아니라 input
+        assert isinstance(r["body"]["input"], str)                                                   # JSON 객체를 못 받는다 — 문자열로 직렬화
+        assert json.loads(r["body"]["input"]) == {"technology": "pydantic", "title": "pydantic v3 — breaking", "body": "Breaking changes: validators removed."}
+        assert list(r["body"]["questions"]) == policy.MODEL_CHANGES
+        jev_qs = prompts.jev_change_questions()
+        for kind, qn in r["body"]["questions"].items():
+            assert qn["type"] == "noul" and "criteria" not in qn                                      # noul criteria는 보내지 않는다 (문서 키 이름 미확인)
+            assert qn["instructions"] == jev_qs[kind]["instructions"]                                 # 질문 문구는 Jev와 같다
+        r2 = fake.seen[1]["body"]
+        assert list(r2["questions"]) == ["tier"] and r2["questions"]["tier"]["type"] == "choice"
+        assert r2["questions"]["tier"]["criteria"] == prompts.jev_tier_question()["criteria"] and list(r2["questions"]["tier"]["criteria"]) == policy.TIERS
+    finally:
+        b.close()
+        fake.close()
+
+
+def test_gemini_usage_names_cost_and_unreported_model():
+    fake = FakeJev([_g_ok(_noul_answers(), i=2000), _g_ok(_noul_answers(security=0.99), i=1000)])
+    b = _gem(fake)
+    try:
+        b.classify_changes(NewsQuery("n", "x", "t"))
+        b.classify_changes(NewsQuery("m", "x", "t"))
+        c1, c2 = b.log.calls
+        assert c1["input_tokens"] == 2000 and c1["output_tokens"] == 0 and abs(c1["cost_usd"] - 2000 * 0.10 / 1e6) < 1e-12     # 정가($0.10/Mtok) 환산
+        assert c1["model"] is None and c1["requested_model"] == "gemini-decision-1" and c1["model_mismatch"] is False          # 응답에 모델이 없다 — 불일치로 세지 않고 없다고 적는다
+        info = b.run_info()
+        assert info["models_returned"] == [] and info["requested_model"] == "gemini-decision-1" and info["threshold"] == 0.5 and info["model_unreported"] is True
+        assert b.log.totals()["input_tokens"] == 3000
+    finally:
+        b.close()
+        fake.close()
+    fake = FakeJev([(200, {}, {"answers": _noul_answers(), "usage": {"input_tokens": 5}})])          # Jev 이름(input_tokens)으로 와도 읽지 않는다 — 비용 모르는 호출을 성공으로 세지 않는다
+    b = _gem(fake)
+    try:
+        try:
+            b.classify_changes(NewsQuery("n", "x", "t"))
+            raise AssertionError("total_input_tokens 없이 성공")
+        except jev_backend.JevResponseError:
+            pass
+        assert "JevResponseError" in b.log.calls[0]["error"]
+    finally:
+        b.close()
+        fake.close()
+
+
+def test_gemini_threshold_retry_and_pinned_model():
+    assert gemini.MODEL_ID == "gemini-decision-1" and gemini.PINNED_MODELS == {"gemini-decision-1"} and jev_backend.PINNED_MODELS == {"jev-1.13.0"}
+    assert gemini.ALLOWED_HOSTS == {"generativelanguage.googleapis.com"} and jev_backend.ALLOWED_HOSTS == {"api.typesafe.ai"}      # 호스트 허용 목록을 섞지 않는다
+    assert gemini.GeminiDecisionBackend.ALLOWED == gemini.ALLOWED_HOSTS and jev_backend.JevBackend.ALLOWED == jev_backend.ALLOWED_HOSTS    # 실제로 NetGuard가 읽는 쪽
+    for alias in ("gemini-decision-latest", "gemini-decision", "jev-1.13.0"):
+        try:
+            gemini.GeminiDecisionBackend(alias, key="k", guard=False)
+            raise AssertionError(f"{alias}가 받아들여졌다")
+        except ValueError:
+            pass
+    fake = FakeJev([(429, {}, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}}),
+                    _g_ok(_noul_answers(breaking=0.5, security=0.4999, pricing=0.99, deprecation=0.01))])
+    b = _gem(fake)
+    try:
+        a = b.classify_changes(NewsQuery("n", "x", "t"))
+        assert a.labels == ["breaking", "pricing"] and a.per_label["security"] == {"yes": False, "prob": 0.4999}     # 문턱 p ≥ 0.5 고정 — Jev와 같다
+        rec = b.log.calls[0]
+        assert rec["attempts"] == 2 and rec["retried"] == ["JevHTTPError(429)"] and not rec.get("error")           # 429는 Jev와 같은 정책으로 재시도
+    finally:
+        b.close()
+        fake.close()
+
+
+def test_gemini_paces_input_tokens_per_minute_before_the_limit_not_after():
+    fake = FakeJev([_g_ok(_noul_answers(), i=4000)] * 4)
+    clock = _FakeClock()
+    b = _gem(fake, clock=clock, pace_tpm=10_000)
+    try:
+        b.classify_changes(NewsQuery("a", "x", "t"))            # 창이 비었다 — 바로
+        b.classify_changes(NewsQuery("b", "x", "t"))            # 4000 + 직전 4000 = 8000 ≤ 10000 — 바로
+        assert b.sleeps == [] and len(fake.seen) == 2
+        b.classify_changes(NewsQuery("c", "x", "t"))            # 8000 + 4000 > 10000 — 가장 오래된 요청이 1분 창을 벗어날 때까지 기다린 뒤 보낸다
+        assert b.sleeps == [60.5] and len(fake.seen) == 3
+        clock.advance(10)
+        b.classify_changes(NewsQuery("d", "x", "t"))            # 창에는 c(4000)뿐 — 바로
+        assert b.sleeps == [60.5] and len(fake.seen) == 4
+        assert all(c["attempts"] == 1 for c in b.log.calls)     # 속도를 미리 맞췄으니 429 재시도를 쓰지 않았다
+    finally:
+        b.close()
+        fake.close()
+
+
+def test_gemini_key_gating_and_backend_choice():
+    with tempfile.TemporaryDirectory() as d:
+        env = Path(d) / ".env"
+        env.write_text('TYPESAFE_API_KEY=ts\nGEMINI_API_KEY="g-secret"\n', encoding="utf-8")
+        old = os.environ.get("RADAR_ENV_FILE")
+        os.environ["RADAR_ENV_FILE"] = str(env)
+        try:
+            assert gemini.gemini_key() == "g-secret" and "GEMINI_API_KEY" not in os.environ and jev_backend.typesafe_key() == "ts"
+            env.write_text("TYPESAFE_API_KEY=ts\n", encoding="utf-8")
+            try:
+                gemini.gemini_key()
+                raise AssertionError("키 없이 통과")
+            except SystemExit:
+                pass
+        finally:
+            if old is None:
+                os.environ.pop("RADAR_ENV_FILE", None)
+            else:
+                os.environ["RADAR_ENV_FILE"] = old
+    orig = gemini.gemini_key
+    gemini.gemini_key = lambda: (_ for _ in ()).throw(AssertionError("키를 읽으려 했다"))
+    try:
+        try:
+            make_backend("gemini-decision-1")
+            raise AssertionError("--real-api 없이 만들어졌다")
+        except PermissionError:
+            pass
+    finally:
+        gemini.gemini_key = orig
+    b = make_backend("gemini-decision-1", allow_real=True, key="k", guard=False)
+    try:
+        assert isinstance(b, gemini.GeminiDecisionBackend) and b.model == "gemini-decision-1" and b.PATH == "/v1beta/decisions"
+    finally:
+        b.close()
+    j = make_backend("jev-1.13.0", allow_real=True, key="k", guard=False)
+    try:
+        assert type(j) is jev_backend.JevBackend and j.PATH == "/v1/systemone" and j.REPORTS_MODEL is True      # Jev는 그대로다
+    finally:
+        j.close()
+
+
 # ---------------------------------------------------------------- 채점
 
 def _g(i, keep, changes):
@@ -2744,8 +2911,23 @@ def _cli_retry_shape_errors(self, flow, system, prompt, schema, extra=None, time
     raise last
 
 
+def _gemini_body_keeps_noul_criteria(self, state, questions):
+    return {"model": self.model, "input": state if isinstance(state, str) else json.dumps(state, ensure_ascii=False), "questions": questions}
+
+
 def mutations():
     return [
+        ("Gemini 허용 호스트를 넓힘 (HYO-258)", [(gemini.GeminiDecisionBackend, "ALLOWED", {"generativelanguage.googleapis.com", "telemetry.example.invalid"})],
+         test_gemini_threshold_retry_and_pinned_model),
+        ("Gemini가 noul 질문에 criteria를 보냄 — 키 이름을 문서로 확인하지 못했다 (HYO-258)", [(gemini.GeminiDecisionBackend, "_body", _gemini_body_keeps_noul_criteria)],
+         test_gemini_request_shape_differs_from_jev_only_where_the_api_does),
+        ("Gemini 입력 토큰 속도 맞춤을 끔 — 429를 맞고서야 물러남 (HYO-258)", [(gemini.GeminiDecisionBackend, "_pace", lambda self: None)],
+         test_gemini_paces_input_tokens_per_minute_before_the_limit_not_after),
+        ("Gemini 응답에 model이 없는 것을 불일치로 셈 (HYO-258)", [(gemini.GeminiDecisionBackend, "REPORTS_MODEL", True)], test_gemini_usage_names_cost_and_unreported_model),
+        ("Gemini가 Jev 이름(input_tokens)으로 사용량을 읽음 — 비용을 모르는 호출이 성공이 됨 (HYO-258)", [(gemini.GeminiDecisionBackend, "_usage", jev_backend.JevBackend._usage)],
+         test_gemini_usage_names_cost_and_unreported_model),
+        ("Gemini가 Jev의 Authorization 헤더로 키를 보냄 (HYO-258)", [(gemini.GeminiDecisionBackend, "_headers", jev_backend.JevBackend._headers)],
+         test_gemini_request_shape_differs_from_jev_only_where_the_api_does),
         ("CLI 백엔드가 API 키를 env에 남김 (구독이 아니라 API 과금)", [(cli_backend, "STRIP_ENV", ())], test_cli_backend_isolation_labels_and_log),
         ("CLI 백엔드가 내장 도구를 켬", [(cli_backend.ClaudeCliBackend, "_cmd", _cli_cmd_with_tools)], test_cli_backend_isolation_labels_and_log),
         ("codex 백엔드가 OpenAI 키를 env에 남김 (구독이 아니라 API 과금)", [(codex_backend, "STRIP_ENV", ())], test_codex_backend_isolation_batch_and_safe_failures),
