@@ -34,6 +34,10 @@
 스냅숏만 연다. W45 Terra 글이 가리킨 공식 모델 문서가 `404 not in snapshot index`였다. 그래서 글의 링크 중 1차 출처
 (GitHub 릴리스 · `collector/vendors.yaml` 벤더 페이지와 같은 도메인)만 여기서 받아 얼린다 — 그 밖의 링크는 받지 않는다(커뮤니티가 공식 근거로
 둔갑하지 않게). 모델은 여전히 웹에 나가지 않는다 (revisit_feed HYO-159와 같은 원칙). `--no-fetch`면 받지 않는다.
+
+모델 카드 (HYO-259, doc-pipeline.md §4-4): Hugging Face 모델 항목은 수집 본문이 비어 있어 detect 입력이 제목뿐이었다 (W48 초안 11건이 「모델
+페이지에 본문이 없다」고 적었는데 카드는 있었다). 요약에는 수집한 표시값 한 줄(종류 · 라이선스 · 언어 · 기반 모델)을, 항목 본문에는 그것과
+`README.md` 앞 CARD_CHARS자를 담는다. 못 받으면 못 받았다고 적는다 — 비어 있는 것과 가린다. `--no-fetch`면 받지 않는다 (표시값 줄은 남는다).
 """
 import argparse
 import datetime as dt
@@ -42,10 +46,13 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 from . import alarm, trace
 from .basis import BASIS
 from .importance import policy
 from .profile_filter import read_items, write_json
+from .slots import derive_fields
 
 SUMMARY_CHARS = 1500    # triage 프롬프트에 그대로 들어간다. 전문은 snapshot_fetch로
 SLOTS = "slots.json"    # 자리 질의 결과 (pipeline.slots, HYO-168) — run 폴더에 있으면 자리마다 top-k를 detect에 더한다
@@ -57,6 +64,16 @@ CHECK_ITEM_FIELDS = ("id", "title", "url", "source", "channels", "text", "meta",
 VENDORS = Path(__file__).resolve().parents[1] / "collector" / "vendors.yaml"   # 1차 출처 도메인의 기준 (HYO-174)
 LINKS_PER_ITEM = 3      # 커뮤니티 글 하나에서 받을 1차 출처 링크 수
 _GH_RELEASES = re.compile(r"^github\.com/[^/]+/[^/]+/releases(/|$)", re.I)
+
+# 모델 카드 (HYO-259)
+CARD_URL = "https://huggingface.co/{model}/raw/main/README.md"
+CARD_CHARS = 8000       # 항목 본문에 담는 카드 길이 — detect가 snapshot_fetch로 열 때만 읽는다 (요약에는 안 넣는다)
+LANGS_SHOWN = 15
+_HF_MODEL_ID = re.compile(r"^hf-model:([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)$")   # 이 모양만 URL에 넣는다
+_FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_IMAGE_LINE = re.compile(r"^\s*(?:(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\))\s*)+$")   # 그림 · 배지만 있는 줄
+_TAG_LINE = re.compile(r"^\s*(?:<[^<>]+>\s*)+$")                                                          # HTML 태그만 있는 줄
 
 
 def url_key(url):
@@ -81,6 +98,99 @@ def body_of(item, snapshot_dir=None):
         p = Path(snapshot_dir) / meta["text_file"]
         text = p.read_text(encoding="utf-8") if p.exists() else ""
     return f"# {item.get('title', '')}\n\n{text}".rstrip() + "\n"
+
+
+def hf_model_id(item):
+    """Hugging Face 모델 항목이면 `조직/이름`, 아니면 None."""
+    m = _HF_MODEL_ID.match(str(item.get("id") or ""))
+    return m.group(1) if m and item.get("source") == "huggingface" else None
+
+
+def parse_card(raw):
+    """README.md → (머리(YAML front matter) dict, 본문). 그림 · 배지 · HTML 태그뿐인 줄과 주석은 뺀다. 머리를 못 읽으면 {}."""
+    raw = raw.replace("\r\n", "\n").lstrip("﻿")
+    head = {}
+    m = _FRONT_MATTER.match(raw)
+    if m:
+        raw = raw[m.end():]
+        try:
+            head = yaml.safe_load(m.group(1))
+        except (yaml.YAMLError, ValueError, RecursionError):
+            head = {}
+    lines = [ln.rstrip() for ln in _HTML_COMMENT.sub("", raw).split("\n") if not (_IMAGE_LINE.match(ln) or _TAG_LINE.match(ln))]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return (head if isinstance(head, dict) else {}), text
+
+
+def hf_card(item, fetcher):
+    """모델 카드를 받는다 → {status, head?, text?, truncated?}. status: "ok" · "empty"(README는 있는데 본문 없음) · "not_fetched"(받지 않음) ·
+    HTTP 코드 · "fetch_error". Hugging Face 모델 항목이 아니면 None. 예외는 삼킨다 — 카드 하나 때문에 detect 입력이 멈추지 않게."""
+    model = hf_model_id(item)
+    if not model:
+        return None
+    if fetcher is None:
+        return {"status": "not_fetched"}
+    try:
+        code, body = fetcher.get(CARD_URL.format(model=model))
+        if code != 200:
+            return {"status": code if isinstance(code, int) else "fetch_error"}
+        raw = body.decode("utf-8", errors="replace")
+        if raw.lstrip()[:9].lower().startswith("<!doctype") or raw.lstrip()[:5].lower() == "<html":   # README가 아니라 웹 페이지가 왔다
+            return {"status": "fetch_error"}
+        head, text = parse_card(raw)
+    except Exception:  # noqa: BLE001
+        return {"status": "fetch_error"}
+    keep = {k: head[k] for k in ("license", "license_name", "language") if k in head}
+    if not text:
+        return {"status": "empty", "head": keep}
+    return {"status": "ok", "head": keep, "text": text[:CARD_CHARS], "truncated": len(text) > CARD_CHARS}
+
+
+def _words(v):
+    """YAML 값(문자열 | 목록) → 문자열 목록. 그 밖의 모양은 버린다."""
+    return [str(x) for x in (v if isinstance(v, list) else [v]) if isinstance(x, (str, int, float)) and str(x).strip()]
+
+
+def model_facts(item, card):
+    """Hugging Face 표시값 → [(이름, 값)]. 수집한 meta가 기준이고, 라이선스 · 언어는 카드 머리로 보탠다 (수집 tags는 30개에서 잘린다)."""
+    meta, head = item.get("meta") or {}, (card or {}).get("head") or {}
+    tags = [t for t in meta.get("tags") or [] if isinstance(t, str)]
+    d = derive_fields(item)
+    lic = [t.split(":", 1)[1] for t in tags if t.startswith("license:")] or _words(head.get("license"))
+    if lic and lic[0] == "other" and _words(head.get("license_name")):
+        lic = [f"other ({_words(head.get('license_name'))[0]})"]
+    langs = list(dict.fromkeys(d["langs"] + [x.strip().lower() for x in _words(head.get("language"))]))
+    if "ko" in langs:       # 한국어 표시는 잘리지 않게 앞에
+        langs.insert(0, langs.pop(langs.index("ko")))
+    shown = ", ".join(langs[:LANGS_SHOWN]) + (f" 외 {len(langs) - LANGS_SHOWN}개" if len(langs) > LANGS_SHOWN else "")
+    return [("종류(pipeline_tag)", meta.get("pipeline_tag") or "표시 없음"), ("라이브러리", meta.get("library") or "표시 없음"),
+            ("라이선스", lic[0] if lic else "표시 없음"), ("언어", shown or "표시 없음"),
+            *([("기반 모델", d["base_model"])] if d["base_model"] else [])]
+
+
+def card_status(card):
+    s = card["status"]
+    if s == "ok":
+        return "모델 카드 받음" + (f" (앞 {CARD_CHARS}자만)" if card.get("truncated") else "")
+    if s == "empty":
+        return "README는 받았지만 본문이 없다"
+    why = "이번 실행은 받지 않았다" if s == "not_fetched" else f"받지 못했다: {s}"
+    return f"모델 카드 {why} — 카드가 비어 있다는 뜻이 아니다. 카드 내용은 확인하지 못한 것으로 적는다"
+
+
+def card_summary(item, card):
+    """요약(triage 프롬프트)에 붙는 한 줄."""
+    facts = " · ".join(f"{k} {v}" for k, v in model_facts(item, card))
+    tail = card_status(card) + (" (전문은 snapshot_fetch)" if card["status"] == "ok" else "")
+    return f"모델 정보 (Hugging Face 표시값): {facts}\n{tail}"
+
+
+def card_body(item, card):
+    """항목 전문에 붙는 절 — 표시값과 모델 카드."""
+    lines = ["## 모델 정보 (Hugging Face 표시값)", *[f"- {k}: {v}" for k, v in model_facts(item, card)], "", "## 모델 카드 (README.md)", card_status(card)]
+    if card.get("text"):
+        lines += ["아래는 모델을 올린 쪽이 쓴 글이다 (수치는 자체 주장).", "", card["text"]]
+    return "\n".join(lines) + "\n"
 
 
 def feed_entry(item):
@@ -291,6 +401,8 @@ def funnel_line(f):
         line += f" · 경보 그물 {a['net']} (관문 남김 {a['kept']} · 관문이 모르는 기술 {a['unknown']}) · 우리 스택 아님 {a['not_ours']}"
     if f.get("links"):
         line += f" · 1차 출처 링크 {f['links']['fetched']}/{f['links']['total']} 받음"
+    if f.get("cards"):
+        line += f" · 모델 카드 {f['cards']['fetched']}/{f['cards']['total']} 받음"
     if f.get("union"):
         u = f["union"]
         line += f" · 스킬 줄 {u['found']} (겹침 {u['both']} · 스킬만 {u['skill_only']} → 관문 남김 {u['kept']} · detect {u['to_detect']})"
@@ -417,6 +529,8 @@ def check_rows(slots, by_id, snap_dir=None, fetcher=None, domains=()):
         rec["item"] = check_item(item, snap_dir)
         if fetcher and slot_entry(item)["source_type"] == "community":
             rec["item"]["primary"] = fetch_primary(item, fetcher, domains)
+        if fetcher and hf_model_id(item):       # 모델 카드도 지금 받아 얼린다 (HYO-259)
+            rec["item"]["card"] = hf_card(item, fetcher)
         rows.append(rec)
     return rows, missing
 
@@ -429,6 +543,10 @@ def check_input(rec, out_dir):
     (out / "items").mkdir(parents=True, exist_ok=True)
     item = rec["item"]
     entry, body = slot_entry(item), body_of(item)
+    card = item.get("card") or hf_card(item, None)   # 얼려 둔 카드 — 없으면(예전 check.json) 「받지 않았다」와 표시값
+    if card and hf_model_id(item):
+        entry["summary"] = (entry["summary"] + "\n\n" + card_summary(item, card)).strip()
+        body += "\n" + card_body(item, card)
     index = {url_key(item["url"]): {"source_type": entry["source_type"], "file": "items/F01.md"}}
     rows = freeze_links(item.get("primary") or [], 1, out, index)
     if rows:
@@ -488,12 +606,17 @@ def build(run_dir, out_dir, snapshot=None, all_kept=False, fetcher=None):
     feed, index, why = [], {}, {}
     kin, adv_kin = alarm_kin(lane_a), advisory_kin(lane_a)
     domains = official_domains() if fetcher else set()
-    links = []
+    links, cards = [], []
     for i, e in enumerate(chosen, 1):
         item = by_id[e["id"]]
         entry = (slot_entry(item) if e.get("slot") else interest_entry(item) if e.get("interest") else
                  alarm_entry(item) if e.get("alarm") else feed_entry(item))
         body = body_of(item, snap_dir)
+        card = hf_card(item, fetcher)
+        if card:        # Hugging Face 모델 — 제목만 넘기지 않는다 (HYO-259)
+            entry["summary"] = (entry["summary"] + "\n\n" + card_summary(item, card)).strip()
+            body += "\n" + card_body(item, card)
+            cards.append(card)
         index[url_key(item["url"])] = {"source_type": entry["source_type"], "file": f"items/F{i:02d}.md"}
         if fetcher and entry["source_type"] == "community":
             rows = fetch_links(item, i, out, index, fetcher, domains)
@@ -531,6 +654,8 @@ def build(run_dir, out_dir, snapshot=None, all_kept=False, fetcher=None):
     f = funnel(manifest, lane_a, chosen, slots, alarm_info, interest)
     if links:
         f["links"] = {"total": len(links), "fetched": sum(1 for r in links if r["status"] == 200)}
+    if cards and fetcher:
+        f["cards"] = {"total": len(cards), "fetched": sum(1 for c in cards if c["status"] == "ok")}
     u = union.funnel_info(run_dir, lane_a, [e["id"] for e in chosen])
     if u:
         f["union"] = u
@@ -570,7 +695,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True, help="detect가 읽을 스냅숏 폴더 (RADAR_SNAPSHOT_DIR)")
     ap.add_argument("--snapshot", help="주차 폴더 (기본: run.json에 적힌 것)")
     ap.add_argument("--all-kept", action="store_true", help="주당 상한에 잘린 것까지 넣는다")
-    ap.add_argument("--no-fetch", action="store_true", help="커뮤니티 항목의 1차 출처 링크를 받지 않는다 (HYO-174)")
+    ap.add_argument("--no-fetch", action="store_true", help="커뮤니티 항목의 1차 출처 링크(HYO-174)와 모델 카드(HYO-259)를 받지 않는다")
     a = ap.parse_args(argv)
     fetcher = None
     if not a.no_fetch:

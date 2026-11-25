@@ -269,6 +269,77 @@ def test_fetched_page_wins_over_post_body_and_no_fetcher_unchanged():
     assert "1차 출처 링크" not in (out2 / "feed.json").read_text(encoding="utf-8")
 
 
+# 모델 카드 (HYO-259) — 수집 항목 모양 그대로: 본문은 비어 있고 meta에 표시값만
+HF_MODEL = {"id": "hf-model:acme/voice-4b", "source": "huggingface", "channels": ["trending"], "title": "acme/voice-4B",
+            "url": "https://huggingface.co/acme/voice-4b", "text": "", "created_at": "2026-11-20T00:00:00Z",
+            "meta": {"pipeline_tag": "audio-to-audio", "library": None, "tags": ["en", "license:apache-2.0", "base_model:acme/base"]}}
+CARD_RAW = ("---\nlicense: apache-2.0\nlanguage:\n- en\n- ko\n---\n<div align=\"center\">\n![logo](x.png)\n[![badge](b.png)](http://b)\n"
+            "<!-- hidden -->\n# Voice 4B\n\n\n\nA full-duplex spoken dialogue model.\n")
+CARD = "https://huggingface.co/acme/voice-4b/raw/main/README.md"
+
+
+def model_run(fetcher):
+    tmp = Path(tempfile.mkdtemp(prefix="detect-feed-card-"))
+    run = make_run(tmp)
+    with (tmp / "snap" / "items.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(HF_MODEL) + "\n")
+    slots = {"per_slot": {"gate-classifier": [{"id": HF_MODEL["id"], "rank": 1, "fit": 2, "reason": "새 모델", "title": "t", "url": HF_MODEL["url"], "source": "huggingface"}]},
+             "slot_names": {"gate-classifier": "관문 분류"}, "candidates": 1, "releases": 1, "to_detect": [HF_MODEL["id"]]}
+    (run / "slots.json").write_text(json.dumps(slots, ensure_ascii=False), encoding="utf-8")
+    out = tmp / "out"
+    f = detect_feed.build(run, out, fetcher=fetcher)
+    entry = next(e for e in json.loads((out / "feed.json").read_text(encoding="utf-8")) if e["id"] == HF_MODEL["id"])
+    return out, f, entry
+
+
+def test_model_card_fetched_into_item_and_facts_into_summary():
+    out, f, entry = model_run(FakeFetcher({CARD: (200, CARD_RAW.encode("utf-8"))}))
+    s = entry["summary"]
+    assert "audio-to-audio" in s and "apache-2.0" in s and "언어 ko, en" in s and "acme/base" in s, s    # 한국어는 카드 머리에만 있다 → 보태고 앞에
+    assert "full-duplex" not in s, s                                                                  # 카드 본문은 요약(triage)에 안 넣는다
+    got = radar(out, "fetch", HF_MODEL["url"])
+    body = got["body"]
+    assert got["source_type_hint"] == "repo" and "A full-duplex spoken dialogue model." in body and "올린 쪽이 쓴 글" in body, got
+    assert all(x not in body for x in ("<div", "![logo]", "badge", "hidden", "license: apache")), body
+    assert f["cards"] == {"total": 1, "fetched": 1} and "모델 카드 1/1 받음" in detect_feed.funnel_line(f), f
+
+
+def test_model_card_missing_is_said_not_empty():
+    for fetcher, why in ((FakeFetcher({CARD: (404, b"Not Found")}), "받지 못했다: 404"),
+                         (FakeFetcher({CARD: (200, b"<!DOCTYPE html><p>login</p>")}), "받지 못했다: fetch_error"),
+                         (None, "이번 실행은 받지 않았다")):
+        out, f, entry = model_run(fetcher)
+        body = radar(out, "fetch", HF_MODEL["url"])["body"]
+        assert why in entry["summary"] and why in body and "비어 있다는 뜻이 아니다" in body and "audio-to-audio" in body, (why, entry, body)
+        assert ("cards" not in f) if fetcher is None else f["cards"] == {"total": 1, "fetched": 0}, f
+    _, _, entry = model_run(FakeFetcher({CARD: (200, b"---\nlicense: mit\n---\n")}))
+    assert "README는 받았지만 본문이 없다" in entry["summary"], entry
+
+
+def test_model_card_cut_broken_head_and_bad_id():
+    long = "---\nlanguage: [unclosed\n---\n" + "あ" * (detect_feed.CARD_CHARS + 50)
+    out, _, entry = model_run(FakeFetcher({CARD: (200, long.encode("utf-8"))}))
+    body = radar(out, "fetch", HF_MODEL["url"])["body"]
+    assert f"앞 {detect_feed.CARD_CHARS}자만" in entry["summary"] and body.count("あ") == detect_feed.CARD_CHARS, entry
+    for bad in ("hf-model:../../etc", "hf-model:acme/x?y=1", "hf-model:acme/x/y", "hf-paper:2611.1"):
+        assert detect_feed.hf_model_id({"id": bad, "source": "huggingface"}) is None, bad
+    assert detect_feed.hf_card(ITEMS[0], FakeFetcher({})) is None
+
+
+def test_model_card_in_check_rows_and_check_input():
+    fetcher = FakeFetcher({CARD: (200, CARD_RAW.encode("utf-8"))})
+    rows, missing = detect_feed.check_rows({"check": [{"id": HF_MODEL["id"], "url": HF_MODEL["url"], "slots": ["gate-classifier"]}]},
+                                           {HF_MODEL["id"]: HF_MODEL}, fetcher=fetcher)
+    assert not missing and rows[0]["item"]["card"]["status"] == "ok", rows
+    rows = json.loads(json.dumps(rows, ensure_ascii=False))          # check.json을 거쳐도 그대로
+    out = Path(tempfile.mkdtemp(prefix="detect-feed-one-"))
+    e = detect_feed.check_input(rows[0], out)
+    assert "audio-to-audio" in e["summary"] and "full-duplex" in radar(out, "fetch", HF_MODEL["url"])["body"], e
+    rows[0]["item"].pop("card")                                       # 예전 check.json
+    out = Path(tempfile.mkdtemp(prefix="detect-feed-one-"))
+    assert "이번 실행은 받지 않았다" in detect_feed.check_input(rows[0], out)["summary"]
+
+
 HF_CHECK = {"id": "hf:acme/tiny-judge", "source": "huggingface", "channels": ["huggingface"], "title": "acme/tiny-judge",
             "url": "https://huggingface.co/acme/tiny-judge", "text": "", "created_at": "2026-11-17T00:00:00Z",
             "meta": {"text_file": "cards/tiny-judge.md", "tags": ["en"]}}
@@ -376,7 +447,13 @@ def mutations():
         why = json.loads(p.read_text(encoding="utf-8"))
         p.write_text(json.dumps({u: {**v, "slots": []} for u, v in why.items()}), encoding="utf-8")
         return e
+    orig_card, orig_csum, orig_cstat = detect_feed.hf_card, detect_feed.card_summary, detect_feed.card_status
     return [
+        ("모델 카드를 안 받음 (HYO-259 — 제목만)", lambda: setattr(detect_feed, "hf_card", lambda item, fetcher: None),
+         lambda: setattr(detect_feed, "hf_card", orig_card)),
+        ("모델 정보를 요약에 안 넣음", lambda: setattr(detect_feed, "card_summary", lambda item, card: ""), lambda: setattr(detect_feed, "card_summary", orig_csum)),
+        ("못 받은 카드를 빈 카드로 적음", lambda: setattr(detect_feed, "card_status", lambda card: "모델 카드 받음" if card["status"] == "ok" else "본문 없음"),
+         lambda: setattr(detect_feed, "card_status", orig_cstat)),
         ("확인 필요를 안 씀 (HYO-245)", lambda: setattr(detect_feed, "check_rows", lambda *a, **k: ([], [])),
          lambda: setattr(detect_feed, "check_rows", orig_crows)),
         ("확인 필요 소식 전문을 안 풂", lambda: setattr(detect_feed, "check_item", lambda item, snap_dir=None: {k: item.get(k) for k in ("id", "title", "url", "source")}),
