@@ -210,6 +210,14 @@ docker compose -f infra/es-lab/compose.yaml start es02 es03
 
 실습 4를 마친 뒤 2 · 3을 다시 돌리려면 `lab-3shard`의 복사본을 0으로 되돌린다.
 
+## 분석기 채점 — nori 대 standard
+
+`lab-analyzer` 인덱스를 만들어 같은 청크를 nori · english · standard 세 필드로 색인하고 gold 질의로 채점한다. 결과는 `analyzer-results.md`.
+
+```bash
+<arena venv>/bin/python infra/es-lab/compare_analyzers.py
+```
+
 ## 끝내기
 
 ```bash
