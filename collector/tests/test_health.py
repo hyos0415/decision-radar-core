@@ -100,7 +100,8 @@ def test_rss_stale_only_when_vendor_picked():
 def test_rss_feeds_from_vendors_yaml_skip_github_releases():
     import yaml
     feeds = health.rss_feeds(yaml.safe_load((REPO / "collector" / "vendors.yaml").read_text(encoding="utf-8")))
-    assert AWS in feeds and not any("github.com" in u for u in feeds), feeds   # GitHub releases는 조용한 게 정상 (사용자 11/5)
+    assert [v for u, v in feeds.items() if "aws.amazon.com/api/" in u] == ["aws-bedrock"], feeds   # AWS 공개 목록도 3주 규칙 (HYO-260)
+    assert not any("github.com" in u for u in feeds), feeds   # GitHub releases는 조용한 게 정상 (사용자 11/5)
 
 
 def test_source_zero_half_crash():
@@ -261,6 +262,7 @@ def test_real_frozen_weeks_regression():
         return
     import yaml
     cfg = health.rss_feeds(yaml.safe_load((REPO / "collector" / "vendors.yaml").read_text(encoding="utf-8")))
+    cfg = {(AWS if v == "aws-bedrock" else u): v for u, v in cfg.items()}   # 이 주들은 AWS를 RSS로 받았다 (HYO-260 전)
     for w in ("2026-W42", "2026-W43", "2026-W44"):
         assert health.check(health.history(snaps, w), health.load_week(snaps, w), cfg, health.load_known())["problems"] == [], w
     doc = health.check(health.history(snaps, "2026-W45"), health.load_week(snaps, "2026-W45", texts=True), cfg, health.load_known())

@@ -2,7 +2,7 @@
 
   python -m collector.run --out collector/out/2026-10-05
   python -m collector.run --sources hn,huggingface --out /tmp/x
-  python -m collector.run --sources vendor --only aws-bedrock --out /tmp/x    # AWS는 주 2회
+  python -m collector.run --sources vendor --only aws-bedrock --out /tmp/x    # AWS What's New만 (목요일 예약이 쓴다)
 
 환경 변수 (스킬과 같은 이름): RADAR_TARGETS(대상 repo 목록) · RADAR_ADR_DIR(ADR 폴더) · GITHUB_TOKEN(없으면 gh auth token)
           · RADAR_TIERS(등급 파일 — security 출처가 retired 기술을 OSV에 묻지 않으려고 읽는다)

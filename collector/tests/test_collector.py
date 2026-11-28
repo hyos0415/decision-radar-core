@@ -604,6 +604,97 @@ def test_vendor_rss_include_filter():
     assert [g.title for g in got] == ["Amazon Bedrock adds X"]
 
 
+AWS_NOW = 1_800_000_000          # 목록 시험의 「지금」 (epoch)
+AWS_FEED = {"kind": "aws_listing", "url": "https://aws.amazon.com/api/dirs/items/search?x=1",
+            "fallback": "https://aws.amazon.com/rss/", "days": 15, "include": "(?i)bedrock"}
+
+
+def aws_row(days_ago, slug, title="Amazon Bedrock adds X", body="<p>body <a href='https://docs.aws/x'>d</a></p>"):
+    posted = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(AWS_NOW - days_ago * 86400))
+    return {"item": {"additionalFields": {"headline": title, "headlineUrl": f"/about-aws/whats-new/2026/11/{slug}/",
+                                          "postDateTime": posted, "postBody": body}}}
+
+
+class PageFetcher:
+    """주소 → (상태, 본문). 목록은 page 번호로, 그 밖은 주소 그대로 찾는다."""
+    def __init__(self, pages, rss=None):
+        self.pages, self.rss, self.urls, self.min_interval = pages, rss, [], {}
+
+    def get(self, url, headers=None):
+        self.urls.append(url)
+        if "&page=" in url:
+            p = self.pages(int(url.rsplit("=", 1)[1])) if callable(self.pages) else self.pages[int(url.rsplit("=", 1)[1])]
+            return (200, json.dumps({"items": p}).encode()) if isinstance(p, list) else p
+        return self.rss or (404, b"")
+
+
+def aws_rss(*slugs):
+    rows = "".join(f"<item><title>Amazon Bedrock {s}</title><link>https://aws.amazon.com/about-aws/whats-new/2026/11/{s}/</link>"
+                   f"<guid>g-{s}</guid><description>d</description><pubDate>Tue, 24 Nov 2026 20:00:00 GMT</pubDate></item>" for s in slugs)
+    return 200, f"<rss><channel>{rows}</channel></rss>".encode()
+
+
+def run_listing(fetcher, feed=AWS_FEED):
+    report = {"requests": 0, "failed": []}
+    return vendor.fetch_listing(feed, "aws-bedrock", fetcher, AWS_NOW, report), report
+
+
+def slugs(items):
+    return [i.url.rstrip("/").rsplit("/", 1)[1] for i in items]
+
+
+def test_aws_listing_pages_until_days():
+    f = PageFetcher([[aws_row(1, "a"), aws_row(2, "db", title="DynamoDB export", body="d")],
+                     [aws_row(2, "a2"), aws_row(14, "b"), aws_row(14, "b")],          # 장이 밀려 같은 주소가 두 번
+                     [aws_row(14.5, "c"), aws_row(16, "old")],
+                     [aws_row(17, "never")]])
+    items, report = run_listing(f)
+    assert slugs(items) == ["a", "a2", "b", "c"], slugs(items)                        # 15일 안 · include · 중복 없이
+    assert report == {"requests": 3, "failed": []} and len(f.urls) == 3, (report, f.urls)   # 15일 전에 닿으면 멈추고 RSS는 안 부른다
+    a = items[0]
+    assert a.url == "https://aws.amazon.com/about-aws/whats-new/2026/11/a/" and a.id == f"vendor:aws-bedrock:{a.url}", a
+    assert a.channels == ["vendor:aws-bedrock"] and a.meta == {"vendor": "aws-bedrock", "feed": AWS_FEED["url"]}, a
+    assert a.text == "body d" and a.links == ["https://docs.aws/x"], a
+    assert a.created_at == time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(AWS_NOW - 86400)), a.created_at   # RSS와 같은 모양
+
+
+def test_aws_listing_end_of_list_is_complete():
+    items, report = run_listing(PageFetcher([[aws_row(1, "a")], []]))
+    assert slugs(items) == ["a"] and report["failed"] == [], report
+
+
+def test_aws_listing_failure_falls_back_to_rss():
+    bad_shape = (200, json.dumps({"items": [{"item": {}}]}).encode())
+    cases = {"HTTP 오류": [[aws_row(1, "a")], (500, b"")], "JSON 아님": [[aws_row(1, "a")], (200, b"<html>")],
+             "칸이 바뀜": [[aws_row(1, "a")], bad_shape], "최신순 아님": [[aws_row(1, "a")], [aws_row(9, "x"), aws_row(3, "y")]],
+             "연결 실패": [[aws_row(1, "a")], (None, b"")]}                             # Fetcher는 연결이 끊기면 상태 None
+    for name, pages in cases.items():
+        items, report = run_listing(PageFetcher(pages, rss=aws_rss("a", "r")))
+        assert slugs(items) == ["a", "r"], (name, slugs(items))                       # 목록에서 받은 것 + RSS에만 있는 것
+        assert items[1].id == "vendor:aws-bedrock:g-r" and items[1].meta["feed"] == AWS_FEED["url"], (name, items[1])
+        assert [x["url"] for x in report["failed"]] == [AWS_FEED["url"]] and report["requests"] == 3, (name, report)
+    items, report = run_listing(PageFetcher([[]], rss=aws_rss("r")))                  # 첫 장부터 빔 = 고장
+    assert slugs(items) == ["r"] and report["failed"][0]["status"] == "빈 목록", report
+    for rss in ((503, b""), (200, b"not xml")):                                       # 둘 다 실패 — 둘 다 적고 죽지 않는다
+        items, report = run_listing(PageFetcher([(500, b"")], rss=rss))
+        assert items == [] and [x["url"] for x in report["failed"]] == [AWS_FEED["url"], AWS_FEED["fallback"]], report
+
+
+def test_aws_listing_page_limit_is_a_failure():
+    items, report = run_listing(PageFetcher(lambda n: [aws_row(1, f"p{n}")], rss=aws_rss("p0", "r")))
+    assert len(items) == vendor.LISTING_PAGES + 1 and "닿지 않음" in report["failed"][0]["status"], report
+
+
+def test_collect_reads_aws_listing_from_vendors_yaml():
+    import yaml
+    cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / "vendors.yaml").read_text(encoding="utf-8"))
+    feed = cfg["vendors"]["aws-bedrock"]["feeds"][0]
+    assert feed["kind"] == "aws_listing" and feed["days"] >= 15 and feed["fallback"].endswith("/recent/feed/"), feed
+    f = PageFetcher([[aws_row(1, "a"), aws_row(16, "old")]])
+    items, report = vendor.collect(cfg, f, AWS_NOW, ["Amazon Bedrock"], {"aws-bedrock"})
+    assert slugs(items) == ["a"] and f.urls == [feed["url"] + "&page=0"] and report["failed"] == [], (slugs(items), report)
+
+
 def test_fetcher_min_interval():
     clock = [100.0]
     slept = []

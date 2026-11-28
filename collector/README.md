@@ -5,7 +5,7 @@
 ```bash
 python -m collector.run --out collector/out/<날짜>                          # 여섯 출처 전부 (Reddit 때문에 약 12분)
 python -m collector.run --sources hn,github,huggingface --out <폴더>        # 일부만
-python -m collector.run --sources vendor --only aws-bedrock --out <폴더>   # AWS What's New는 주 2회
+python -m collector.run --sources vendor --only aws-bedrock --out <폴더>   # AWS What's New만 (공개 목록 15일, HYO-260)
 python collector/tests/test_collector.py                                    # 오프라인 테스트
 ```
 

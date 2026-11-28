@@ -122,9 +122,9 @@ def history(repo, week, depth=BASE_WEEKS + STREAK_DEPTH):
 
 
 def rss_feeds(vendors_cfg):
-    """3주 규칙을 거는 벤더 RSS · Atom 피드 url → 벤더."""
+    """3주 규칙을 거는 벤더 소식 경로(RSS · Atom · AWS 공개 목록) url → 벤더."""
     return {f["url"]: v for v, spec in (vendors_cfg.get("vendors") or {}).items()
-            for f in spec.get("feeds") or [] if f.get("kind") in ("rss", "atom")}
+            for f in spec.get("feeds") or [] if f.get("kind") in ("rss", "atom", "aws_listing")}
 
 
 def load_known(path=KNOWN):
