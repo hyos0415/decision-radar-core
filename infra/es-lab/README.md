@@ -6,12 +6,7 @@
 - 데이터: Arena 코퍼스 `c-all@v1` 3,856청크 + 캐시된 BGE-M3 벡터 (새 임베딩 없음)
 - **탐색 실습이다.** 등록된 Arena 격자는 바꾸지 않는다. 숫자는 이 코퍼스 · 이 Mac의 것이고, 세 노드가 한 기계라 지연 · 처리량은 운영 성능이 아니다
 
-## 규칙
-
-1. 실습을 돌리기 **전에** 예측을 적는다. **굵은 번호**(1-1 · 2-1 · 2-2 · 3-1 · 4-3)는 꼭 적고, 나머지는 원하면 적는다
-2. 결과를 본 뒤 예측을 고치지 않는다. 틀렸으면 「왜」를 결과 칸에 적는다
-
-실습 항목 일부(분석기 비교 · `match`/`term` · refresh · routing · split · 노드보다 많은 복사본)는 2026-11-28에 이력서 작업 쪽에서 받은 제안을 합친 것이다.
+명령은 레포 루트에서 순서대로 붙여 넣는다. 표의 「관찰」 칸은 본 것을 적는 자리다.
 
 ## 준비
 
@@ -34,13 +29,13 @@ es GET '_cat/indices/lab-*?v'
 
 ## 실습 1 — 역색인
 
-| | 질문 | 예측 (날짜) | 결과 |
-|---|---|---|---|
-| **1-1** | `lab-1shard`에서 디스크를 가장 많이 차지하는 것은? 역색인(`text`) · 벡터 · 원문(`_source`) | | |
-| 1-2 | `text`(nori)와 `text.en`(english) 중 역색인이 더 큰 쪽은? | | |
-| 1-3 | 문서를 지우면 남은 단어의 문서 빈도(`doc_freq`)는 바로 줄어드나? | | |
-| 1-4 | `term` 질의에 `Streaming`(대문자)을 넣으면 `match`와 같은 결과가 나오나? | | |
-| 1-5 | refresh 전의 문서는 검색되나? id로 바로 가져오기는? | | |
+| | 볼 것 | 관찰 |
+|---|---|---|
+| 1-1 | `lab-1shard`에서 디스크를 가장 많이 차지하는 것은? 역색인(`text`) · 벡터 · 원문(`_source`) | |
+| 1-2 | `text`(nori)와 `text.en`(english) 중 역색인이 더 큰 쪽은? | |
+| 1-3 | 문서를 지우면 남은 단어의 문서 빈도(`doc_freq`)는 바로 줄어드나? | |
+| 1-4 | `term` 질의에 `Streaming`(대문자)을 넣으면 `match`와 같은 결과가 나오나? | |
+| 1-5 | refresh 전의 문서는 검색되나? id로 바로 가져오기는? | |
 
 ```bash
 # 글이 토큰으로 바뀌는 과정 — 같은 문장을 세 분석기로
@@ -97,14 +92,24 @@ es POST 'lab-play/_mtermvectors?pretty' '{"ids":["1"],"parameters":{"fields":["t
 
 ## 실습 2 — 샤드 1 대 3, BM25
 
-방법: gold 질의 55개로 두 인덱스의 상위 10을 비교한다 (`text` · `text.en` multi_match, Arena S2와 같은 질의). 같은 비교를 `search_type=dfs_query_then_fetch`로 한 번 더 한다. 측정 코드는 예측을 적은 뒤 넣는다.
+gold 질의 55개로 두 인덱스의 상위 10을 비교한다 (`text` · `text.en` multi_match, Arena S2와 같은 질의). 샤드 3은 기본 검색과 `dfs_query_then_fetch` 두 번 돌린다.
 
-| | 질문 | 예측 (날짜) | 결과 |
-|---|---|---|---|
-| **2-1** | 55개 중 상위 10(순서 포함)이 달라지는 질의 수는? | | |
-| **2-2** | `dfs_query_then_fetch`를 켜면 몇 개가 남나? | | |
-| 2-3 | 같은 `routing` 값을 준 문서들은 어느 샤드에 가나? | | |
-| 2-4 | 만든 인덱스의 샤드 수를 설정으로 바꿀 수 있나? 안 되면 방법은? | | |
+| | 볼 것 | 관찰 |
+|---|---|---|
+| 2-1 | 55개 중 상위 10(순서 포함)이 달라지는 질의는 몇 개인가? 1위도 바뀌나? | |
+| 2-2 | `dfs_query_then_fetch`를 켜면 몇 개가 남나? | |
+| 2-3 | 같은 `routing` 값을 준 문서들은 어느 샤드에 가나? | |
+| 2-4 | 만든 인덱스의 샤드 수를 설정으로 바꿀 수 있나? 안 되면 방법은? | |
+
+```bash
+python3 infra/es-lab/compare_bm25.py               # 2-1 · 2-2 요약
+python3 infra/es-lab/compare_bm25.py --show B01    # 한 질의의 순위와 점수를 나란히
+# 점수가 왜 다른가 — explain의 idf 안 n(단어가 든 문서 수) · N(전체 문서 수)을 비교한다. _shard가 어느 샤드인지 알려 준다
+es GET 'lab-3shard/_search?pretty' '{"size":3,"explain":true,"_source":["chunk_id"],"query":{"match":{"text":"segment"}}}'
+es GET 'lab-3shard/_search?search_type=dfs_query_then_fetch&pretty' '{"size":3,"explain":true,"_source":["chunk_id"],"query":{"match":{"text":"segment"}}}'
+```
+
+샤드 배치.
 
 ```bash
 es GET '_cat/shards/lab-*?v'      # 주 샤드가 노드에, 청크가 샤드에 어떻게 나뉘었나
@@ -128,13 +133,20 @@ es GET '_cat/shards/lab-route*?v&h=index,shard,prirep,state,node,docs'
 
 ## 실습 3 — 샤드 1 대 3, 벡터 검색
 
-방법: 샤드마다 세그먼트를 1개로 합친 뒤(`_forcemerge`), 청크 벡터 200개(씨앗 고정)를 질의로 써서 자기 자신을 뺀 상위 10을 정확 검색과 비교한다. `num_candidates`를 10 · 20 · 50 · 100 · 200으로 바꾼다. gold 질의가 아니라 청크 벡터를 쓰는 이유는 BGE-M3 가중치가 이 Mac에 없어서다 — 실제 질의와는 분포가 다르다.
+청크 벡터 200개(씨앗 고정)를 질의로 써서 자기 자신을 뺀 상위 10을 정확 검색(`script_score`)과 비교한다. `num_candidates`는 11 · 20 · 50 · 100 · 200이다. gold 질의가 아니라 청크 벡터를 쓰는 이유는 BGE-M3 가중치가 이 Mac에 없어서다 — 실제 질의와는 분포가 다르다.
 
-| | 질문 | 예측 (날짜) | 결과 |
-|---|---|---|---|
-| **3-1** | `num_candidates` 10에서 정확 검색에 더 가까운 쪽은? 샤드 1 · 3 · 비슷 | | |
-| 3-2 | 지연이 더 긴 쪽은? | | |
-| 3-3 | 합치기 전(세그먼트 여러 개)과 후의 정확도는 다른가? | | |
+| | 볼 것 | 관찰 |
+|---|---|---|
+| 3-1 | `num_candidates`가 작을 때 정확 검색에 더 가까운 쪽은? 얼마까지 올리면 같아지나? | |
+| 3-2 | 걸리는 시간은 어느 쪽이 긴가? | |
+| 3-3 | 합치기 전(세그먼트 여러 개)과 후는 어떻게 다른가? 세그먼트 크기 목록과 함께 본다 | |
+
+```bash
+python3 infra/es-lab/compare_knn.py            # 지금 상태
+python3 infra/es-lab/compare_knn.py --merge    # 샤드마다 세그먼트 1개로 합친 뒤
+```
+
+세그먼트가 나뉘는 모양은 적재할 때마다 다르다. 합치기 전 숫자는 다시 적재하면 달라질 수 있다. 합친 것을 되돌리려면 `load.py`를 다시 돌린다.
 
 ## 실습 4 — 레플리카와 노드 끄기
 
@@ -148,29 +160,36 @@ es GET '_cluster/allocation/explain?pretty' '{"index":"lab-3shard","shard":0,"pr
 
 그다음 복사본 1개로 줄이고 노드를 끈다. 끄기 전의 `prirep`(p · r)과 노드를 적어 두고 끈 뒤와 비교한다.
 
+- 상태는 **`lab-3shard`만** 본다. 클러스터 전체 상태는 복사본 0인 다른 `lab-` 인덱스가 끈 노드에 있으면 red가 된다
+- 마스터를 못 뽑는 동안 `_cat/shards`는 마지막으로 알던 배치를 보여 줄 수 있다 (꺼진 노드가 STARTED로 남는다)
+
 ```bash
 es PUT 'lab-3shard/_settings' '{"index":{"number_of_replicas":1}}'
+es GET '_cluster/health/lab-3shard?wait_for_status=green&wait_for_no_relocating_shards=true&timeout=60s&pretty'
 es GET '_cat/shards/lab-3shard?v'
 es GET '_cat/master?v'
 docker compose -f infra/es-lab/compose.yaml stop es02        # 끈 노드가 es01이면 E를 9212나 9213으로 바꾼다
-es GET '_cluster/health?pretty'
+es GET '_cluster/health/lab-3shard?pretty'
 es GET '_cat/shards/lab-3shard?v&h=index,shard,prirep,state,node,unassigned.reason'
+es GET '_cat/master?v'
 es GET 'lab-3shard/_search?pretty' '{"size":1,"_source":["chunk_id"],"query":{"match":{"text":"segment"}}}'
 # 1분 넘게 기다렸다가 다시 본다
+es GET '_cluster/health/lab-3shard?pretty'
+es GET '_cat/shards/lab-3shard?v&h=index,shard,prirep,state,node,unassigned.reason'
 docker compose -f infra/es-lab/compose.yaml stop es03        # 두 번째 노드
-es GET '_cluster/health?pretty'
+es GET '_cluster/health/lab-3shard?pretty'                   # 응답까지 30초쯤 걸릴 수 있다
 es GET 'lab-3shard/_search?pretty' '{"size":1,"_source":["chunk_id"],"query":{"match":{"text":"segment"}}}'
 docker compose -f infra/es-lab/compose.yaml start es02 es03
 ```
 
-| | 질문 | 예측 (날짜) | 결과 |
-|---|---|---|---|
-| 4-1 | 노드 1개를 끈 직후 상태(green · yellow · red)와 검색은? | | |
-| 4-2 | 1분 넘게 두면 상태는 어떻게 되나? | | |
-| **4-3** | 2개를 끄면 상태 확인과 검색은 되나? | | |
-| 4-4 | 마스터 노드를 끄는 것과 다른 노드를 끄는 것의 차이는? | | |
-| 4-5 | 노드 3개에서 복사본 3개를 요청하면 상태는? 왜? | | |
-| 4-6 | 주 샤드가 있던 노드를 끄면 그 샤드의 주 샤드는 어떻게 되나? | | |
+| | 볼 것 | 관찰 |
+|---|---|---|
+| 4-1 | 노드 1개를 끈 직후 상태(green · yellow · red)와 검색은? | |
+| 4-2 | 1분 넘게 두면 상태와 복사본 배치는 어떻게 되나? | |
+| 4-3 | 2개를 끄면 상태 확인과 검색은 되나? | |
+| 4-4 | 마스터 노드를 끄는 것과 다른 노드를 끄는 것의 차이는? | |
+| 4-5 | 노드 3개에서 복사본 3개를 요청하면 상태는? 왜? | |
+| 4-6 | 주 샤드가 있던 노드를 끄면 그 샤드의 주 샤드는 어떻게 되나? | |
 
 실습 4를 마친 뒤 2 · 3을 다시 돌리려면 `lab-3shard`의 복사본을 0으로 되돌린다.
 
