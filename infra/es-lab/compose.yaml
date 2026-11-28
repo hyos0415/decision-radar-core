@@ -1,0 +1,67 @@
+# ES 실습 (HYO-261) — 샤드 · 레플리카 · 역색인을 직접 다뤄 보는 3노드. 127.0.0.1에만 연다.
+# Arena(jhs-arena)와 프로젝트 · 볼륨 · 포트가 달라 그쪽 데이터를 건드리지 않는다.
+#   켜기: docker compose -f infra/es-lab/compose.yaml up -d
+#   끄기: docker compose -f infra/es-lab/compose.yaml stop
+# 기준: M1 16GB · Docker VM 7.67GiB — 노드마다 heap 768MB · 상한 1.5GB. Arena 엔진은 끈 상태로 돌린다.
+name: jhs-es-lab
+
+x-es: &es
+  build:
+    context: ../elasticsearch
+    args:
+      ES_VERSION: "9.5.4"
+  image: jhs-arena/elasticsearch-nori:9.5.4
+  mem_limit: 1536m
+  healthcheck:
+    # 노드가 응답하는지만 본다 — 실습에서 클러스터가 yellow · red가 되는 것은 정상이다
+    test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9200/ || exit 1"]
+    interval: 10s
+    timeout: 10s
+    retries: 30
+
+x-env: &env
+  cluster.name: jhs-es-lab
+  cluster.initial_master_nodes: es01,es02,es03
+  discovery.seed_hosts: es01,es02,es03
+  xpack.license.self_generated.type: basic
+  xpack.security.enabled: "false"          # 로컬 전용이라 보안을 끈다. 외부에 열지 않는다
+  ES_JAVA_OPTS: -Xms768m -Xmx768m
+
+services:
+  es01:
+    <<: *es
+    environment:
+      <<: *env
+      node.name: es01
+    ports: ["127.0.0.1:9211:9200"]
+    volumes: [es01-data:/usr/share/elasticsearch/data]
+
+  es02:
+    <<: *es
+    environment:
+      <<: *env
+      node.name: es02
+    ports: ["127.0.0.1:9212:9200"]
+    volumes: [es02-data:/usr/share/elasticsearch/data]
+
+  es03:
+    <<: *es
+    environment:
+      <<: *env
+      node.name: es03
+    ports: ["127.0.0.1:9213:9200"]
+    volumes: [es03-data:/usr/share/elasticsearch/data]
+
+  # 화면(Dev Tools)이 필요할 때만: docker compose -f infra/es-lab/compose.yaml --profile ui up -d  (이미지를 새로 받는다)
+  kibana:
+    profiles: ["ui"]
+    image: docker.elastic.co/kibana/kibana:9.5.4
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://es01:9200","http://es02:9200","http://es03:9200"]'
+    ports: ["127.0.0.1:5601:5601"]
+    mem_limit: 1g
+
+volumes:
+  es01-data:
+  es02-data:
+  es03-data:
