@@ -47,6 +47,9 @@ es GET 'lab-1shard/_analyze?pretty' '{"field":"text.en","text":"LEANN이 increme
 # 방향에 주의: 문서 → 단어다. 단어 → 문서 목록(postings)을 그대로 보여 주는 API는 여기서 쓰지 않고, term 질의 결과로 확인한다
 es POST 'lab-1shard/_mtermvectors?pretty' '{"ids":["github-release:anthropics/anthropic-sdk-python@v1.10.0#0"],"parameters":{"fields":["text"],"term_statistics":true}}'
 
+# 단어 → 문서: segment가 든 문서와 문서마다의 빈도(freq) · 문서 길이(dl)
+es GET 'lab-1shard/_search?pretty' '{"_source":false,"explain":true,"query":{"term":{"text":"segment"}}}'
+
 # match는 질의를 분석한 뒤 찾고, term은 넣은 글자 그대로 역색인에서 찾는다
 es GET 'lab-1shard/_search?pretty' '{"size":0,"track_total_hits":true,"query":{"match":{"text":"Streaming"}}}'
 es GET 'lab-1shard/_search?pretty' '{"size":0,"track_total_hits":true,"query":{"term":{"text":"Streaming"}}}'
@@ -84,6 +87,20 @@ es GET 'lab-play/_explain/1?pretty' '{"query":{"match":{"t":"segment"}}}'
 es DELETE 'lab-play/_doc/2?refresh=true'
 es GET '_cat/segments/lab-play?v'
 es POST 'lab-play/_mtermvectors?pretty' '{"ids":["1"],"parameters":{"fields":["t"],"term_statistics":true}}'
+es POST 'lab-play/_forcemerge?max_num_segments=1'
+es POST 'lab-play/_refresh'
+es GET '_cat/segments/lab-play?v'
+es POST 'lab-play/_mtermvectors?pretty' '{"ids":["1"],"parameters":{"fields":["t"],"term_statistics":true}}'
+```
+
+ES는 삭제한 문서를 한동안 남겨 둔다(soft delete — 뒤처진 복사본이 따라잡는 데 쓴다). retention lease가 어느 `seq_no`부터 붙잡는지 보고, 40초쯤 뒤 다시 병합한다.
+
+```bash
+es GET 'lab-play/_stats?level=shards&filter_path=indices.*.shards.*.retention_leases,indices.*.shards.*.seq_no&pretty'
+es POST 'lab-play/_flush'
+sleep 40
+es GET 'lab-play/_stats?level=shards&filter_path=indices.*.shards.*.retention_leases,indices.*.shards.*.seq_no&pretty'
+es POST 'lab-play/_flush?force=true'
 es POST 'lab-play/_forcemerge?max_num_segments=1'
 es POST 'lab-play/_refresh'
 es GET '_cat/segments/lab-play?v'
