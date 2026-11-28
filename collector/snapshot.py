@@ -34,6 +34,8 @@ KST = dt.timezone(dt.timedelta(hours=9))
 _RUN_DIR = re.compile(r"^\d{8}-\d{4}-(weekly|aws)$")
 _WEEK_DIR = re.compile(r"^\d{4}-W\d{2}$")
 _SLUG = re.compile(r"[^A-Za-z0-9._-]+")
+URL_KEYED = ("vendor:aws-bedrock:",)   # 주소가 같으면 같은 소식으로 치는 id 접두어 (align_by_url)
+URL_ALIGN_WEEKS = 6                    # 공개 목록은 15일을 거슬러 받는다 — 그보다 넉넉히 앞의 얼린 주를 본다
 
 
 def parse_ts(s):
@@ -113,6 +115,25 @@ def merge_dicts(items):
     return [by_id[k] for k in sorted(by_id)]
 
 
+def align_by_url(repo, week, runs):
+    """같은 AWS 공지는 같은 id로 (HYO-260). RSS 항목의 id는 피드의 guid, 공개 목록 항목은 주소라 서로 다르다 —
+    그대로 두면 이미 본 공지가 새 항목으로 다시 올라오고, 한 주 안에서도 두 건이 된다.
+
+    앞서 얼린 주에 같은 주소가 있으면 그 id를, 없으면 이번 실행들 가운데 먼저 돈 것의 id를 쓴다. 항목의 id를 그 자리에서 바꾼다.
+    runs = [(실행 정보, run.json, 항목들)]."""
+    known = {}
+    for w in [w for w in frozen_weeks(repo) if w < week][-URL_ALIGN_WEEKS:]:
+        for l in (Path(repo) / w / "items.jsonl").read_text(encoding="utf-8").splitlines():
+            if l.strip():
+                it = json.loads(l)
+                if it["id"].startswith(URL_KEYED):
+                    known.setdefault(it["url"], it["id"])
+    for _, _, items in sorted(runs, key=lambda r: r[0]["started"]):
+        for it in items:
+            if it["id"].startswith(URL_KEYED):
+                it["id"] = known.setdefault(it["url"], it["id"])
+
+
 def load_ledger(repo):
     p = Path(repo) / "first_seen.jsonl"
     seen = {}
@@ -145,6 +166,7 @@ def build(repo, target, extra):
     """얼릴 내용을 메모리에서 만든다 (쓰지 않는다). 돌려주는 값: week, items, pages{file: text}, manifest."""
     week = week_of(target["started"])
     runs = [(r, *load_run(r["dir"])) for r in [target] + extra]
+    align_by_url(repo, week, runs)
     items = merge_dicts([it for _, _, its in runs for it in its])
     seen = load_ledger(repo)
     weeks = [w for w in frozen_weeks(repo) if w < week]

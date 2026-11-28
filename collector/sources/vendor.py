@@ -5,14 +5,20 @@
 - 규칙이 뽑은 이름이 어느 벤더에도 안 걸리면 「경로 없음」, 일부러 뺀 것이면 「제외」로 보고한다
 - page는 본문 텍스트(블록마다 한 줄, 전문)와 해시만 낸다. 지난 주와의 비교는 collector/snapshot.py(HYO-72)가 한다
 """
+import datetime as dt
+import email.utils
+import json
 import re
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 
 from .. import feeds
 from ..item import Item, extract_links, html_to_text, text_hash
 from . import github
 
 _ROW = re.compile(r"^\|\s*([^|]+?)\s*\|")
+LISTING_PAGES = 30   # 공개 목록을 한 번에 넘기는 장 수 상한 (장당 100건)
 
 
 def services_from_claude_md(text):
@@ -71,6 +77,73 @@ def parse_feed(body, vendor, url, include=None, since_ts=0):
     return out
 
 
+def parse_listing(body, vendor, url, include=None):
+    """AWS What's New 공개 목록(JSON) 한 장 → [(게시 시각, 주소, 항목 | None)] — None은 include에 안 걸린 것.
+
+    문서로 보장된 API가 아니다 (HYO-260). 모양이 다르거나 최신순이 아니면 ValueError · KeyError · TypeError."""
+    pat = re.compile(include) if include else None
+    out = []
+    for row in json.loads(body)["items"]:
+        a = row["item"]["additionalFields"]
+        title, content = a["headline"].strip(), a.get("postBody") or ""
+        link = urllib.parse.urljoin(url, a["headlineUrl"])
+        when = dt.datetime.fromisoformat(a["postDateTime"].replace("Z", "+00:00")).timestamp()
+        item = None
+        if not pat or pat.search(f"{title} {content}"):
+            # id는 주소 — RSS guid는 이 목록에 없다. 같은 주소의 RSS 항목과는 얼릴 때 맞춘다 (snapshot.align_by_url)
+            item = Item(id=f"vendor:{vendor}:{link}", source="vendor", channels=[f"vendor:{vendor}"], title=title, url=link,
+                        created_at=email.utils.formatdate(when, usegmt=True), text=html_to_text(content),
+                        links=extract_links(content), meta={"vendor": vendor, "feed": url})
+        out.append((when, link, item))
+    times = [w for w, _, _ in out]
+    if times != sorted(times, reverse=True):
+        raise ValueError("최신순이 아니다")      # 순서를 믿고 멈추므로, 순서가 깨지면 덜 받고도 다 받은 줄 안다
+    return out
+
+
+def fetch_listing(f, vendor, fetcher, now, report):
+    """공개 목록을 `days`일 전까지 넘겨 받는다. 끝까지 못 받으면 실패를 적고 `fallback` RSS에서 없는 주소만 보탠다.
+
+    RSS는 최신 100건뿐이라 공지가 몰리면 수집 사이에 밀려난다 (2026-11-27 실측 100건 = 5.1일, HYO-260)."""
+    since = now - f.get("days", 15) * 86400
+    items, seen, why = [], set(), None
+    for page in range(LISTING_PAGES):
+        report["requests"] += 1
+        st, body = fetcher.get(f"{f['url']}&page={page}")
+        if st != 200:
+            why = st or "연결 실패"      # 연결이 끊기면 Fetcher가 None을 준다 — None은 아래에서 「다 받음」이라 그대로 쓰지 않는다
+            break
+        try:
+            rows = parse_listing(body, vendor, f["url"], f.get("include"))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            why = f"목록 모양이 다름 ({type(e).__name__}: {e})"[:200]
+            break
+        if not rows:
+            why = "빈 목록" if page == 0 else None      # 둘째 장부터 비면 목록 끝
+            break
+        for when, link, item in rows:
+            if item is not None and when >= since and link not in seen:
+                seen.add(link)
+                items.append(item)
+        if rows[-1][0] < since:
+            break
+    else:
+        why = f"{LISTING_PAGES}장을 넘겨도 {f.get('days', 15)}일 전에 닿지 않음"
+    if why is None:
+        return items
+    report["failed"].append({"vendor": vendor, "url": f["url"], "status": why})
+    if f.get("fallback"):
+        report["requests"] += 1
+        st, body = fetcher.get(f["fallback"])
+        try:
+            if st != 200:
+                raise ValueError(st)
+            items += [x for x in parse_feed(body, vendor, f["url"], f.get("include")) if x.url not in seen]
+        except (ValueError, ET.ParseError) as e:
+            report["failed"].append({"vendor": vendor, "url": f["fallback"], "status": st if st != 200 else f"피드를 못 읽음 ({type(e).__name__})"})
+    return items
+
+
 def parse_page(body, vendor, url, now, fmt="html"):
     raw = body.decode("utf-8", "replace")
     text = raw.strip() if fmt == "markdown" else html_to_text(raw, lines=True)
@@ -98,6 +171,9 @@ def collect(cfg, fetcher, now=None, names=None, only=None):
                                                 f"vendor:{vendor}", {"vendor": vendor}):
                     it.source = "vendor"
                     items.append(it)
+                continue
+            if f["kind"] == "aws_listing":
+                items += fetch_listing(f, vendor, fetcher, now, report)
                 continue
             report["requests"] += 1
             st, body = fetcher.get(f["url"])

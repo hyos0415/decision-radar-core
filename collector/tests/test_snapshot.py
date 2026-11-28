@@ -92,6 +92,37 @@ def test_runs_merged_by_id_across_sources():
     assert next(r for r in rows if r["id"].startswith("github-release"))["channels"] == ["github", "vendor:openai"]
 
 
+def aws(guid_or_none, slug):
+    """AWS 공지 — guid가 있으면 RSS에서 온 것(id = guid), 없으면 공개 목록에서 온 것(id = 주소)."""
+    url = f"https://aws.amazon.com/about-aws/whats-new/2026/10/{slug}/"
+    it = item(f"vendor:aws-bedrock:{guid_or_none or url}", "vendor", vendor="aws-bedrock")
+    it.update(url=url, channels=["vendor:aws-bedrock"])
+    return it
+
+
+def test_aws_same_url_keeps_one_id():
+    """HYO-260 — RSS(id = guid)로 본 공지가 공개 목록(id = 주소)으로 다시 와도 새 항목이 아니고, 한 주 안에서도 한 건이다."""
+    repo, out = env()
+    make_run(out, "20261006-0700-weekly", "2026-10-06T07:00:00Z", [aws("g1", "seen")])
+    assert freeze(repo, out) == 0
+    make_run(out, "20261008-0700-aws", "2026-10-08T07:00:00Z", [aws("g2", "between")])
+    same_url_hn = dict(item("hn:1"), url=aws(None, "seen")["url"])                      # 다른 출처의 같은 링크는 합치지 않는다
+    make_run(out, "20261013-0700-weekly", "2026-10-13T07:00:00Z",
+             [aws(None, "seen"), aws(None, "between"), aws(None, "fresh"), same_url_hn])
+    assert freeze(repo, out) == 0
+    rows = [json.loads(l) for l in (repo / "2026-W42" / "items.jsonl").read_text(encoding="utf-8").splitlines()]
+    got = {(r["id"], r["new"], r["first_seen"]) for r in rows}
+    assert got == {("vendor:aws-bedrock:g1", False, "2026-W41"), ("vendor:aws-bedrock:g2", True, "2026-W42"),
+                   (f"vendor:aws-bedrock:{aws(None, 'fresh')['url']}", True, "2026-W42"), ("hn:1", True, "2026-W42")}, got
+    assert len(rows) == 4
+    ledger = [json.loads(l)["id"] for l in (repo / "first_seen.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(ledger) == len(set(ledger)) == 4, ledger
+    make_run(out, "20261020-0700-weekly", "2026-10-20T07:00:00Z", [aws(None, "seen"), aws(None, "between"), aws(None, "fresh")])
+    assert freeze(repo, out) == 0                                                       # 그다음 주에도 모두 본 것
+    rows = [json.loads(l) for l in (repo / "2026-W43" / "items.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["new"] for r in rows] == [False, False, False], rows
+
+
 def test_page_diff_baseline_changed_unchanged_missing():
     repo, out = env()
     a = "Messages\nSep 30: Sonnet 5.5\nSep 1: Opus 5"
