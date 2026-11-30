@@ -114,9 +114,9 @@ class ClaudeCliRunner:
                 "--model", self.model, "--effort", self.effort, "--permission-mode", "dontAsk"]
 
     async def run(self, *, name, system, user, schema, tools, ctx, max_turns):
-        from .tools import guarded_fetch, guarded_search  # 순환 import 피함
+        from .tools import guarded_fetch, guarded_read, guarded_search  # 순환 import 피함
         names = [t.name for t in tools]
-        guard = any(t is guarded_fetch or t is guarded_search for t in tools)
+        guard = any(t is guarded_fetch or t is guarded_search or t is guarded_read for t in tools)
         run = Path(tempfile.mkdtemp(prefix="radar-cli-"))
         log_path, seen_path = run / "tools.jsonl", run / "seen.txt"
         seen_path.write_text(user, encoding="utf-8")

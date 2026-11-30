@@ -7,6 +7,8 @@
 3. revisit 가드(본 URL만 · 열기·검색 4회)가 LangChain 판과 같은 함수로 집행되는지
 4. 실패(로그인·한도 is_error · 결과 모양 이상 · 시간 초과 · 턴 초과)가 EngineError로 끊기는지 — 노드가 model_error로 센다
 5. 호출 기록이 billing=subscription · cost_usd None · cost_usd_equiv로 남는지
+6. read_repo_file (HYO-262): 폴더 목록(git 추적만) · 비밀 파일 차단(대소문자 · 심볼릭 링크) · revisit 파일 읽기 상한이 두 엔진에서 같고
+   예산 둘을 다 쓰고 거절당해도 턴 상한 안인지
 """
 
 import asyncio
@@ -328,6 +330,162 @@ async def main():
     # LangChain 판 가드도 같은 함수 — 시그니처가 갈라지면 여기서 걸린다
     from radar.tools import check_lookup, lookup_guard
     check("LangChain 가드 = check_lookup", lookup_guard.__code__.co_names.count("check_lookup") == 1 and callable(check_lookup))
+
+    await repo_files()
+    await read_budget()
+
+
+MARK = "SECRET-MARKER-262"
+FAKE_KEY = "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n" + MARK + "\n"
+
+
+def write_tree(root, files):
+    for rel, body in files.items():
+        p = Path(root) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+
+
+async def repo_files():
+    """6 폴더 목록 · 비밀 파일 (HYO-262)."""
+    with tempfile.TemporaryDirectory() as td:
+        ctx = make_ctx(td)  # medical-mate = git이 아닌 폴더
+        rd = lambda path, repo="g": ops.read_repo_file(ctx, repo, path)   # noqa: E731
+        js = lambda path, repo="g": json.loads(rd(path, repo))            # noqa: E731
+
+        out = js(".", "medical-mate")
+        check("폴더 목록: git이 아닌 대상은 목록을 주지 않는다", out.get("status") == "not_listable" and "stats.json" not in json.dumps(out) and "dirs" not in out, out)
+        check("폴더 목록: git이 아닌 대상도 파일 읽기는 그대로", js("data/stats.json", "medical-mate").get("ok") is True)
+
+        g = Path(td) / "gitrepo"
+        write_tree(g, {"README.md": "r", "src/app.py": "x", "src/deep/mod.py": "y", "gone.py": "z", ".env": MARK, "prod.env": MARK,
+                       "conf/.env.local": MARK, ".env.example": "API_KEY=", "keys/id_ed25519": MARK, "keys/id_ed25519.pub": "ssh-ed25519 AAAA",
+                       "keys/server.pem": MARK, "keys/renamed.txt": FAKE_KEY})
+        subprocess.run(["git", "init", "-q", str(g)], check=True)
+        subprocess.run(["git", "-C", str(g), "add", "-A", "-f"], check=True)
+        subprocess.run(["git", "-C", str(g), "remote", "add", "origin", f"https://{MARK}@example.invalid/x.git"], check=True)
+        write_tree(g, {"untracked.txt": "u", "src/untracked.py": "u", "logs/a.log": "u"})
+        (g / "gone.py").unlink()
+        ctx.targets = {"g": str(g)}
+
+        n0 = len(ctx.events)
+        root = js(".")
+        check("폴더 목록: 루트(.) — 추적하는 것만 (추적 안 한 파일 · 폴더 · .git · 지운 파일은 없다)", root.get("ok") is True and root.get("type") == "directory"
+              and root["dirs"] == ["conf", "keys", "src"] and root["files"] == [".env", ".env.example", "README.md", "prod.env"]
+              and root["truncated"] is False and root["total"] == 7, root)
+        check("폴더 목록: 근거 url · source_type", root.get("url") == "repo:g/" and root.get("source_type_hint") == "repo", root)
+        check("폴더 목록: path 빈 문자열도 루트", js("").get("type") == "directory" and js("") == root, js(""))
+        sub = js("src/")
+        check("폴더 목록: 하위 폴더 바로 아래만", sub.get("dirs") == ["deep"] and sub.get("files") == ["app.py"] and sub.get("url") == "repo:g/src/", sub)
+        check("폴더 목록도 Read로 기록한다 (격리 검사가 본다)", any(e["message"]["content"][0]["name"] == "Read" for e in ctx.events[n0:]))
+        empty = js("logs")
+        check("폴더 목록: 추적하는 것이 없는 폴더는 빈 목록 + 그렇다는 표시", empty.get("ok") is True and empty.get("total") == 0 and "추적" in empty.get("note", ""), empty)
+        check("대조: 파일 · 없는 파일은 예전 그대로", js("src/app.py").get("body") == "x" and js("src/no.py") == {"ok": False, "status": 404})
+        check("repo 밖 거절 유지 (..·절대 경로·루트의 부모)", all(js(p).get("error") == "path outside repo" for p in ("..", "../repo/data/stats.json", "src/../..", str(Path(td)))))
+        old_max = getattr(ops, "LIST_MAX", None)
+        ops.LIST_MAX = 4
+        try:
+            cut = js(".")
+        finally:
+            ops.LIST_MAX = old_max
+        check("폴더 목록: 길면 자르고 잘렸다고 알린다", cut.get("truncated") is True and cut.get("total") == 7 and len(cut["dirs"]) + len(cut["files"]) == 4
+              and "잘림" in cut.get("note", ""), cut)
+
+        for p in (".env", ".ENV", "prod.env", "conf/.env.local", "src/../.env", str(g / ".env"), ".env.missing", ".envrc", ".netrc",
+                  "keys/id_ed25519", "keys/server.pem", "keys/renamed.txt", ".git/config", ".GIT/config", ".git", ".env."):
+            raw = rd(p)
+            check(f"비밀 파일 거절: {p.replace(str(g), '<repo>')}", json.loads(raw).get("status") == "secret_file" and MARK not in raw, raw)
+        check("예시 파일(.env.example)과 공개 키(.pub)는 읽는다", js(".env.example").get("body") == "API_KEY=" and js("keys/id_ed25519.pub").get("ok") is True)
+
+        outside = Path(td) / "outside"
+        write_tree(outside, {"o.txt": MARK})
+        try:
+            os.symlink(g / ".env", g / "innocent.txt")
+            os.symlink(g / "README.md", g / ".env.link")
+            os.symlink(g / ".env", g / ".env.local.example")
+            os.symlink(g / ".git", g / "gitdir", target_is_directory=True)
+            os.symlink(outside / "o.txt", g / "out.txt")
+            os.symlink(outside, g / "outdir", target_is_directory=True)
+        except OSError as e:  # Windows에서 권한이 없으면 링크를 못 만든다
+            print(f"  skip 심볼릭 링크 검사 — 링크를 못 만든다: {e}")
+        else:
+            for p, why in (("innocent.txt", "이름을 바꾼 링크 → .env"), (".env.link", "부른 이름이 비밀"), (".env.local.example", "예시 이름 링크 → .env"),
+                           ("gitdir/config", "링크 → .git 안"), ("gitdir", "링크 → .git 폴더")):
+                raw = rd(p)
+                check(f"링크 우회 거절: {why}", json.loads(raw).get("status") == "secret_file" and MARK not in raw, raw)
+            check("링크 우회 거절: repo 밖을 가리키는 파일 · 폴더", all(js(p).get("error") == "path outside repo" for p in ("out.txt", "outdir", "outdir/o.txt")))
+
+
+async def read_budget():
+    """6 revisit의 파일 읽기 상한 — 두 엔진 (HYO-262)."""
+    from radar import loop
+    from radar import tools as rt
+    budget = getattr(rt, "READ_BUDGET", 6)
+    read = next(t for t in REVISIT_TOOLS if t.name == "read_repo_file")
+    args = {"repo": "medical-mate", "path": "data/stats.json"}
+    with tempfile.TemporaryDirectory() as td:
+        ctx = make_ctx(td)
+        check("예산 합이 턴 상한 안 (열기·검색 + 읽기 + 거절 뒤 여유 2 이상)", ops.REVISIT_MAX_TURNS >= LOOKUP_BUDGET + budget + 2,
+              (LOOKUP_BUDGET, budget, ops.REVISIT_MAX_TURNS))
+        check("읽기 도구 설명에 횟수 · 폴더 목록", f"{budget}회" in read.description and "목록" in read.description, read.description)
+
+        # API 엔진 루프 — 턴을 넘어, 그리고 한 턴에 여러 번 불러도 같은 상한
+        conv = loop.Conversation.start("조건")
+        for n, k in enumerate((budget - 2, 4, 1)):   # 둘째 턴이 상한에 걸친다
+            calls = [{"type": "tool_use", "id": f"r{n}-{i}", "name": "read_repo_file", "input": dict(args)} for i in range(k)]
+            conv.messages.append({"role": "assistant", "content": calls})
+            loop.run_tools(conv, calls, REVISIT_TOOLS, ctx)
+        got = [json.loads(text).get("status") for _, text in conv.results()]
+        check(f"API 엔진: {budget}회까지 읽고 그 뒤는 거절 (같은 턴의 호출도 센다)", got == [None] * budget + ["read_budget_exhausted"] * 3, got)
+        last = json.loads(conv.results()[-1][1])
+        check("거절 문구: 지금까지 본 것으로 답하라 · 확인 못 했으면 undetermined", "지금까지 본 것으로 답하라" in last.get("error", "") and "undetermined" in last.get("error", ""), last)
+
+        # CLI 엔진의 MCP 서버
+        app, s = mcp_tools.build(["snapshot_search", "read_repo_file"], guard=True, env=ctx.env)
+        got = [json.loads(s.call("read_repo_file", dict(args), lambda: ops.read_repo_file(s.ctx, **args))).get("status") for _ in range(budget + 2)]
+        check("CLI 엔진(MCP): 같은 상한 · 같은 거절", got == [None] * budget + ["read_budget_exhausted"] * 2, got)
+        out = json.loads(s.call("snapshot_search", {"query": "q"}, lambda: '{"ok": true, "results": []}'))
+        check("읽기 예산을 다 써도 열기·검색 예산은 따로", out.get("ok") is True, out)
+        listed = {t.name: t.description for t in await app.list_tools()}
+        check("두 엔진의 도구 설명이 같은 글자", listed["read_repo_file"] == read.description, listed.get("read_repo_file"))
+        _, s2 = mcp_tools.build(["read_repo_file"], guard=False, env=ctx.env)
+        got = [json.loads(s2.call("read_repo_file", dict(args), lambda: '{"ok": true}')).get("ok") for _ in range(budget + 2)]
+        check("가드 없는 판은 읽기를 세지 않는다", all(got), got)
+        check("상한은 모델 도구에만 — 흐름 코드의 읽기(detect read_stack)는 세지 않는다",
+              all(json.loads(ops.read_repo_file(ctx, **args))["ok"] for _ in range(budget + 3)))
+
+        # 끝에서 끝까지 — 두 예산을 다 쓰고 한 번씩 더 불러 거절당해도 판정의 답이 버려지지 않는다
+        snap = Path(td) / "snap"
+        snap.mkdir()
+        ctx.env.update({"RADAR_SNAPSHOT_DIR": str(snap)})
+        calls = ([{"tool": "snapshot_search", "args": {"query": f"q{i}"}} for i in range(LOOKUP_BUDGET + 1)]
+                 + [{"tool": "read_repo_file", "args": dict(args)} for _ in range(budget + 1)])
+        script(td, "budget", {"calls": calls, "structured": VERDICT})
+        r = engines.ClaudeCliRunner(bin=FAKE, timeout=60)
+        n0 = len(ctx.events)
+        try:
+            res = await r.run(name="condition-judge", system="s", user="u", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=ops.REVISIT_MAX_TURNS)
+        except engines.EngineError as e:
+            res = e
+        n_reads = sum(1 for e in ctx.events[n0:] if e.get("type") == "assistant" and e["message"]["content"][0]["name"] == "Read")
+        check("CLI 엔진 끝까지: 예산 초과 · 거절을 포함해도 턴 상한 안", not isinstance(res, Exception) and res.tool_calls == len(calls), res)
+        check(f"CLI 엔진 끝까지: 실제로 읽은 것은 {budget}번", n_reads == budget, n_reads)
+
+        seq = iter(calls)
+
+        class OneByOne:  # API 쪽은 대역 모델이 같은 순서를 한 턴에 하나씩 부른다
+            async def acall(self, req):
+                c = next(seq, None)
+                if c is None:
+                    return loop.Reply(content=[{"type": "text", "text": json.dumps(VERDICT)}])
+                return loop.Reply(content=[{"type": "tool_use", "id": f"s{len(req.messages)}", "name": c["tool"], "input": c["args"]}], stop_reason="tool_use")
+
+        try:
+            kind, val, conv = await loop.arun(OneByOne(), name="condition-judge", system="s", conv=loop.Conversation.start("u"), schema=Verdict,
+                                              tools=REVISIT_TOOLS, ctx=ctx, max_turns=ops.REVISIT_MAX_TURNS)
+        except loop.LoopError as e:
+            kind, val = "error", e
+        check("API 엔진 끝까지: 같은 순서가 턴 상한 안에서 답한다", kind == "final", val)
 
 
 if __name__ == "__main__":

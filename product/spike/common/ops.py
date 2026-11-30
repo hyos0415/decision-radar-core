@@ -12,7 +12,8 @@ import yaml
 
 from .core import radar
 
-REVISIT_MAX_TURNS = 8  # 조건 하나에 도구 몇 번 + 답 한 번이면 끝난다. 넘으면 루프로 보고 오류로 센다 (P3)
+REVISIT_MAX_TURNS = 14  # 조건 하나에 도구 몇 번 + 답 한 번이면 끝난다. 넘으면 루프로 보고 오류로 센다 (P3).
+                        # = 열기·검색 4(tools.LOOKUP_BUDGET) + 파일 읽기 6(tools.READ_BUDGET) + 거절된 뒤 다시 부르는 여유 4 (HYO-262, 전에는 8)
 CAPTURE_MAX_TURNS = 10
 
 
@@ -33,18 +34,101 @@ def corpus_grep(c, pattern):
     return json.dumps(radar(c, "snapshot", "grep", pattern), ensure_ascii=False)
 
 
+# ── 비밀 파일 (HYO-262) — 대상 repo 안이어도 모델에게 내용을 주지 않는다 ─────────────────
+SECRET_SUFFIXES = (".env", ".pem", ".key", ".p12", ".pfx", ".p8", ".ppk", ".jks", ".keystore")   # `.env` · `prod.env` · 개인 키 · 키 저장소
+SECRET_NAMES = (".envrc", ".netrc", "_netrc", ".git-credentials", ".pypirc")
+SSH_KEY_NAMES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk")   # 공개 키(.pub)는 비밀이 아니다
+ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template")   # 값 없는 예시 파일(.env.example)은 읽는다
+PRIVATE_KEY_RX = re.compile(r"^-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----", re.M)   # 이름을 바꿔 둔 개인 키
+
+
+def _plain_name(part):
+    """비교용 파일 이름 — macOS · Windows는 대소문자를 안 가리고(.ENV = .env), Windows는 끝의 점 · 공백 · `:스트림`을 떼고 연다."""
+    return part.split(":")[0].rstrip(" .").lower()
+
+
+def _secret_name(name):
+    n = _plain_name(name)
+    if n.startswith(".env.") and n.endswith(ENV_EXAMPLE_SUFFIXES):
+        return False
+    return (n.startswith(".env.") or n.endswith(SECRET_SUFFIXES) or n in SECRET_NAMES
+            or (n.split(".")[0] in SSH_KEY_NAMES and not n.endswith(".pub")))
+
+
+def _refuse_secret():
+    return json.dumps({"ok": False, "status": "secret_file",
+                       "error": "비밀 파일(.env · 개인 키 · 자격 증명 · .git 안)은 읽지 않는다"}, ensure_ascii=False)
+
+
+# ── 폴더 목록 (HYO-262) — 파일 이름을 추측하며 헤매지 않게 ───────────────────────────────
+LIST_MAX = 200  # 폴더 하나에서 돌려주는 이름 수(폴더 먼저, 그다음 파일) — 넘으면 자르고 잘렸다고 알린다
+
+
+def _tracked(root):
+    """root 아래에서 git이 추적하는 파일(root 기준 상대 경로, `/` 구분). git이 아니거나 git을 못 부르면 None."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    return [s for s in p.stdout.decode("utf-8", "replace").split("\0") if s]
+
+
+def _list_dir(repo, root, full):
+    """폴더 바로 아래의 하위 폴더 · 파일 이름 — git이 추적하는 것만. git이 아니면 목록을 주지 않는다(무시 · 비밀 파일을 가릴 수 없다)."""
+    tracked = _tracked(root)
+    if tracked is None:
+        return json.dumps({"ok": False, "status": "not_listable",
+                           "error": "git 저장소가 아니라 폴더 목록을 줄 수 없다 — 경로를 아는 파일은 그 경로로 읽는다"}, ensure_ascii=False)
+    sub = "" if full == root else os.path.relpath(full, root).replace(os.sep, "/") + "/"
+    dirs, files = set(), set()
+    for rel in tracked:
+        if not rel.startswith(sub):
+            continue
+        name, deeper, _ = rel[len(sub):].partition("/")
+        child = os.path.join(full, name)
+        if not os.path.lexists(child):   # 추적되지만 작업 사본에서 지운 것
+            continue
+        (dirs if deeper or os.path.isdir(child) else files).add(name)   # isdir = submodule · 폴더를 가리키는 링크
+    entries = [(n, True) for n in sorted(dirs)] + [(n, False) for n in sorted(files)]
+    shown = entries[:LIST_MAX]
+    out = {"ok": True, "type": "directory", "url": f"repo:{repo}/{sub}", "source_type_hint": "repo",
+           "dirs": [n for n, d in shown if d], "files": [n for n, d in shown if not d],
+           "total": len(entries), "truncated": len(entries) > len(shown)}
+    if out["truncated"]:
+        out["note"] = f"{len(entries)}개 중 앞의 {len(shown)}개만 보인다 (잘림) — 여기 없는 이름이 없다고 판단하지 않는다"
+    elif not entries:
+        out["note"] = "이 폴더에서 git이 추적하는 항목이 없다 (추적하지 않는 파일은 보이지 않는다)"
+    return json.dumps(out, ensure_ascii=False)
+
+
 def read_repo_file(c, repo, path):
+    """대상 repo의 파일 하나(폴더면 목록). 호출 상한은 여기가 아니라 모델에게 주는 도구(radar/tools.py · mcp_tools.py)가 센다 —
+    흐름의 코드(detect_ops.read_stack)도 이 함수를 부른다."""
     c.calls += 1
     root = c.targets.get(repo)
     if root is None:
         return json.dumps({"ok": False, "error": f"unknown repo {repo!r}", "repos": sorted(c.targets)})
+    real_root = os.path.realpath(root)
     full = os.path.realpath(os.path.join(root, path))
-    if not full.startswith(os.path.realpath(root) + os.sep):
+    if full != real_root and not full.startswith(real_root + os.sep):
         return json.dumps({"ok": False, "error": "path outside repo"})
     c.record("Read", {"file_path": full})
+    # 심볼릭 링크는 둘 다 본다 — 부른 이름(.env → 다른 파일)과 실제로 열리는 파일(notes.txt → .env)
+    inside = "" if full == real_root else os.path.relpath(full, real_root)
+    if ".git" in [_plain_name(x) for x in inside.split(os.sep)]:
+        return _refuse_secret()
+    if os.path.isdir(full):
+        return _list_dir(repo, real_root, full)
+    if _secret_name(os.path.basename(full)) or _secret_name(os.path.basename(os.path.normpath(path))):
+        return _refuse_secret()   # 없는 파일이어도 같은 답
     if not os.path.isfile(full):
         return json.dumps({"ok": False, "status": 404})
     body = open(full, encoding="utf-8").read()
+    if PRIVATE_KEY_RX.search(body):
+        return _refuse_secret()
     return json.dumps({"ok": True, "url": f"repo:{repo}/{path}", "source_type_hint": "repo", "body": body}, ensure_ascii=False)
 
 
@@ -57,14 +141,7 @@ GREP_MAX_BYTES = 1_000_000
 def _code_files(root, exclude=()):
     """대상 repo의 「우리 코드」 — git이 추적하는 코드 · 설정 파일 (문서 · 데이터 · 잠금 파일 · 설치된 의존성은 아니다). git이 아니면 [].
     exclude = radar-targets.json의 exclude(폴더 접두) — 내 스택이 아닌 폴더(eval 픽스처의 가짜 repo 등)는 뺀다."""
-    import subprocess
-    try:
-        p = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if p.returncode != 0:
-        return []
-    rels = [s for s in p.stdout.decode("utf-8", "replace").split("\0") if s]
+    rels = _tracked(root) or []
     skip = tuple(x.rstrip("/") + "/" for x in exclude)
     return [r for r in rels if (r.endswith(CODE_SUFFIXES) or os.path.basename(r).startswith(CODE_NAMES)) and not r.startswith(skip)]
 
@@ -122,7 +199,8 @@ DOCS = {  # 도구 설명 — 두 런타임이 같은 글자로 모델에게 보
                  "우리가 쓰는지 볼 때 쓴다 — 예: `http\\.cookies|SimpleCookie`, `get_server_certificate`. 결과는 repo별 · 파일별 개수와 맞은 줄 8개까지 — 좁은 패턴으로 찾는다(`eval` · `usage`처럼 넓으면 수백 곳이 걸려 쓸모가 없다). "
                  "찾을 것이 여럿이면 한 번에 여러 개를 함께 부른다. "
                  "설치된 의존성 안은 보지 않는다.",
-    "read_repo_file": "대상 repo 안의 파일 하나를 읽는다. 근거 URL은 결과의 url(`repo:<repo>/<path>`)을 그대로 쓴다.",
+    "read_repo_file": "대상 repo 안의 파일 하나를 읽는다. 폴더를 주면(repo 루트는 path를 `.`로) git이 추적하는 바로 아래 파일·하위 폴더 이름 목록을 돌려준다 — "
+                      "파일 이름을 모르면 추측하지 말고 목록부터 본다. .env·개인 키 같은 비밀 파일은 읽을 수 없다. 근거 URL은 결과의 url(`repo:<repo>/<path>`)을 그대로 쓴다.",
     "match_adr": "같은 결정이 이미 있는지 본다. exact = (technology, component, use) 일치, related = 기술이나 component가 같은 ADR.",
     "propose_adr": "ADR 초안을 제안한다. 사람이 승인해야 실행된다 — 실행되면 다음 번호로 파일을 쓰고 validate한다.",
 }

@@ -6,6 +6,7 @@
 - **쓰기 도구는 없다** (propose_adr 안 줌). ADR 쓰기는 흐름의 코드(detect의 write 단계 · hitl.write_adr)만 → R8·R9가 구조로 지켜진다
 - `--guard`(revisit 판정): 본 글(첫 프롬프트 RADAR_SEEN_FILE + 도구 결과)에 나온 URL만 열고, 열기·검색 합쳐 LOOKUP_BUDGET회 (HYO-137) —
   API 엔진 판과 같은 함수(tools.check_lookup). 거절도 열기·검색 수에 든다(API 엔진 판에서 거절이 도구 결과로 세어지는 것과 같게)
+  · read_repo_file은 따로 READ_BUDGET회 (tools.check_read, 거절 포함 — HYO-262)
 - 호출 기록: 도구 한 번마다 RADAR_TOOL_LOG(JSONL)에 {"tool", "input", "events"} 한 줄 — events는 ops가 ctx.record로 남긴 것(스킬 transcript 모양).
   부모(engines.ClaudeCliRunner)가 실행 뒤 읽어 자기 ctx.events에 합치고 도구 수를 센다
 - 환경: 부모가 넘긴 RADAR_* (ADR 폴더 · 스냅숏 · dry-run …)로 Ctx.from_env. radar.py 경로는 RADAR_PY (없으면 스킬 radar.py)
@@ -15,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # product/
@@ -24,7 +26,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 import radar  # noqa: E402,F401  — spike/common을 import 경로에 올린다 (radar/_spike)
 from common import ops  # noqa: E402
 from common.core import SKILL_RADAR, Ctx  # noqa: E402
-from radar.tools import GUARDED_DOCS, LOOKUPS, _SCHEME, check_lookup  # noqa: E402
+from radar.tools import GUARDED_DOCS, LOOKUPS, _SCHEME, check_lookup, check_read  # noqa: E402
 
 READ_TOOLS = ("snapshot_fetch", "snapshot_search", "corpus_grep", "repo_grep", "read_repo_file")
 
@@ -38,15 +40,21 @@ class Session:
         seen = env.get("RADAR_SEEN_FILE")
         self.seen = _SCHEME.sub("", Path(seen).read_text(encoding="utf-8")) if seen and Path(seen).exists() else ""
         self.lookups = 0
+        self.reads = 0
+        self._count = threading.Lock()  # MCP 서버는 동기 도구를 스레드에서 돌린다 — 동시에 불려도 예산을 넘지 않게
         self.log = env.get("RADAR_TOOL_LOG")
 
     def call(self, name, inp, fn):
         before = len(self.ctx.events)
         refused = None
-        if self.guard and name in LOOKUPS:
-            refused = check_lookup(self.seen, self.lookups, inp.get("url") if name == "snapshot_fetch" else None)
-            self.lookups += 1
-        out = json.dumps(refused, ensure_ascii=False) if refused else fn()
+        with self._count:
+            if self.guard and name in LOOKUPS:
+                refused = check_lookup(self.seen, self.lookups, inp.get("url") if name == "snapshot_fetch" else None)
+                self.lookups += 1
+            elif self.guard and name == "read_repo_file":
+                refused = check_read(self.reads)
+                self.reads += 1
+        out =json.dumps(refused, ensure_ascii=False) if refused else fn()
         self.seen += "\n" + _SCHEME.sub("", out)
         if self.log:
             with open(self.log, "a", encoding="utf-8") as f:
@@ -91,7 +99,7 @@ def build(allow, guard, env=None):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--allow", required=True, help="쉼표로 — " + ",".join(READ_TOOLS))
-    ap.add_argument("--guard", action="store_true", help="revisit 판정용 가드(본 URL만 · 열기·검색 예산)")
+    ap.add_argument("--guard", action="store_true", help="revisit 판정용 가드(본 URL만 · 열기·검색 예산 · 파일 읽기 예산)")
     a = ap.parse_args(argv)
     allow = [x for x in a.allow.split(",") if x]
     bad = [x for x in allow if x not in READ_TOOLS]
