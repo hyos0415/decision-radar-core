@@ -21,7 +21,7 @@ import re
 from common import ops
 from common.schemas import AdrDraft
 
-from . import hitl
+from . import hitl, repofile
 from .loop import Tool
 
 
@@ -123,18 +123,23 @@ def _guarded_search(env, query):
     return json.dumps(refused, ensure_ascii=False) if refused else ops.snapshot_search(env.ctx, query)
 
 
-def _guarded_read(env, repo, path):
+def _guarded_read(env, repo, path, find="", lines=""):
     before = 0 if env.conv is None else sum(1 for name, _ in env.conv.results() if name == "read_repo_file")
     # 같은 턴에 앞서 부른 것 — 결과가 아직 대화에 안 붙었다. env는 턴마다 새로 만든다. CLI 엔진의 MCP 서버는 호출마다 세므로 같게 센다
     this_turn = env.config.get("radar_turn_reads", 0)
     env.config["radar_turn_reads"] = this_turn + 1
     refused = check_read(before + this_turn)
-    return json.dumps(refused, ensure_ascii=False) if refused else ops.read_repo_file(env.ctx, repo, path)
+    # 큰 파일은 목차 · 찾기 · 줄 범위로 (repofile) — 목차 · 찾기 · 줄 범위 읽기도 이 예산 하나에 든다
+    return json.dumps(refused, ensure_ascii=False) if refused else repofile.read(env.ctx, repo, path, find, lines)
+
+
+READ_PARAMS = {"properties": {"repo": {"type": "string"}, "path": {"type": "string"}, "find": {"type": "string"}, "lines": {"type": "string"}},
+               "required": ["repo", "path"], "type": "object"}
 
 
 guarded_fetch = Tool("snapshot_fetch", GUARDED_DOCS["snapshot_fetch"], params("url"), _guarded_fetch)
 guarded_search = Tool("snapshot_search", GUARDED_DOCS["snapshot_search"], params("query"), _guarded_search)
-guarded_read = Tool("read_repo_file", GUARDED_DOCS["read_repo_file"], params("repo", "path"), _guarded_read)
+guarded_read = Tool("read_repo_file", GUARDED_DOCS["read_repo_file"], READ_PARAMS, _guarded_read)
 match_adr = Tool("match_adr", ops.DOCS["match_adr"], params("technology", "repo", "component", "use"),
                  lambda env, technology, repo, component, use: ops.match_adr(env.ctx, technology, repo, component, use))
 

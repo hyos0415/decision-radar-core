@@ -97,11 +97,16 @@ def _list_dir(repo, root, full):
     out = {"ok": True, "type": "directory", "url": f"repo:{repo}/{sub}", "source_type_hint": "repo",
            "dirs": [n for n, d in shown if d], "files": [n for n, d in shown if not d],
            "total": len(entries), "truncated": len(entries) > len(shown)}
+    notes = [LIST_TRACKED_NOTE]   # 늘 붙인다 — 결과물 폴더(gitignore)가 여기 없다고 「없다」로 판정하지 않게
     if out["truncated"]:
-        out["note"] = f"{len(entries)}개 중 앞의 {len(shown)}개만 보인다 (잘림) — 여기 없는 이름이 없다고 판단하지 않는다"
+        notes.append(f"{len(entries)}개 중 앞의 {len(shown)}개만 보인다 (잘림) — 여기 없는 이름이 없다고 판단하지 않는다")
     elif not entries:
-        out["note"] = "이 폴더에서 git이 추적하는 항목이 없다 (추적하지 않는 파일은 보이지 않는다)"
+        notes.append("이 폴더에서 git이 추적하는 항목이 없다")
+    out["note"] = " · ".join(notes)
     return json.dumps(out, ensure_ascii=False)
+
+
+LIST_TRACKED_NOTE = "git이 추적하는 것만 보인다 — 추적하지 않는 파일(실행 결과물 · 무시 목록)은 여기 없어도 실제로는 있을 수 있다"
 
 
 def read_repo_file(c, repo, path):
@@ -126,7 +131,10 @@ def read_repo_file(c, repo, path):
         return _refuse_secret()   # 없는 파일이어도 같은 답
     if not os.path.isfile(full):
         return json.dumps({"ok": False, "status": 404})
-    body = open(full, encoding="utf-8").read()
+    try:
+        body = open(full, encoding="utf-8").read()
+    except UnicodeDecodeError:   # 이미지 · 바이너리 — 폴더 목록에 이름이 보이니 열려 할 수 있다. 예외로 판정이 죽지 않게
+        return json.dumps({"ok": False, "status": "not_text", "error": "글(UTF-8) 파일이 아니다 — 이미지 · 바이너리는 읽지 않는다"}, ensure_ascii=False)
     if PRIVATE_KEY_RX.search(body):
         return _refuse_secret()
     return json.dumps({"ok": True, "url": f"repo:{repo}/{path}", "source_type_hint": "repo", "body": body}, ensure_ascii=False)
@@ -200,7 +208,10 @@ DOCS = {  # 도구 설명 — 두 런타임이 같은 글자로 모델에게 보
                  "찾을 것이 여럿이면 한 번에 여러 개를 함께 부른다. "
                  "설치된 의존성 안은 보지 않는다.",
     "read_repo_file": "대상 repo 안의 파일 하나를 읽는다. 폴더를 주면(repo 루트는 path를 `.`로) git이 추적하는 바로 아래 파일·하위 폴더 이름 목록을 돌려준다 — "
-                      "파일 이름을 모르면 추측하지 말고 목록부터 본다. .env·개인 키 같은 비밀 파일은 읽을 수 없다. 근거 URL은 결과의 url(`repo:<repo>/<path>`)을 그대로 쓴다.",
+                      "파일 이름을 모르면 추측하지 말고 목록부터 본다. .env·개인 키 같은 비밀 파일은 읽을 수 없다. "
+                      "긴 파일은 본문 대신 목차(제목 · 최상위 키 · 함수와 줄 번호)와 앞부분을 준다 — find에 글을 주면 그 글이 있는 줄 번호를, "
+                      "lines에 `시작-끝`(예: `120-180`)을 주면 그 줄 범위 원문을 준다. 근거 URL은 결과의 url(`repo:<repo>/<path>` · 줄 범위면 `#L시작-끝`)을 그대로 쓴다 — "
+                      "읽은 범위 밖을 근거로 적으면 버려진다.",
     "match_adr": "같은 결정이 이미 있는지 본다. exact = (technology, component, use) 일치, related = 기술이나 component가 같은 ADR.",
     "propose_adr": "ADR 초안을 제안한다. 사람이 승인해야 실행된다 — 실행되면 다음 번호로 파일을 쓰고 validate한다.",
 }

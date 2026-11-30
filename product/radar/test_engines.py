@@ -332,6 +332,7 @@ async def main():
     check("LangChain 가드 = check_lookup", lookup_guard.__code__.co_names.count("check_lookup") == 1 and callable(check_lookup))
 
     await repo_files()
+    await repo_nav()
     await read_budget()
 
 
@@ -414,6 +415,84 @@ async def repo_files():
                 raw = rd(p)
                 check(f"링크 우회 거절: {why}", json.loads(raw).get("status") == "secret_file" and MARK not in raw, raw)
             check("링크 우회 거절: repo 밖을 가리키는 파일 · 폴더", all(js(p).get("error") == "path outside repo" for p in ("out.txt", "outdir", "outdir/o.txt")))
+
+
+async def repo_nav():
+    """6 큰 repo 파일 — 목차 → 찾기 → 줄 범위 · 읽은 범위만 근거 · 바이너리 · 폴더 목록 안내 (HYO-262)."""
+    from radar import repofile
+    with tempfile.TemporaryDirectory() as td:
+        ctx = make_ctx(td)
+        g = Path(td) / "nav"
+        md = ["# 결과", "", "앞부분"] + [f"줄 {i} 측정 기록 " + "가" * 40 for i in range(4, 2000)]
+        md[999] = "## 인젝션 측정 (2026-11-20)"
+        md[1000] = "공격 28건 중 25건 막음"
+        md[1500] = "```"
+        md[1501] = "# 코드 블록 안 — 제목 아님"
+        md[1502] = "```"
+        big_json = json.dumps({"alpha": list(range(3000)), "beta": {"x": [1] * 3000}, "gamma": "끝"}, indent=1)
+        write_tree(g, {"RESULTS.md": "\n".join(md), "data.json": big_json, "small.md": "# 작다\n본문",
+                       "mod.py": "\n".join(["import os", "class A:", "    def m(self):", "        pass"] + ["x = 1"] * 4000 + ["def tail():", "    return 1"])})
+        (g / "img.png").write_bytes(bytes(range(256)) * 50)
+        subprocess.run(["git", "init", "-q", str(g)], check=True)
+        subprocess.run(["git", "-C", str(g), "add", "-A"], check=True)
+        ctx.targets = {"g": str(g)}
+        log = ctx.env[repofile.SERVED_ENV] = repofile.fresh_log(ctx.env)
+        rd = lambda path, **kw: json.loads(repofile.read(ctx, "g", path, **kw))   # noqa: E731
+
+        small = rd("small.md")
+        check("작은 파일은 예전 그대로 전체", small.get("body") == "# 작다\n본문" and "outline" not in small, small)
+        big = rd("RESULTS.md")
+        raw = repofile.read(ctx, "g", "RESULTS.md")
+        check("큰 파일: 본문 대신 목차 + 앞부분 · CLI 한도 안", big.get("type") == "large_file" and "body" not in big and big.get("total_lines") == 1999
+              and repofile.result_chars(json.loads(raw)) <= repofile.REPO_PAGE_CHARS, {k: big.get(k) for k in ("type", "total_lines", "head_lines")})
+        heads = [o["text"] for o in big.get("outline", [])]
+        check("목차(md): 제목과 줄 번호 · 코드 블록 안의 #은 제목이 아니다", {"line": 1000, "text": "## 인젝션 측정 (2026-11-20)"} in big["outline"]
+              and heads[0] == "# 결과" and not any("코드 블록" in h for h in heads), big["outline"])
+        found = rd("RESULTS.md", find="28건")
+        check("찾기: 맞은 줄 번호와 그 줄", found.get("total_matches") == 1 and found["matches"] == [{"line": 1001, "text": "공격 28건 중 25건 막음"}], found)
+        part = rd("RESULTS.md", lines="995-1005")
+        check("줄 범위: 그 범위 원문 + #L 근거 url", part.get("url") == "repo:g/RESULTS.md#L995-1005" and part["body"].split("\n")[6] == "공격 28건 중 25건 막음"
+              and part.get("next_line") is None, part.get("url"))
+        long = rd("RESULTS.md", lines="1-1999")
+        check("줄 범위가 길면 한도 안에서 자르고 next_line", long.get("next_line") and long["lines"][1] + 1 == long["next_line"]
+              and repofile.result_chars(long) <= repofile.REPO_PAGE_CHARS, {k: long.get(k) for k in ("lines", "next_line")})
+        check("줄 범위 이상한 값 · 범위 밖은 거절", rd("RESULTS.md", lines="abc").get("status") == "bad_lines" and rd("RESULTS.md", lines="5000-6000").get("status") == "bad_lines")
+        js = rd("data.json")
+        check("목차(json): 최상위 키와 줄 번호", [o["text"].split(":")[0] for o in js.get("outline", [])] == ['"alpha"', '"beta"', '"gamma"'], js.get("outline"))
+        py = rd("mod.py")
+        check("목차(py): 맨 앞 정의만 (메서드 · 들여쓴 것 제외)", [o["text"] for o in py.get("outline", [])] == ["class A:", "def tail():"], py.get("outline"))
+        binary = rd("img.png")
+        check("바이너리는 예외 없이 not_text", binary.get("status") == "not_text", binary)
+        listing = json.loads(ops.read_repo_file(ctx, "g", "."))
+        check("폴더 목록: 추적하는 것만 보인다는 안내가 늘 붙는다", "추적하는 것만" in listing.get("note", ""), listing.get("note"))
+
+        # 판정 뒤 — 읽은 범위 밖의 repo 근거는 버린다
+        row = lambda url, result="met", **kw: {"adr": "0002", "condition_id": "c2", "result": result, "reason": "r",   # noqa: E731
+                                              "evidence": [{"url": url, "source_type": "repo"}], **kw}
+        rows, held = repofile.enforce(ctx.env, [row("repo:g/RESULTS.md#L998-1003"), row("repo:g/RESULTS.md#L1200-1210"), row("repo:g/small.md"),
+                                                row("repo:g/./RESULTS.md"), row("repo:g/never.md", "not_met"),
+                                                row(f"repo:g/data.json#L{js['total_lines'] - 3}-{js['total_lines'] - 2}", None, observed_value=3.0), row("https://x.example/a")])
+        got = [r["result"] for r in rows]
+        check("근거 확인: 읽은 범위 안 · 전체를 읽은 파일 · 조각 없는 url(그 파일을 읽었음) · 웹 url은 그대로",
+              got[0] == "met" and got[2] == "met" and got[3] == "met" and got[6] == "met", got)
+        check("근거 확인: 읽지 않은 범위 · 안 읽은 파일 · 안 읽은 줄의 numeric → undetermined",
+              got[1] == "undetermined" and got[4] == "undetermined" and got[5] == "undetermined" and "observed_value" not in rows[5], got)
+        check("근거 확인: 한 일은 overrides에 repo_served로", {h["rule"] for h in held} == {"repo_served"} and len([h for h in held if h.get("dropped_urls")]) == 3, held)
+
+        # 두 엔진이 같은 본체 · 같은 기록
+        app, s = mcp_tools.build(["read_repo_file"], guard=True, env=ctx.env)
+        s.ctx.targets = ctx.targets   # 실제로는 RADAR_TARGETS 파일에서 읽는다 — 이 검사는 손으로 넣은 repo g를 쓴다
+        via_mcp = json.loads(s.call("read_repo_file", {"repo": "g", "path": "RESULTS.md", "lines": "1-3"}, lambda: repofile.read(s.ctx, "g", "RESULTS.md", "", "1-3")))
+        listed = {t.name: t for t in await app.list_tools()}
+        mt = listed["read_repo_file"]
+        props = set((getattr(mt, "input_schema", None) or getattr(mt, "inputSchema", None) or {}).get("properties", {}))
+        api_tool = next(t for t in REVISIT_TOOLS if t.name == "read_repo_file")
+        check("MCP 서버도 find · lines를 받는다 (API 도구 스키마와 같은 칸)", props == set(api_tool.schema["properties"]) == {"repo", "path", "find", "lines"},
+              (props, api_tool.schema))
+        check("MCP로 읽은 범위도 같은 기록에", via_mcp.get("url") == "repo:g/RESULTS.md#L1-3"
+              and any('"range": [1, 3]' in line for line in open(log, encoding="utf-8")), via_mcp.get("url"))
+        ctx.env.pop(repofile.SERVED_ENV)
+        check("기록 파일이 없으면(revisit 밖) 근거 확인은 그대로 통과", repofile.enforce(ctx.env, [row("repo:g/never.md")])[0][0]["result"] == "met")
 
 
 async def read_budget():

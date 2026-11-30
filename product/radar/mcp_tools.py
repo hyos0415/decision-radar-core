@@ -26,6 +26,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 import radar  # noqa: E402,F401  — spike/common을 import 경로에 올린다 (radar/_spike)
 from common import ops  # noqa: E402
 from common.core import SKILL_RADAR, Ctx  # noqa: E402
+from radar import repofile  # noqa: E402
 from radar.tools import GUARDED_DOCS, LOOKUPS, _SCHEME, check_lookup, check_read  # noqa: E402
 
 READ_TOOLS = ("snapshot_fetch", "snapshot_search", "corpus_grep", "repo_grep", "read_repo_file")
@@ -90,8 +91,11 @@ def build(allow, guard, env=None):
 
     if "read_repo_file" in allow:
         @app.tool(name="read_repo_file", description=docs["read_repo_file"])
-        def read_repo_file(repo: str, path: str) -> str:
-            return s.call("read_repo_file", {"repo": repo, "path": path}, lambda: ops.read_repo_file(s.ctx, repo, path))
+        def read_repo_file(repo: str, path: str, find: str = "", lines: str = "") -> str:
+            inp = {"repo": repo, "path": path, **({"find": find} if find else {}), **({"lines": lines} if lines else {})}   # 호출 기록은 쓴 칸만
+            # 가드(revisit 판정)면 큰 파일을 목차 · 찾기 · 줄 범위로 (API 엔진의 tools.guarded_read와 같은 본체) — 가드 없는 판은 예전 그대로
+            fn = (lambda: repofile.read(s.ctx, repo, path, find, lines)) if guard else (lambda: ops.read_repo_file(s.ctx, repo, path))
+            return s.call("read_repo_file", inp, fn)
 
     return app, s
 

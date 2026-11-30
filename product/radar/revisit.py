@@ -7,12 +7,14 @@ list(radar.py list) ─조건마다 병렬─▶ judge(에이전트 + Verdict �
 """
 
 import asyncio
+import os
 
 from common import ops
 from common.core import check_scope
 from common.prompts import REVISIT_INSTRUCTIONS, condition_prompt
 from common.schemas import Verdict
 
+from . import repofile
 from .engines import as_runner, limit  # noqa: F401 — limit은 예전 자리(revisit.limit)에서 부르는 곳이 있다
 from .tools import REVISIT_TOOLS
 
@@ -34,13 +36,24 @@ def revisit_flow(ctx, model):
         return {"rows": [ops.verdict_row(adr, cond, r.structured)], "p3": err}
 
     async def flow(now):
-        adrs = ops.radar(ctx, "list", ctx.adr_dir, "--in-scope")
-        rows = [ops.human_row(a, c) for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") == "human"]
-        outs = await asyncio.gather(*(judge_node({"adr": a, "cond": c, "now": now})
-                                      for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") != "human"))
-        rows += [r for o in outs for r in o["rows"]]   # 사람 조건 줄 다음에 판정 줄 — 조건 순서대로 (decide가 받는 순서)
-        p3 = [p for o in outs for p in o["p3"]]
+        # 이번 실행에 읽은 repo 범위 — 판정 뒤 근거 확인에 쓴다 (repofile.enforce, HYO-262). radar.py INV-2는 repo: URL을 보지 않는다
+        log = ctx.env[repofile.SERVED_ENV] = repofile.fresh_log(ctx.env)
+        try:
+            adrs = ops.radar(ctx, "list", ctx.adr_dir, "--in-scope")
+            rows = [ops.human_row(a, c) for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") == "human"]
+            outs = await asyncio.gather(*(judge_node({"adr": a, "cond": c, "now": now})
+                                          for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") != "human"))
+            rows += [r for o in outs for r in o["rows"]]   # 사람 조건 줄 다음에 판정 줄 — 조건 순서대로 (decide가 받는 순서)
+            p3 = [p for o in outs for p in o["p3"]]
+            rows, held = repofile.enforce(ctx.env, rows)
+        finally:
+            ctx.env.pop(repofile.SERVED_ENV, None)
+            try:
+                os.remove(log)
+            except OSError:
+                pass
         d = ops.decide(ctx, rows, now)
+        d["overrides"] = held + d["overrides"]
         return {"report": ops.revisit_report(ctx, d, now), "rows": rows, "p3": p3}
 
     return flow
