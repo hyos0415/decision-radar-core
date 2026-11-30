@@ -1966,6 +1966,11 @@ class RadarService:
                         skill_sh = self._skill_shadow_prepare(res["input"])
                 queued = {q["item"] for q in hitl.review_queue(ctx)} if flow == "detect" else None
                 rep, diag = asyncio.run(fn(ctx, self.chat(flow, script), ctx.now, self.model_name))
+                # 모델 호출 실패의 원문(type · message · adr · condition_id 등)을 runs.jsonl에 남긴다 — 요약 줄에는 종류만 있다 (HYO-262).
+                # API 응답(RunResult)에 없는 칸이라 계약 · 화면은 그대로다
+                failed = [e for e in diag.get("p3_errors") or [] if e.get("kind") == "model_error"]
+                if failed:
+                    res["model_errors"] = failed
                 if queued is not None:  # 새 detect 초안 = 실행 뒤 검토 대기에 새로 생긴 항목 — 후보 대비 검토율의 분모 (HYO-56, 비교 프로토콜 §7)
                     for q in hitl.review_queue(ctx):
                         if q["item"] not in queued and q["kind"] == "detect":

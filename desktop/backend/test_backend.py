@@ -200,6 +200,7 @@ def main():
         scenario_hyo116(tmp)
         scenario_hyo217(tmp)
         scenario_hyo247(tmp)
+        scenario_hyo262(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -2602,6 +2603,36 @@ def scenario_hyo217(tmp):
     qe = qc.post(f"/inbox/{ids[2]}/edit", json={"draft": {"technology": "x"}}).json()
     check("접수 경로도 틀린 edit 초안은 접수 전에 돌려준다 (edit_errors · 답 기록 없음)", qe["outcome"] == "edit_errors" and ids[2] not in stub._answers(), qe)
 
+
+
+def scenario_hyo262(tmp):
+    """HYO-262 — 판정의 모델 호출이 실패하면 원문(type · message · adr · condition_id)이 실행 기록(runs.jsonl)에 남는다. API 응답 계약은 그대로."""
+    print("\n— HYO-262: model_error 원문을 실행 기록에 —")
+    from radar import engines
+
+    class Fails:  # 구독 CLI 엔진이 턴 상한에서 답을 버리는 모양
+        def attach_log(self, ctx, flow, model_name):
+            return engines.CliLog(ctx, flow)
+
+        async def run(self, **kw):
+            raise engines.EngineError("engine_error: 턴 20 > 14 (condition-judge)")
+
+    data = os.path.join(tmp, "data262")
+    devdata.seed(data)
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc))
+    ok_run = c.post("/runs/revisit", json={}).json()
+    check("대조: 오류 없는 실행 기록에는 model_errors 칸이 없다", ok_run["ok"] and "model_errors" not in svc.runs(limit=1)[0], ok_run)
+    svc.chat = lambda flow, script=None: Fails()
+    r = c.post("/runs/revisit", json={}).json()
+    rec = svc.runs(limit=1)[0]
+    errs = rec.get("model_errors") or []
+    check("실행은 ok · 요약에는 종류만 (지금처럼)", r["ok"] and any(x.startswith("오류 ") and "model_error" in x for x in r["summary"]), r)
+    check("runs.jsonl에 model_error 원문: type · message · adr · condition_id", errs and all(
+        e.get("type") == "EngineError" and e.get("message") == "engine_error: 턴 20 > 14 (condition-judge)" and e.get("adr") and e.get("condition_id")
+        for e in errs), rec)
+    check("실패한 조건마다 한 줄", len({(e.get("adr"), e.get("condition_id")) for e in errs}) == len(errs) >= 2, errs)
+    check("API 응답 · 목록에는 새 칸이 안 나간다 (계약 그대로)", "model_errors" not in r and all("model_errors" not in x for x in c.get("/runs").json()["items"]))
 
 
 def _adr247(title, tech, use, repo, comp, *, status="proposed", date="2026-11-20", evidence="release_note", extra=""):

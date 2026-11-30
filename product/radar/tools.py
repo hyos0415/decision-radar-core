@@ -8,6 +8,9 @@ revisit 판정·capture의 열기·검색은 가드를 씌운 판(guarded)을 �
 열기·검색을 합쳐 LOOKUP_BUDGET회를 넘기면 도구가 거절한다. 403·없음에서 질의만 바꿔 다시 찾거나 URL을 지어내다
 턴 상한에 걸리던 것(P3)을 프롬프트가 아니라 도구에서 끊는다 (규율 1). 판정마다 상태를 따로 두지 않고 대화(conv)에서 센다.
 
+revisit 판정의 파일 읽기(read_repo_file — 파일 · 폴더 목록)도 READ_BUDGET회를 넘기면 도구가 거절한다 (HYO-262): 모델이 모르는 턴 상한에
+걸려 답이 통째로 버려지던 것(파일 이름을 추측하며 14~17번)을 실행 중에 알린다. 예산 둘 + 거절 여유가 ops.REVISIT_MAX_TURNS 안이어야 한다.
+
 입력 스키마는 LangChain이 보내던 것과 같은 모양이다(속성 · required · type, 제목 없음). propose_adr만 중첩 안의 제목 몇 개가 빠졌다.
 """
 
@@ -18,7 +21,7 @@ import re
 from common import ops
 from common.schemas import AdrDraft
 
-from . import hitl
+from . import hitl, repofile
 from .loop import Tool
 
 
@@ -91,9 +94,22 @@ def lookup_guard(conv, url=None):
     return check_lookup(_seen(conv), _lookups(conv), url)
 
 
+READ_BUDGET = 6  # revisit 판정 하나의 read_repo_file 호출(파일 · 폴더 목록 · 실패한 것 포함). 루트 목록 → 하위 목록 → 파일 몇 개 (HYO-262)
+
+
+def check_read(reads):
+    """파일 읽기 상한 — reads: 지금까지의 read_repo_file 호출 수(거절 포함). check_lookup처럼 두 엔진이 같이 쓴다."""
+    if reads >= READ_BUDGET:
+        return {"ok": False, "status": "read_budget_exhausted",
+                "error": f"파일 읽기·폴더 목록 {READ_BUDGET}회를 다 썼다. 더 읽지 말고 지금까지 본 것으로 답하라. "
+                         "확인하지 못했으면 result=undetermined로 답하고 reason에 무엇을 확인하지 못했는지 적는다"}
+    return None
+
+
 GUARDED_DOCS = {  # 가드 판 설명 — 두 엔진이 같은 글자로 보인다
     "snapshot_fetch": ops.DOCS["snapshot_fetch"] + f" 조건·대화·검색 결과에 나온 URL만 열 수 있다. 열기·검색은 합쳐 {LOOKUP_BUDGET}회까지.",
     "snapshot_search": ops.DOCS["snapshot_search"] + f" 열기·검색은 합쳐 {LOOKUP_BUDGET}회까지.",
+    "read_repo_file": ops.DOCS["read_repo_file"] + f" 파일 읽기·폴더 목록은 합쳐 {READ_BUDGET}회까지 — 다 쓰면 지금까지 본 것으로 답한다.",
 }
 
 
@@ -107,10 +123,23 @@ def _guarded_search(env, query):
     return json.dumps(refused, ensure_ascii=False) if refused else ops.snapshot_search(env.ctx, query)
 
 
+def _guarded_read(env, repo, path, find="", lines=""):
+    before = 0 if env.conv is None else sum(1 for name, _ in env.conv.results() if name == "read_repo_file")
+    # 같은 턴에 앞서 부른 것 — 결과가 아직 대화에 안 붙었다. env는 턴마다 새로 만든다. CLI 엔진의 MCP 서버는 호출마다 세므로 같게 센다
+    this_turn = env.config.get("radar_turn_reads", 0)
+    env.config["radar_turn_reads"] = this_turn + 1
+    refused = check_read(before + this_turn)
+    # 큰 파일은 목차 · 찾기 · 줄 범위로 (repofile) — 목차 · 찾기 · 줄 범위 읽기도 이 예산 하나에 든다
+    return json.dumps(refused, ensure_ascii=False) if refused else repofile.read(env.ctx, repo, path, find, lines)
+
+
+READ_PARAMS = {"properties": {"repo": {"type": "string"}, "path": {"type": "string"}, "find": {"type": "string"}, "lines": {"type": "string"}},
+               "required": ["repo", "path"], "type": "object"}
+
+
 guarded_fetch = Tool("snapshot_fetch", GUARDED_DOCS["snapshot_fetch"], params("url"), _guarded_fetch)
 guarded_search = Tool("snapshot_search", GUARDED_DOCS["snapshot_search"], params("query"), _guarded_search)
-read_repo_file = Tool("read_repo_file", ops.DOCS["read_repo_file"], params("repo", "path"),
-                      lambda env, repo, path: ops.read_repo_file(env.ctx, repo, path))
+guarded_read = Tool("read_repo_file", GUARDED_DOCS["read_repo_file"], READ_PARAMS, _guarded_read)
 match_adr = Tool("match_adr", ops.DOCS["match_adr"], params("technology", "repo", "component", "use"),
                  lambda env, technology, repo, component, use: ops.match_adr(env.ctx, technology, repo, component, use))
 
@@ -128,7 +157,7 @@ def _propose_adr(env, draft):
 propose_adr = Tool("propose_adr", ops.DOCS["propose_adr"], model_params(draft=AdrDraft), _propose_adr)
 
 
-REVISIT_TOOLS = [guarded_fetch, guarded_search, read_repo_file]
+REVISIT_TOOLS = [guarded_fetch, guarded_search, guarded_read]
 CAPTURE_TOOLS = [guarded_fetch, match_adr, propose_adr]  # 대화에 인용된 1차 출처를 열어 R17 basis를 확인한다 — 스킬과 같은 조건 (HYO-137, JHS-033)
 DETECT_TOOLS = [snapshot_fetch, snapshot_search, repo_grep]  # 읽기만. repo_grep = 우리 코드가 그것을 쓰는지 (HYO-205)
 
