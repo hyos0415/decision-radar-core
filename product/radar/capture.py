@@ -21,8 +21,9 @@ from common.prompts import CAPTURE_INSTRUCTIONS, capture_prompt
 from common.schemas import AdrDraft, CaptureResult
 
 from . import hitl, llm_log, loop
-from .tools import CAPTURE_TOOLS
+from .tools import CAPTURE_TOOLS, PAGE_BUDGET
 
+CAPTURE_MAX_TURNS = ops.CAPTURE_MAX_TURNS + PAGE_BUDGET  # 이어 읽기(HYO-263)가 도구 턴 여유를 깎지 않게 그만큼 늘린다
 DECISIONS = ["approve", "edit", "reject"]  # 결정 6 — 스파이크는 approve/reject였다
 GATED = ("propose_adr",)
 REJECT_MESSAGE = "사용자가 이 초안을 거부했다. 저장하지 않는다."
@@ -47,7 +48,7 @@ def pin_repo(repo):
 
 def _run(model, conv, ctx, config, gate=True, repo=None):
     return loop.run(model, name="capture", system=CAPTURE_INSTRUCTIONS, conv=conv, schema=CaptureResult, tools=CAPTURE_TOOLS, ctx=ctx,
-                    max_turns=ops.CAPTURE_MAX_TURNS, config=config, interrupt_on=GATED if gate else (), rewrite=pin_repo(repo))
+                    max_turns=CAPTURE_MAX_TURNS, config=config, interrupt_on=GATED if gate else (), rewrite=pin_repo(repo))
 
 
 def _preview(calls):

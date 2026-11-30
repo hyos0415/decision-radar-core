@@ -248,5 +248,269 @@ with tempfile.TemporaryDirectory() as td:
     check("R10: 폴더가 없는 대상 repo를 가리키는 후보는 뺀다 — 이유에 적는다", [k["candidate"]["technology"] for k in kept] == ["Y"]
           and len(dropped) == 1 and "폴더가 없는 대상 repo ['gone']" in dropped[0]["reason"], (kept, dropped))
 
+# HYO-263: revisit에 코퍼스 검색을 잇고, 큰 페이지를 CLI가 안 자르는 크기로 나눠 읽는다.
+# 앞 절(6)은 예전에도 있던 입구(guarded_fetch · revisit_flow)로만 불러 — 고치기 전 코드에서도 끝까지 돌며 단언이 실패한다. 새 모듈(corpus · pages)은 7절부터.
+print("6. 큰 페이지 · 코퍼스 연결 (HYO-263) — 예전 입구로")
+import asyncio  # noqa: E402
+from radar import loop as radar_loop  # noqa: E402
+from radar.revisit import revisit_flow  # noqa: E402
+from radar.tools import guarded_fetch, guarded_search  # noqa: E402
+from common.schemas import Verdict  # noqa: E402
+
+CLI_PERSIST_CHARS = 50_000   # Claude Code 2.1.332: 글 결과가 이보다 길면 파일로만 남긴다 (code.claude.com/docs/en/mcp)
+CLI_WRAPPED = lambda out: len(json.dumps({"result": out}, ensure_ascii=False))   # noqa: E731 — MCP 서버가 {"result": "<JSON 글>"}로 싸서 보낸다
+
+
+def tried(fn):
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 — 고치기 전 코드의 TypeError · ImportError도 「실패」로 보인다
+        return f"{type(e).__name__}: {e}"
+
+
+def write_jsonl(path, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def corpus_item(source, id_, url, title, text="", **meta):
+    return {"id": id_, "source": source, "channels": [], "title": title, "url": url, "created_at": "2026-11-20T00:00:00Z",
+            "text": text, "signals": {}, "links": [], "meta": meta, "first_seen": "2026-11-20", "new": True}
+
+
+ADR_TEXT = """---
+status: hold
+date: '2026-11-16'
+technology: Foo
+use: 시험
+affected:
+- repo: r
+  component: c
+evidence:
+- url: https://docs.example/small
+  source_type: official_doc
+revisit_when:
+- id: c1
+  check_type: web
+  condition: Foo가 v2를 릴리스했다
+  source_hint: https://docs.example/small
+---
+# Foo
+"""
+BIG_BODY = "".join(f'줄 {i}: "gemini-4-carbon" price \\ note\n' for i in range(3000))   # 따옴표 · 역슬래시 · 줄바꿈이 많다 — 래핑하면 늘어난다
+HN_URL, GH_URL = "https://blog.example/foo-v2-released", "https://github.com/org/foo/releases/tag/v2"
+
+with tempfile.TemporaryDirectory() as td:
+    root = os.path.join(td, "radar-snapshots")
+    snap = os.path.join(root, "revisit", "2026-W44")
+    os.makedirs(os.path.join(snap, "pages"))
+    open(os.path.join(snap, "pages", "big.md"), "w", encoding="utf-8", newline="\n").write(BIG_BODY)
+    open(os.path.join(snap, "pages", "small.md"), "w", encoding="utf-8", newline="\n").write("Foo 소식\n")
+    json.dump({"docs.example/big": {"source_type": "official_doc", "file": "pages/big.md"},
+               "docs.example/small": {"source_type": "official_doc", "file": "pages/small.md"}}, open(os.path.join(snap, "index.json"), "w", encoding="utf-8"))
+    write_jsonl(os.path.join(root, "2026-W43", "items.jsonl"), [
+        corpus_item("hn", "hn:1", HN_URL, "Foo v2 released", "Foo v2 is out, says the author"),
+        corpus_item("github", "github-release:org/foo@v2", GH_URL, "org/foo v2", "Release notes: foo v2")])
+    write_jsonl(os.path.join(root, "2026-W44", "items.jsonl"), [
+        corpus_item("reddit", "reddit:x", "https://www.reddit.com/r/foo/comments/1/foo_v2/", "Foo v2 thread", "people say v2 is out"),
+        corpus_item("vendor", "vendor-page:foo:https://foo.example/changelog", "https://foo.example/changelog", "Foo changelog", "",
+                    kind="page", text_file="pages/foo/changelog.txt")])
+    adr_dir = os.path.join(td, "adr")
+    os.makedirs(adr_dir)
+    open(os.path.join(adr_dir, "0001-foo.md"), "w", encoding="utf-8", newline="\n").write(ADR_TEXT)
+    corpus_paths = [os.path.join(root, w, "items.jsonl") for w in ("2026-W43", "2026-W44")]
+    served = os.path.join(td, "served.log")
+
+    def new_ctx(corpus_on=True, stale_served=()):
+        open(served, "w", encoding="utf-8").write("".join(u + "\n" for u in stale_served))
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", RADAR_ADR_DIR=adr_dir, RADAR_TARGETS=os.path.join(td, "none.json"), RADAR_DRY_RUN="1",
+                   RADAR_SNAPSHOT_DIR=snap, RADAR_SERVED_LOG=served, TMPDIR=td)
+        env.pop("RADAR_CORPUS", None)
+        if corpus_on:
+            env["RADAR_CORPUS"] = os.pathsep.join(corpus_paths)
+        return Ctx.from_env(env, radar_py=SKILL_RADAR)
+
+    # 6a 큰 페이지 — 도구가 돌려주는 글이 CLI 한도 안이다 (고치기 전: 3000줄 페이지가 통째로 나가 한도를 넘는다)
+    tenv = radar_loop.ToolEnv(ctx=new_ctx(), conv=Conversation.start(COND.replace("docs.cloudvendor.example/guardrails/languages", "docs.example/big")))
+    first = tried(lambda: guarded_fetch.fn(tenv, "docs.example/big"))
+    check(f"6a 큰 페이지({len(BIG_BODY)}자)를 열면 CLI가 안 자르는 크기로 준다 (MCP 래핑 {CLI_PERSIST_CHARS}자 · 목표 16,000자 이하)",
+          isinstance(first, str) and CLI_WRAPPED(first) <= 16_000, CLI_WRAPPED(first) if isinstance(first, str) else first)
+    d1 = json.loads(first) if isinstance(first, str) and first.startswith("{") else {}
+    check("6a 나머지를 이어 읽을 길을 알려 준다 (next_offset · total_chars)", d1.get("next_offset") and d1.get("total_chars") == len(BIG_BODY), {k: v for k, v in d1.items() if k != "body"})
+
+    # 6b 이어 읽기는 열기·검색 예산에 안 든다 — 따로 PAGE_BUDGET회. 대화는 루프가 쌓는다
+    class Scripted:
+        """정해진 도구 호출을 차례로 하고 끝에 답을 내는 모델 자리 (loop.py의 약속: call · acall · attach_log)."""
+        engine = "stub"
+
+        def __init__(self, calls, final):
+            self.calls, self.final, self.n = list(calls), final, 0
+
+        def attach_log(self, ctx, flow, name):
+            return None
+
+        async def acall(self, req):
+            self.n += 1
+            if self.calls:
+                name, args = self.calls.pop(0)
+                args = args(req.messages) if callable(args) else args
+                return radar_loop.Reply(content=[{"type": "tool_use", "id": f"t{self.n}", "name": name, "input": args}], stop_reason="tool_use")
+            final = self.final(req.messages) if callable(self.final) else self.final
+            return radar_loop.Reply(content=[{"type": "text", "text": json.dumps(final, ensure_ascii=False)}])
+
+    def jl(text):
+        """도구 결과 글 → dict (JSON이 아니면 {"raw": 글} — 고치기 전 코드의 「입력 오류」 글도 단언이 실패하게만 한다)."""
+        try:
+            d = json.loads(text)
+        except ValueError:
+            return {"raw": text}
+        return d if isinstance(d, dict) else {"raw": text}
+
+    def last_fetch(msgs):
+        """마지막 snapshot_fetch 결과 → 다음 offset (이어 읽기 호출의 인자)."""
+        outs = [b["content"] for m in msgs if m["role"] == "user" and isinstance(m["content"], list) for b in m["content"] if b.get("type") == "tool_result"]
+        return {"url": "docs.example/big", "offset": jl(outs[-1]).get("next_offset") or 1}
+
+    def run_scripted(calls, ctx=None, tools=None):
+        model = Scripted(calls, {"result": "undetermined", "reason": "시험", "observed_value": None, "evidence": []})
+        c = ctx or new_ctx()
+        _, _, conv = asyncio.run(radar_loop.arun(model, name="t", system="s", conv=Conversation.start(COND.replace(
+            "docs.cloudvendor.example/guardrails/languages", "docs.example/big docs.example/small")), schema=Verdict,
+            tools=tools or REVISIT_TOOLS, ctx=c, max_turns=11))
+        return [jl(t) for _, t in conv.results()]
+
+    outs = run_scripted([("snapshot_fetch", {"url": "docs.example/big"})] + [("snapshot_fetch", last_fetch)] * 4 + [("snapshot_search", {"query": "foo"})])
+    st = [o.get("status") for o in outs]
+    check("6b 이어 읽기 3회는 통과 · 4번째는 page_budget_exhausted (열기·검색 예산과 따로)", len(outs) == 6 and outs[0].get("ok") and all(o.get("ok") for o in outs[1:4])
+          and st[4] == "page_budget_exhausted", [(o.get("ok"), o.get("status"), o.get("offset")) for o in outs])
+    check("6b 이어 읽기를 다 써도 검색은 남아 있다 (열기 1 + 검색 1 ≤ 4)", st[5] != "lookup_budget_exhausted" and st[5] != "page_budget_exhausted", st)
+    outs = run_scripted([("snapshot_fetch", {"url": "docs.example/small", "offset": 5})] + [("snapshot_search", {"query": "x"})] * 4)
+    check("6b 처음 여는 URL에 offset을 줘도 이어 읽기가 아니다 — 열기·검색으로 센다 (공짜 열기 없음: 열기 1 + 검색 3 = 4, 다음은 거절)",
+          [o.get("status") for o in outs][1:] == [None, None, None, "lookup_budget_exhausted"], [(o.get("ok"), o.get("status")) for o in outs])
+
+    # 6c 코퍼스 검색 + 근거 규율 — revisit 흐름 전체 (스크립트 모델 · radar.py 실제). 고치기 전: HN 글을 official_doc이라 적으면 met이 그대로 통과했다
+    def verdict_run(fetch_url, result, ev_url, ev_type, *, corpus_on=True, stale_served=(), extra_fetch=True):
+        calls = [("snapshot_search", {"query": "foo v2 released"})] + ([("snapshot_fetch", {"url": fetch_url})] if extra_fetch else [])
+        ctx = new_ctx(corpus_on, stale_served)
+        final = {"result": result, "reason": "시험", "observed_value": None, "evidence": [{"url": ev_url, "source_type": ev_type}]}
+        s = asyncio.run(revisit_flow(ctx, Scripted(calls, final))("2026-11-30T09:00:00+09:00"))
+        return s["report"], ctx
+
+    rep, c1 = verdict_run(HN_URL, "met", HN_URL.replace("https://", ""), "official_doc")
+    r0 = (rep["results"] or [{}])[0]
+    check("6c HN 글을 열고 official_doc이라 적은 met → undetermined (코퍼스 글은 1차 근거가 아니다)", r0.get("result") == "undetermined" and r0.get("reason"), rep["results"])
+    rep, _ = verdict_run(GH_URL, "met", GH_URL.replace("https://", ""), "release_note")
+    check("6c 대조: 코퍼스의 GitHub 릴리스(release_note)는 met 그대로 — 막지 않는다", (rep["results"] or [{}])[0].get("result") == "met", rep["results"])
+    rep, _ = verdict_run(HN_URL, "not_met", HN_URL.replace("https://", ""), "community")
+    check("6c community 글뿐인 not_met은 undetermined (R2는 met만 본다 — 확인하지 못한 것을 not_met으로 기록하지 않는다)",
+          (rep["results"] or [{}])[0].get("result") == "undetermined", rep["results"])
+    rep, _ = verdict_run(GH_URL, "met", GH_URL.replace("https://", ""), "release_note", stale_served=[GH_URL.replace("https://", "")], extra_fetch=False)
+    check("6c 검색 결과로만 본 URL(열지 않음)은 지난 실행의 served 기록에 있어도 근거가 못 된다 (INV-2 — 이번 실행)",
+          (rep["results"] or [{}])[0].get("result") == "undetermined", rep["results"])
+
+    print("7. 새 모듈 — pages · corpus (HYO-263)")
+    from radar import corpus, pages  # noqa: E402
+    from radar.tools import PAGE_BUDGET, revisit_tools  # noqa: E402
+
+    check("7 한도: 래핑 16,000자는 CLI 파일 저장 한도(50,000자)의 절반 아래", pages.PAGE_RESULT_CHARS * 2 <= CLI_PERSIST_CHARS)
+    big = {"url": "x", "ok": True, "status": 200, "source_type_hint": "official_doc", "body": BIG_BODY}
+    small = {"url": "x", "ok": True, "status": 200, "source_type_hint": "official_doc", "body": "짧다"}
+    check("7 작은 결과는 한 글자도 안 바뀐다 (detect가 보던 입력 그대로)", pages.window(small) is small and pages.window({"url": "x", "ok": False, "status": 403}) == {"url": "x", "ok": False, "status": 403})
+    got, off, n = "", 0, 0
+    while off is not None and n < 50:
+        pg = pages.window(big, off)
+        assert pages.result_chars(pg) <= pages.PAGE_RESULT_CHARS, pages.result_chars(pg)
+        got, off, n = got + pg["body"], pg["next_offset"], n + 1
+    check(f"7 {n}쪽을 next_offset으로 이으면 본문이 그대로 — 모든 쪽이 한도 안 (따옴표 · 역슬래시 · 줄바꿈이 많아도)", got == BIG_BODY and n >= 3, (n, len(got)))
+    quoted = {**big, "body": '"a"\n' * 40000}
+    pg = pages.window(quoted)
+    check("7 래핑이 4배로 늘어나는 본문도 한도 안으로 줄인다", pages.result_chars(pg) <= pages.PAGE_RESULT_CHARS and pg["next_offset"], pages.result_chars(pg))
+    pg = pages.window(big, find="GEMINI-4-CARBON", offset=100000)
+    check("7 find는 글자 그대로 · 대소문자 무시 · offset 뒤에서 처음 맞는 곳 앞뒤를 준다", pg["found"] and pg["offset"] <= pg["match_offsets"][0] and pg["match_offsets"][0] >= 100000
+          and "gemini-4-carbon" in pg["body"][:700], {k: v for k, v in pg.items() if k != "body"})
+    pg = pages.window(big, find="없는 글자")
+    check("7 find가 못 찾으면 found=false · 본문 비어 있음 · 다른 표기일 수 있다고 알린다", pg["found"] is False and pg["body"] == "" and "다른 표기" in pg["page_note"])
+    check("7 엉뚱한 offset(문자열 · 음수)은 0으로", pages.window(big, "abc")["offset"] == 0 and pages.window(big, -5)["offset"] == 0 and pages.window(big, 10**9)["body"] == "")
+    cap = pages.capped({"ok": True, "results": [{"url": f"u{i}", "lines": ["가" * 1500]} for i in range(60)]})
+    check("7 검색 · grep 결과가 한도를 넘으면 뒤에서 덜어 낸다 (truncated · shown)", pages.result_chars(cap) <= pages.PAGE_RESULT_CHARS and cap["truncated"] and 0 < cap["shown"] < 60, cap.get("shown"))
+
+    # corpus.select — 입력 주까지의 얼린 주 · 환경 변수 · 꺼짐 이유 (실행은 안 죽는다)
+    rel = lambda ps: [os.path.relpath(p, root) for p in ps]   # noqa: E731
+    ps, line = corpus.select(snap)
+    check("7 select 기본: 최근 8주 (여기는 2주뿐이라 둘 다)", rel(ps) == [os.path.join("2026-W43", "items.jsonl"), os.path.join("2026-W44", "items.jsonl")]
+          and line == "코퍼스 검색 2주 (2026-W43 ~ 2026-W44)", (ps, line))
+    with tempfile.TemporaryDirectory() as many:   # 10주 — 기본은 최근 8주로 자른다 · all은 전부
+        for i in range(30, 40):
+            os.makedirs(os.path.join(many, f"2026-W{i}"))
+            with open(os.path.join(many, f"2026-W{i}", "items.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"url": f"u{i}", "title": "t", "text": "x"}) + "\n")
+        inp = os.path.join(many, "revisit", "2026-W39")
+        d8, dall = corpus.select(inp), corpus.select(inp, "all")
+        check("7 select 기본: 10주 중 최근 8주 (W32~W39) · all = 10주 전부", len(d8[0]) == 8 and d8[1] == "코퍼스 검색 8주 (2026-W32 ~ 2026-W39)"
+              and len(dall[0]) == 10, (d8[1], dall[1]))
+    check("7 select N=1: 최근 1주", rel(corpus.select(snap, "1")[0]) == [os.path.join("2026-W44", "items.jsonl")] and corpus.select(snap, "1")[1] == "코퍼스 검색 1주 (2026-W44)")
+    check("7 select 0 · off · 못 읽는 값: 끄고 이유를 적는다", all(corpus.select(snap, v)[0] == [] and corpus.select(snap, v)[1].startswith("코퍼스 검색 꺼짐 — ") for v in ("0", "off", "x", "-1", "1.5")))
+    check("7 select: 입력 폴더 이름이 주가 아니면 끈다 · 폴더가 없어도 안 던진다", corpus.select(os.path.join(root, "revisit"))[0] == []
+          and "주(YYYY-Www)가 아니다" in corpus.select(os.path.join(root, "revisit"))[1] and corpus.select("/no/such/revisit/2026-W44")[0] == []
+          and corpus.select(None)[0] == [] and corpus.select("")[0] == [])
+    check("7 select: 입력 주의 코퍼스가 아직 없으면 앞 주들로 돈다 — 없다고 적는다", corpus.select(os.path.join(root, "revisit", "2026-W45"))[1].endswith("· 입력 주 2026-W45의 코퍼스는 아직 없다")
+          and len(corpus.select(os.path.join(root, "revisit", "2026-W45"))[0]) == 2)
+    bad_path = os.path.join(root, "2026-W42", "items.jsonl")
+    os.makedirs(os.path.dirname(bad_path))
+    open(bad_path, "w", encoding="utf-8").write('{"url": "https://x"}\n{깨진 줄\n')
+    check("7 select: 깨진 주는 빼고 이유를 적는다 (한 줄만 깨져도 radar.py 검색이 통째로 죽는다)", len(corpus.select(snap)[0]) == 2 and "못 읽어 뺀 주 2026-W42" in corpus.select(snap)[1])
+    open(bad_path, "w", encoding="utf-8").write('{"url": 5, "title": "t"}\n')
+    check("7 select: url이 글이 아닌 줄도 읽을 수 없는 파일로 본다", "2026-W42" in corpus.select(snap)[1])
+    os.remove(bad_path)
+    os.rmdir(os.path.dirname(bad_path))
+
+    # corpus.label / enforce
+    cenv = {"RADAR_CORPUS": os.pathsep.join(corpus_paths), "RADAR_SNAPSHOT_DIR": snap}
+    hn = corpus.label(cenv, {"url": HN_URL.replace("https://", ""), "ok": True, "status": 200, "source_type_hint": None, "from": "corpus", "body": "# t\n\nx"})
+    gh = corpus.label(cenv, {"url": GH_URL.replace("https://", ""), "ok": True, "status": 200, "source_type_hint": None, "from": "corpus", "body": "# t\n\nx"})
+    vp = corpus.label(cenv, {"url": "foo.example/changelog", "ok": True, "status": 200, "source_type_hint": None, "from": "corpus", "body": "# Foo changelog\n\n"})
+    check("7 label: HN · Reddit 글은 community + 글의 제목 · 본문일 뿐이라고 알린다", hn["source_type_hint"] == "community" and "페이지를 연 것이 아니다" in hn["corpus_note"]
+          and corpus.source_type("reddit", "reddit:x") == "community")
+    check("7 label: GitHub 릴리스 = release_note · 다른 출처는 매핑대로 (detect_feed와 같다)", gh["source_type_hint"] == "release_note"
+          and [corpus.source_type(s, i) for s, i in (("github", "github:o/r"), ("huggingface", "hf-paper:1"), ("huggingface", "hf-model:o/m"), ("vendor", "vendor:x"), ("osv", "osv:1"), ("zzz", "z"))]
+          == ["repo", "paper", "repo", "official_doc", "official_doc", "community"])
+    check("7 label: 본문이 코퍼스에 없는 벤더 페이지는 연 것으로 치지 않는다 (ok=false)", vp["ok"] is False and vp["status"] == "body_not_in_corpus")
+    check("7 label: 스냅숏 index에서 연 것은 그대로", corpus.label(cenv, {"url": "docs.example/small", "ok": True, "body": "b", "source_type_hint": "official_doc"})["source_type_hint"] == "official_doc")
+
+    ev = lambda url, st: {"url": url, "source_type": st}   # noqa: E731
+    hkey, gkey = HN_URL.replace("https://", ""), GH_URL.replace("https://", "")
+    rows = [{"adr": "0001", "condition_id": "c1", "result": "met", "reason": None, "evidence": [ev(hkey, "official_doc")]},
+            {"adr": "0001", "condition_id": "c2", "result": "not_met", "reason": None, "evidence": [ev("https://" + hkey + "/", "official_doc")]},
+            {"adr": "0001", "condition_id": "c3", "result": None, "reason": None, "observed_value": 7, "evidence": [ev(hkey, "community")]},
+            {"adr": "0001", "condition_id": "c4", "result": "not_met", "reason": None, "evidence": [ev(hkey, "official_doc"), ev(gkey, "release_note")]},
+            {"adr": "0001", "condition_id": "c5", "result": "met", "reason": None, "evidence": [ev("docs.example/small", "official_doc")]}]
+    fixed, held = corpus.enforce(cenv, rows)
+    check("7 enforce: 코퍼스 community 글의 source_type을 되돌린다 (met은 radar.py R2가 내린다)", fixed[0]["evidence"][0]["source_type"] == "community" and fixed[0]["result"] == "met")
+    check("7 enforce: 근거가 그 글뿐인 not_met · numeric은 undetermined (observed_value도 비운다)", fixed[1]["result"] == "undetermined" and fixed[2]["result"] == "undetermined"
+          and "observed_value" not in fixed[2], (fixed[1], fixed[2]))
+    check("7 enforce: 1차 근거가 섞여 있으면 판정은 두고 유형만 되돌린다 · 스냅숏 근거는 안 건드린다", fixed[3]["result"] == "not_met" and fixed[3]["evidence"][0]["source_type"] == "community"
+          and fixed[3]["evidence"][1]["source_type"] == "release_note" and fixed[4] == rows[4])
+    check("7 enforce: 한 일을 overrides에 남긴다", {(h["condition_id"], h["action"]) for h in held} >= {("c1", "relabeled"), ("c2", "undetermined"), ("c3", "undetermined")}
+          and all(h["rule"] == "corpus_community" for h in held), held)
+    check("7 enforce: 코퍼스가 꺼져 있으면 그대로 (eval · 예전 실행)", corpus.enforce({"RADAR_SNAPSHOT_DIR": snap}, rows) == (rows, []))
+    in_idx = {"RADAR_CORPUS": cenv["RADAR_CORPUS"], "RADAR_SNAPSHOT_DIR": os.path.join(td, "idx")}
+    os.makedirs(in_idx["RADAR_SNAPSHOT_DIR"])
+    json.dump({hkey: {"source_type": "official_doc", "file": "p.md"}}, open(os.path.join(in_idx["RADAR_SNAPSHOT_DIR"], "index.json"), "w", encoding="utf-8"))
+    check("7 enforce: 스냅숏 index에도 있는 URL은 index 쪽(출처 유형이 적힌 것)이 열리니 건드리지 않는다", corpus.enforce(in_idx, rows[:1])[0] == rows[:1])
+
+    # 도구 목록 · 예산
+    ctx_on, ctx_off = new_ctx(True), new_ctx(False)
+    check("7 revisit 도구: 코퍼스 켬 = + corpus_grep (열기·검색 예산에 든다) · 끔 = 예전 셋", [t.name for t in revisit_tools(ctx_on)] == ["snapshot_fetch", "snapshot_search", "read_repo_file", "corpus_grep"]
+          and [t.name for t in revisit_tools(ctx_off)] == [t.name for t in REVISIT_TOOLS])
+    outs = run_scripted([("snapshot_search", {"query": "a"}), ("corpus_grep", {"pattern": "foo"}), ("snapshot_search", {"query": "b"}), ("snapshot_fetch", {"url": "docs.example/small"}),
+                         ("corpus_grep", {"pattern": "x"})], ctx_on, revisit_tools(ctx_on))
+    check("7 corpus_grep도 열기·검색 예산에 든다 (검색 2 + grep 1 + 열기 1 = 4, 다음 grep은 거절) · grep은 코퍼스에서 맞은 항목을 준다",
+          outs[1].get("ok") and outs[1].get("total", 0) >= 1 and outs[4].get("status") == "lookup_budget_exhausted", [(o.get("ok"), o.get("status"), o.get("total")) for o in outs])
+    fresh = corpus.fresh_served_log({"TMPDIR": td})
+    check("7 fresh_served_log: 빈 새 파일", os.path.exists(fresh) and os.path.getsize(fresh) == 0 and fresh != served)
+    check("7 PAGE_BUDGET은 3 · revisit 도구 턴 상한은 그만큼 늘었다 (열기·검색 4 + 이어 읽기 3 + 여유 4)", PAGE_BUDGET == 3 and __import__("radar.revisit", fromlist=["x"]).REVISIT_MAX_TURNS == ops.REVISIT_MAX_TURNS + 3)
+
 print(f"\n{'FAILED ' + str(len(fails)) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)

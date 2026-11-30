@@ -54,7 +54,7 @@ sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한
 import devprofiles  # noqa: E402
 import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
-from radar import detect_ops, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다
+from radar import corpus, detect_ops, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
 from radar.adr_copy import copy_adr  # noqa: E402
 from radar.export import ExportRefused, GhPr  # noqa: E402
 from radar import script as stub_scripts  # noqa: E402
@@ -1944,6 +1944,8 @@ class RadarService:
                 if self.mode == "real":
                     notes = self._prepare_real(flow)
                     ctx.env["RADAR_SNAPSHOT_DIR"] = self._input_dir(flow)  # 방금 고른 입력 — detect 입력 · revisit 출처
+                    if flow == "revisit":
+                        notes.append(self._revisit_corpus(ctx.env))
                     if flow == "detect":
                         res["input"] = os.path.basename(self.snapshot_dir)
                         if trigger == "schedule" and self._ran_input(res["input"]):
@@ -1960,8 +1962,8 @@ class RadarService:
                         notes += self._basis_now()
                         if self.basis_now:  # ctx는 실행 앞머리에 떴다 — 방금 만든 지금 기준을 넣는다
                             ctx.env["RADAR_BASIS_NOW"] = self.basis_now
-                    if self.shadow:  # 주 실행이 ADR을 바꾸기 전에 떠 둔다 — 그림자도 같은 입력을 본다
-                        shadow = self._shadow_prepare(res["id"], ctx.env["RADAR_SNAPSHOT_DIR"])
+                    if self.shadow:  # 주 실행이 ADR을 바꾸기 전에 떠 둔다 — 그림자도 같은 입력(코퍼스 포함)을 본다
+                        shadow = self._shadow_prepare(res["id"], ctx.env["RADAR_SNAPSHOT_DIR"], ctx.env.get("RADAR_CORPUS") if flow == "revisit" else None)
                     if flow == "detect" and trigger == "schedule" and self._skill_shadow_on():  # 정기 실행만 (§7) — 같은 ADR 사본을 먼저 떠 둔다
                         skill_sh = self._skill_shadow_prepare(res["input"])
                 queued = {q["item"] for q in hitl.review_queue(ctx)} if flow == "detect" else None
@@ -2017,14 +2019,26 @@ class RadarService:
     def _input_dir(self, flow):
         return (self.revisit_dir if flow == "revisit" else None) or self.snapshot_dir
 
-    def _shadow_prepare(self, run_id, snapshot):
+    def _revisit_corpus(self, env):
+        """revisit에 코퍼스 검색(radar.py snapshot search · grep, HYO-201)을 잇는다 (HYO-263) — env의 RADAR_CORPUS를 정하고 실행 요약 한 줄을 돌려준다.
+        기본은 입력 주까지의 얼린 주 전부, RADAR_REVISIT_CORPUS_WEEKS로 끄거나(0) 줄인다(N). 꺼지거나 못 찾아도 실행은 그대로 돌고 이유가 요약에 남는다."""
+        env.pop("RADAR_CORPUS", None)  # 밖에서 물려받은 값은 쓰지 않는다 — 이 실행의 입력 주에 맞춘 것만
+        try:
+            paths, line = corpus.select(env.get("RADAR_SNAPSHOT_DIR"), os.environ.get(corpus.WEEKS_ENV))
+        except Exception as e:  # noqa: BLE001 — 검색이 안 켜졌다고 재검토가 죽으면 안 된다
+            paths, line = [], f"코퍼스 검색 꺼짐 — 고르다 실패 ({type(e).__name__})"
+        if paths:
+            env["RADAR_CORPUS"] = os.pathsep.join(paths)
+        return line
+
+    def _shadow_prepare(self, run_id, snapshot, corpus_paths=None):
         d = os.path.join(self.data_dir, "shadow", re.sub(r"[^0-9A-Za-z-]", "", run_id))
         try:
             shutil.rmtree(d, ignore_errors=True)
             adr_dir, targets = copy_adr(self.real_info["adr_repo"], os.path.join(d, "adr"))
         except (OSError, ValueError) as e:
             return {"dir": d, "error": f"ADR 사본을 못 떴다: {type(e).__name__}: {e}"}
-        return {"dir": d, "adr_dir": adr_dir, "targets": targets, "snapshot": snapshot}
+        return {"dir": d, "adr_dir": adr_dir, "targets": targets, "snapshot": snapshot, "corpus": corpus_paths}
 
     def _shadow_chat(self, flow):
         if self.shadow_factory is not None:
@@ -2058,6 +2072,10 @@ class RadarService:
                 env = self.env(export=False)
                 env.update(RADAR_ADR_DIR=sh["adr_dir"], RADAR_TARGETS=sh["targets"], RADAR_SNAPSHOT_DIR=sh["snapshot"],
                            RADAR_SERVED_LOG=os.path.join(sh["dir"], "served.log"))
+                if flow == "revisit":  # 주 실행과 같은 코퍼스를 본다 (꺼졌으면 그림자도 꺼진 채) — 물려받은 값은 쓰지 않는다
+                    env.pop("RADAR_CORPUS", None)
+                    if sh.get("corpus"):
+                        env["RADAR_CORPUS"] = sh["corpus"]
                 c = Ctx.from_env(env, radar_py=self.radar_py)
                 c.now = main["at"]
                 rep, _diag = asyncio.run((detect if flow == "detect" else revisit)(c, chat, c.now, REAL_MODEL))

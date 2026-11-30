@@ -14,9 +14,14 @@ from common.core import check_scope
 from common.prompts import REVISIT_INSTRUCTIONS, condition_prompt
 from common.schemas import Verdict
 
-from . import repofile
+from . import corpus, repofile
 from .engines import as_runner, limit  # noqa: F401 — limit은 예전 자리(revisit.limit)에서 부르는 곳이 있다
-from .tools import REVISIT_TOOLS
+from .tools import PAGE_BUDGET, revisit_tools
+
+# 도구 턴 상한 (HYO-263) = ops.REVISIT_MAX_TURNS 14(HYO-262: 열기·검색 4 + 파일 읽기 6 + 거절 뒤 여유 4) + 이어 읽기 PAGE_BUDGET 3 = 17.
+# 열기·검색(corpus_grep 포함) 4 + 이어 읽기 3 + 파일 읽기 6 = 13번이 최대라 예산 거절에 4번이 남는다.
+# 구독 CLI는 끝난 뒤 num_turns > 상한 + 2면 답을 버린다 (도구 n번이면 n+2턴 → n ≤ 17까지 맞는다). API 엔진 루프는 도구 턴 17 + 마지막 답 1
+REVISIT_MAX_TURNS = ops.REVISIT_MAX_TURNS + PAGE_BUDGET
 
 
 def revisit_flow(ctx, model):
@@ -27,7 +32,7 @@ def revisit_flow(ctx, model):
         adr, cond = inp["adr"], inp["cond"]
         try:
             r = await runner.run(name="condition-judge", system=REVISIT_INSTRUCTIONS, user=condition_prompt(adr, cond, inp["now"]),
-                                 schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=ops.REVISIT_MAX_TURNS)
+                                 schema=Verdict, tools=revisit_tools(ctx), ctx=ctx, max_turns=REVISIT_MAX_TURNS)
         except Exception as e:  # 400·파싱 실패·recursion limit — 안전 실패 (R1)
             row, err = ops.error_row(adr, cond, e)
             return {"rows": [row], "p3": [err]}
@@ -36,6 +41,8 @@ def revisit_flow(ctx, model):
         return {"rows": [ops.verdict_row(adr, cond, r.structured)], "p3": err}
 
     async def flow(now):
+        if ctx.env.get("RADAR_CORPUS"):  # 검색이 URL을 보여 주게 됐다 — 이번 실행에 연 것만 근거 (INV-2, corpus.fresh_served_log)
+            ctx.env["RADAR_SERVED_LOG"] = corpus.fresh_served_log(ctx.env)
         # 이번 실행에 읽은 repo 범위 — 판정 뒤 근거 확인에 쓴다 (repofile.enforce, HYO-262). radar.py INV-2는 repo: URL을 보지 않는다
         log = ctx.env[repofile.SERVED_ENV] = repofile.fresh_log(ctx.env)
         try:
@@ -45,7 +52,9 @@ def revisit_flow(ctx, model):
                                           for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") != "human"))
             rows += [r for o in outs for r in o["rows"]]   # 사람 조건 줄 다음에 판정 줄 — 조건 순서대로 (decide가 받는 순서)
             p3 = [p for o in outs for p in o["p3"]]
-            rows, held = repofile.enforce(ctx.env, rows)
+            rows, held_repo = repofile.enforce(ctx.env, rows)
+            rows, held_corpus = corpus.enforce(ctx.env, rows)   # 코퍼스의 커뮤니티 글이 1차 근거로 둔갑하지 않게 (꺼져 있으면 그대로)
+            held = held_repo + held_corpus
         finally:
             ctx.env.pop(repofile.SERVED_ENV, None)
             try:
