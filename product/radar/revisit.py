@@ -41,8 +41,9 @@ def revisit_flow(ctx, model):
         return {"rows": [ops.verdict_row(adr, cond, r.structured)], "p3": err}
 
     async def flow(now):
+        served = None
         if ctx.env.get("RADAR_CORPUS"):  # 검색이 URL을 보여 주게 됐다 — 이번 실행에 연 것만 근거 (INV-2, corpus.fresh_served_log)
-            ctx.env["RADAR_SERVED_LOG"] = corpus.fresh_served_log(ctx.env)
+            served = ctx.env["RADAR_SERVED_LOG"] = corpus.fresh_served_log(ctx.env)
         # 이번 실행에 읽은 repo 범위 — 판정 뒤 근거 확인에 쓴다 (repofile.enforce, HYO-262). radar.py INV-2는 repo: URL을 보지 않는다
         log = ctx.env[repofile.SERVED_ENV] = repofile.fresh_log(ctx.env)
         try:
@@ -61,7 +62,14 @@ def revisit_flow(ctx, model):
                 os.remove(log)
             except OSError:
                 pass
-        d = ops.decide(ctx, rows, now)
+        try:
+            d = ops.decide(ctx, rows, now)   # radar.py decide가 served 기록을 읽는다(INV-2) — 지우는 것은 그 뒤
+        finally:
+            if served:  # 이번 실행 것이라 다음 실행에 쓸모가 없다 — 남기면 임시 폴더에 쌓인다 (HYO-264)
+                try:
+                    os.remove(served)
+                except OSError:
+                    pass
         d["overrides"] = held + d["overrides"]
         return {"report": ops.revisit_report(ctx, d, now), "rows": rows, "p3": p3}
 
