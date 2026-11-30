@@ -334,6 +334,7 @@ async def main():
     await repo_files()
     await repo_nav()
     await read_budget()
+    await hyo263()
 
 
 MARK = "SECRET-MARKER-262"
@@ -565,6 +566,143 @@ async def read_budget():
         except loop.LoopError as e:
             kind, val = "error", e
         check("API 엔진 끝까지: 같은 순서가 턴 상한 안에서 답한다", kind == "final", val)
+
+
+# ── HYO-263: 큰 페이지 나눠 읽기 · revisit 코퍼스 검색 (구독 CLI 엔진 — MCP 서버 · 가짜 CLI) ──────────────────
+
+BIG = "".join(f'줄 {i}: "gemini-4-carbon" price \\ note\n' for i in range(3000))   # 따옴표 · 역슬래시 · 줄바꿈이 많다 — MCP 래핑하면 늘어난다
+HN, GH = "https://blog.example/foo-v2-released", "https://github.com/org/foo/releases/tag/v2"
+FOO_ADR = """---
+status: hold
+date: '2026-11-16'
+technology: Foo
+use: 시험
+affected:
+- repo: r
+  component: c
+evidence:
+- url: https://docs.example/small
+  source_type: official_doc
+revisit_when:
+- id: c1
+  check_type: web
+  condition: Foo가 v2를 릴리스했다
+  source_hint: https://docs.example/small
+---
+# Foo
+"""
+
+
+def corpus_row(source, id_, url, title, text):
+    return {"id": id_, "source": source, "channels": [], "title": title, "url": url, "created_at": "2026-11-20T00:00:00Z", "text": text,
+            "signals": {}, "links": [], "meta": {}, "first_seen": "2026-11-20", "new": True}
+
+
+async def hyo263():
+    """MCP 서버가 큰 페이지를 CLI 한도 안으로 나눠 주고 · 이어 읽기를 열기·검색과 따로 세고 · 코퍼스 글이 근거로 둔갑하지 못하게 한다.
+    고치기 전: 3000줄 페이지가 통째로 나가(래핑 14만자) CLI가 파일로만 남겼고, HN 글을 official_doc이라 적으면 met이 그대로 통과했다."""
+    from mcp.client import Client
+    from radar import tools
+    from radar.revisit import revisit_flow
+    with tempfile.TemporaryDirectory() as td:
+        ctx = make_ctx(td)
+        snap = Path(td) / "snap"
+        (snap / "pages").mkdir(parents=True)
+        (snap / "pages" / "big.md").write_text(BIG, encoding="utf-8")
+        (snap / "pages" / "small.md").write_text("Foo 소식\n", encoding="utf-8")
+        (snap / "index.json").write_text(json.dumps({"docs.example/big": {"source_type": "official_doc", "file": "pages/big.md"},
+                                                     "docs.example/small": {"source_type": "official_doc", "file": "pages/small.md"}}), encoding="utf-8")
+        cp = Path(td) / "corpus" / "2026-W44" / "items.jsonl"
+        cp.parent.mkdir(parents=True)
+        cp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in (
+            corpus_row("hn", "hn:1", HN, "Foo v2 released", "Foo v2 is out, says the author"),
+            corpus_row("github", "github-release:org/foo@v2", GH, "org/foo v2", "Release notes: foo v2"))), encoding="utf-8")
+        adr = Path(ctx.adr_dir)
+        adr.mkdir(parents=True, exist_ok=True)
+        (adr / "0001-foo.md").write_text(FOO_ADR, encoding="utf-8")
+        served = Path(td) / "served.log"
+        served.write_text("", encoding="utf-8")
+        ctx.env.update(RADAR_SNAPSHOT_DIR=str(snap), RADAR_CORPUS=str(cp), RADAR_SERVED_LOG=str(served), TMPDIR=td)
+        wrapped = lambda res: len(json.dumps(res.structured_content, ensure_ascii=False))   # noqa: E731 — CLI가 모델에게 보이는 글 (래핑한 것)
+
+        # MCP 프로토콜 그대로 — 큰 페이지 · offset · find · 도구 목록
+        app, sess = mcp_tools.build(["snapshot_fetch", "snapshot_search", "corpus_grep"], guard=False, env=ctx.env)
+        async with Client(app) as c:
+            tl = {t.name: t for t in (await c.list_tools()).tools}
+            props = tl["snapshot_fetch"].input_schema["properties"]
+            check("MCP: snapshot_fetch에 offset(정수) · find(글) 칸이 있다 · 설명에 이어 읽는 법", props.get("offset", {}).get("type") == "integer" and props.get("find", {}).get("type") == "string"
+                  and "next_offset" in tl["snapshot_fetch"].description, props)
+            res = await c.call_tool("snapshot_fetch", {"url": "https://docs.example/big"})
+            first = json.loads(res.structured_content["result"])
+            check(f"MCP: 큰 페이지({len(BIG)}자) 첫 쪽이 CLI 한도 안 — 래핑 {wrapped(res)}자 ≤ 16,000 (CLI는 50,000자 · 25,000토큰 넘으면 파일로만 남긴다)", wrapped(res) <= 16_000, wrapped(res))
+            got, nxt, n, widest = first["body"], first.get("next_offset"), 1, wrapped(res)
+            while nxt and n < 30:
+                res = await c.call_tool("snapshot_fetch", {"url": "https://docs.example/big", "offset": nxt})
+                pg = json.loads(res.structured_content["result"])
+                got, nxt, n, widest = got + pg["body"], pg.get("next_offset"), n + 1, max(widest, wrapped(res))
+            check(f"MCP: offset으로 {n}쪽을 이으면 본문 그대로 · 모든 쪽이 한도 안", got == BIG and n >= 3 and widest <= 16_000, (n, len(got), widest))
+            res = await c.call_tool("snapshot_fetch", {"url": "https://docs.example/big", "find": "줄 2500:"})
+            pg = json.loads(res.structured_content["result"])
+            check("MCP: find는 그 글이 처음 나오는 곳 앞뒤를 준다", pg.get("found") and "줄 2500:" in pg["body"] and pg.get("offset", 0) > 0 and wrapped(res) <= 16_000,
+                  {k: v for k, v in pg.items() if k != "body"})
+            res = await c.call_tool("snapshot_fetch", {"url": "https://docs.example/small"})
+            check("MCP: 작은 페이지는 예전 그대로 (offset · next_offset 칸 없음)", "next_offset" not in json.loads(res.structured_content["result"]))
+            res = await c.call_tool("corpus_grep", {"pattern": "foo v2"})
+            check("MCP: corpus_grep이 코퍼스를 찾는다 (radar.py snapshot grep)", json.loads(res.structured_content["result"]).get("total") == 2)
+
+        # 가드 세션 — 이어 읽기는 열기·검색과 따로 센다 (고치기 전: offset을 줘도 열기로 세어 4회째에 거절)
+        seen = Path(td) / "seen.txt"
+        seen.write_text("source_hint: https://docs.example/big", encoding="utf-8")
+        _, g = mcp_tools.build(["snapshot_fetch", "snapshot_search", "corpus_grep"], guard=True, env={**ctx.env, "RADAR_SEEN_FILE": str(seen)})
+        opened = '{"url": "docs.example/big", "ok": true, "status": 200, "body": "x"}'
+        outs = [json.loads(g.call("snapshot_fetch", {"url": "docs.example/big", **kw}, lambda: opened)) for kw in ({}, {"offset": 10}, {"find": "x"}, {"offset": 20}, {"offset": 30})]
+        check("가드(MCP): 이어 읽기 3회는 통과 · 4번째는 page_budget_exhausted", [o.get("status") for o in outs] == [200, 200, 200, 200, "page_budget_exhausted"]
+              and [o.get("continuation") for o in outs] == [None, True, True, True, True], [(o.get("status"), o.get("continuation")) for o in outs])
+        more = [json.loads(g.call(name, inp, lambda: '{"ok": true}')) for name, inp in (("snapshot_search", {"query": "a"}), ("corpus_grep", {"pattern": "b"}), ("snapshot_search", {"query": "c"}), ("corpus_grep", {"pattern": "d"}))]
+        check("가드(MCP): 이어 읽기를 다 써도 열기·검색 4회 중 3회가 남아 있다 (corpus_grep도 열기·검색) · 그다음은 거절", [o.get("status") for o in more] == [None, None, None, "lookup_budget_exhausted"],
+              [o.get("status") for o in more])
+        _, g2 = mcp_tools.build(["snapshot_fetch"], guard=True, env={**ctx.env, "RADAR_SEEN_FILE": str(seen)})
+        o = json.loads(g2.call("snapshot_fetch", {"url": "docs.example/big", "offset": 7}, lambda: opened))
+        check("가드(MCP): 처음 여는 URL에 offset을 줘도 열기다 (이어 읽기 표시 없음)", o.get("status") == 200 and "continuation" not in o, o)
+
+        # revisit 흐름 전체 (가짜 CLI → 진짜 MCP 서버 → radar.py) — HN 글을 열고 official_doc이라 적은 met은 근거가 못 된다
+        async def verdict(fetch, result, ev_url, ev_type, calls=None):
+            script(td, "v", {"calls": calls if calls is not None else [{"tool": "snapshot_search", "args": {"query": "foo v2 released"}},
+                                                                       {"tool": "snapshot_fetch", "args": {"url": fetch}}],
+                             "structured": {"result": result, "reason": "시험", "observed_value": None, "evidence": [{"url": ev_url, "source_type": ev_type}]}})
+            served.write_text(ev_url.replace("https://", "") + "\n", encoding="utf-8")   # 지난 실행이 남긴 기록 — 이번 실행의 근거를 넓히면 안 된다
+            runner = engines.ClaudeCliRunner(bin=FAKE, timeout=60)
+            s = await revisit_flow(ctx, runner)("2026-11-30T09:00:00+09:00")
+            return s["report"]["results"][0], s["report"]["overrides"]
+        r0, ov = await verdict(HN, "met", HN.replace("https://", ""), "official_doc")
+        check("CLI e2e: HN 글(코퍼스)을 열고 official_doc이라 적은 met → undetermined · 한 일이 overrides에 남는다", r0["result"] == "undetermined"
+              and any(o.get("rule") == "corpus_community" for o in ov), (r0, ov))
+        r0, _ = await verdict(GH, "met", GH.replace("https://", ""), "release_note", calls=[{"tool": "snapshot_search", "args": {"query": "foo v2 released"}},
+                                                                                         {"tool": "snapshot_fetch", "args": {"url": GH}}])
+        check("CLI e2e 대조: 코퍼스의 GitHub 릴리스(release_note)는 met 그대로", r0["result"] == "met", r0)
+        r0, _ = await verdict(GH, "met", GH.replace("https://", ""), "release_note", calls=[{"tool": "snapshot_search", "args": {"query": "foo v2 released"}}])
+        check("CLI e2e: 검색 결과로만 본 URL은 (지난 실행의 served 기록에 있어도) 근거가 못 된다", r0["result"] == "undetermined", r0)
+        # 러너 — 코퍼스가 켜지면 revisit에 corpus_grep을 허용한다 (끄면 예전 셋)
+        cmd_seen = {}
+        orig = engines.asyncio.create_subprocess_exec
+
+        async def spy(*a, **kw):
+            cmd_seen["argv"] = a
+            return await orig(*a, **kw)
+        engines.asyncio.create_subprocess_exec = spy
+        try:
+            script(td, "plain", {"structured": VERDICT})
+            r = engines.ClaudeCliRunner(bin=FAKE, timeout=60)
+            await r.run(name="x", system="s", user="u", schema=Verdict, tools=tools.revisit_tools(ctx), ctx=ctx, max_turns=11)
+            allowed_on = [x for x in cmd_seen["argv"] if str(x).startswith("mcp__radar__")]
+            off_env = {k: v for k, v in ctx.env.items() if k != "RADAR_CORPUS"}
+            await r.run(name="x", system="s", user="u", schema=Verdict, tools=tools.revisit_tools(Ctx.from_env(off_env, radar_py=SKILL_RADAR)), ctx=ctx, max_turns=11)
+            allowed_off = [x for x in cmd_seen["argv"] if str(x).startswith("mcp__radar__")]
+        finally:
+            engines.asyncio.create_subprocess_exec = orig
+        check("러너: 코퍼스 켬 = revisit 허용 도구에 corpus_grep (4개) · 끔 = 예전 셋", allowed_on == ["mcp__radar__snapshot_fetch", "mcp__radar__snapshot_search", "mcp__radar__read_repo_file", "mcp__radar__corpus_grep"]
+              and allowed_off == ["mcp__radar__snapshot_fetch", "mcp__radar__snapshot_search", "mcp__radar__read_repo_file"], (allowed_on, allowed_off))
+
 
 
 if __name__ == "__main__":

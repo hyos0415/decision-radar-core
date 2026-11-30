@@ -44,4 +44,4 @@
 
 ### 알려진 병목
 
-- **detect의 소식 검색은 실사용에서 꺼져 있고 효과를 잰 적이 없다** — `radar.py snapshot search`는 `RADAR_CORPUS`(얼린 코퍼스)가 있으면 BM25로 찾고 detect에 `corpus_grep`(S8 DCI)도 붙는다(HYO-201 1·2단계). 앱 정기 실행은 이를 켜지 않아 예전처럼 질의와 무관한 `search.json`을 돌려준다(`run_detect.py --corpus-weeks`로만 켠다, `docs/design/doc-pipeline.md` §1-2). 켤지 · 효과 측정은 HYO-201
+- **detect의 소식 검색은 실사용에서 꺼져 있고 효과를 잰 적이 없다** — `radar.py snapshot search`는 `RADAR_CORPUS`(얼린 코퍼스)가 있으면 BM25로 찾고 detect에 `corpus_grep`(S8 DCI)도 붙는다(HYO-201 1·2단계). 앱 정기 실행은 이를 켜지 않아 예전처럼 질의와 무관한 `search.json`을 돌려준다(`run_detect.py --corpus-weeks`로만 켠다, `docs/design/doc-pipeline.md` §1-2). 켤지 · 효과 측정은 HYO-201. (2026-11-30, HYO-263: 앱의 **revisit**은 같은 코퍼스 검색을 켰다 — 최근 8주, `RADAR_REVISIT_CORPUS_WEEKS`로 끄거나 바꾼다. 효과는 아직 재지 않았다)

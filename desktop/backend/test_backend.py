@@ -201,6 +201,7 @@ def main():
         scenario_hyo217(tmp)
         scenario_hyo247(tmp)
         scenario_hyo262(tmp)
+        scenario_hyo263(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -2470,6 +2471,113 @@ def scenario_hyo158_blocked(tmp):
         third, fourth = svc.sync_prs(), svc.sync_prs()
         check("HYO-225: 풀리면 「다시 됨」 한 줄 · 그 뒤로는 조용하다 (아직 열린 PR)",
               third == [f"{ids[3]}: PR 반영 다시 됨 (PR #3 아직 열림)"] and fourth == [] and gh.prs[3]["state"] == "OPEN", (third, fourth))
+
+
+def scenario_hyo263(tmp):
+    """HYO-263 — 실사용 revisit이 코퍼스 검색(radar.py snapshot search · grep)을 보게 한다: 입력 주까지의 얼린 주 전부가 기본,
+    RADAR_REVISIT_CORPUS_WEEKS로 끄거나(0) 줄이고(N), 그림자도 같은 코퍼스를 본다. 코퍼스가 없거나 깨졌거나 값이 이상해도 실행은 돌고,
+    꺼졌다는 사실이 실행 요약에 남는다. (고치기 전: 어떤 실행도 RADAR_CORPUS를 안 받았고 요약에도 없었다)"""
+    print("\n— HYO-263: revisit 코퍼스 검색 연결 —")
+    from radar import script as stub_scripts
+    from radar.stub_model import StubChat
+
+    def fake(flow):
+        return StubChat(script=stub_scripts.revisit_script(stub_scripts.SCRIPT["cases"]["JHS-001"]), flow=flow)
+
+    def item(source, id_, url, title, text):
+        return {"id": id_, "source": source, "channels": [], "title": title, "url": url, "created_at": "2026-11-20T00:00:00Z", "text": text,
+                "signals": {}, "links": [], "meta": {}, "first_seen": "2026-11-20", "new": True}
+
+    seen = []
+    orig = service.revisit
+
+    async def spy(ctx, model, now, model_name):   # 실행이 받은 코퍼스를 본다 — 주 실행 · 그림자 모두
+        rec = {"corpus": ctx.env.get("RADAR_CORPUS")}
+        seen.append(rec)
+        try:
+            return await orig(ctx, model, now, model_name)
+        finally:   # served 기록은 흐름이 돌기 시작할 때 정해진다
+            rec["served"] = ctx.env.get("RADAR_SERVED_LOG")
+
+    def corpus_line(rv):
+        return next((x for x in rv["summary"] if x.startswith("코퍼스 검색")), None)
+
+    with _Env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", RADAR_SHADOW=None, RADAR_REVISIT_CORPUS_WEEKS=None, RADAR_CORPUS=None,
+              RADAR_CLAUDE_BIN=_fake_claude(os.path.join(tmp, "c263-cli"))):
+        root = os.path.join(tmp, "real263")
+        os.makedirs(root)
+        adr_remote, adr, base, snaps = _real_repos(root)
+        win, remote = os.path.join(root, "snap-windows"), os.path.join(root, "snap.git")
+        kw = dict(app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="claude-cli", chat_factory=fake)
+
+        def mk(name):
+            svc = RadarService(os.path.join(root, name), **kw)
+            svc.shadow_async, svc.shadow_factory = False, fake
+            return svc
+
+        service.revisit = spy
+        try:
+            # 코퍼스 주가 하나도 없다(radar-snapshots에 <주>/items.jsonl 없음) — 실행은 돌고, 꺼졌다고 요약에 남는다
+            svc = mk("d-none")
+            rv = svc.run("revisit")
+            check("코퍼스 없음: 실행은 그대로 돈다 · 요약에 꺼졌다고 · 이유", rv["ok"] and (corpus_line(rv) or "").startswith("코퍼스 검색 꺼짐 — ") and "얼린 주" in corpus_line(rv), rv["summary"])
+            check("코퍼스 없음: 실행(주 · 그림자)이 RADAR_CORPUS를 받지 않는다", seen and all(s["corpus"] is None for s in seen), seen)
+
+            # 수집 PC가 얼린 주를 push한다 — W43 · W44 정상, W42는 깨진 파일
+            for w, rows in (("2026-W43", [item("hn", "hn:1", "https://blog.example/a", "A", "a")]),
+                            ("2026-W44", [item("github", "github-release:o/r@v1", "https://github.com/o/r/releases/tag/v1", "o/r v1", "notes")]),
+                            ("2026-W42", None)):
+                os.makedirs(os.path.join(win, w), exist_ok=True)
+                with open(os.path.join(win, w, "items.jsonl"), "w", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows) if rows else '{"url": "https://x"}\n{깨진 줄\n')
+            _git(win, "add", "-A")
+            _git(win, "commit", "-q", "-m", "corpus 2026-W42~W44")
+            _git(win, "push", "-q", remote, "main")
+
+            seen.clear()
+            svc = mk("d-all")
+            rv = svc.run("revisit")
+            want = [os.path.join(snaps, w, "items.jsonl") for w in ("2026-W43", "2026-W44")]
+            check("코퍼스 기본: 입력 주(W44)까지의 얼린 주 전부 · 깨진 주(W42)는 빼고 이유를 요약에", rv["ok"]
+                  and corpus_line(rv) == "코퍼스 검색 2주 (2026-W43 ~ 2026-W44) · 못 읽어 뺀 주 2026-W42", rv["summary"])
+            check("코퍼스 기본: 주 실행과 그림자가 같은 RADAR_CORPUS를 받는다 (W43 → W44 순)", len(seen) == 2 and seen[0]["corpus"] == seen[1]["corpus"] == os.pathsep.join(want), seen)
+            check("코퍼스 켬: 실행마다 새 served 기록 (이번에 연 URL만 근거 — 앱의 served.log에 쌓이지 않는다)", all(s["served"] and s["served"] != os.path.join(svc.data_dir, "served.log")
+                                                                                       and "radar-served-" in s["served"] for s in seen), seen)
+
+            seen.clear()
+            with _Env(RADAR_REVISIT_CORPUS_WEEKS="1", RADAR_CORPUS="/물려받은/값.jsonl"):
+                rv = mk("d-one").run("revisit")
+            check("환경 변수 1: 최근 1주만 · 밖에서 물려받은 RADAR_CORPUS는 쓰지 않는다 (그림자도)", corpus_line(rv) == "코퍼스 검색 1주 (2026-W44)"
+                  and [s["corpus"] for s in seen] == [want[1], want[1]], (rv["summary"], seen))
+
+            seen.clear()
+            with _Env(RADAR_REVISIT_CORPUS_WEEKS="0", RADAR_CORPUS="/물려받은/값.jsonl"):
+                rv = mk("d-off").run("revisit")
+            check("환경 변수 0: 끈다 — 요약에 이유 · 실행(주 · 그림자)은 코퍼스 없이 돈다 · 물려받은 값도 지운다", rv["ok"] and corpus_line(rv) == "코퍼스 검색 꺼짐 — RADAR_REVISIT_CORPUS_WEEKS=0"
+                  and len(seen) == 2 and all(s["corpus"] is None and s["served"] and "radar-served-" not in s["served"] for s in seen), (rv["summary"], seen))
+
+            with _Env(RADAR_REVISIT_CORPUS_WEEKS="많이"):
+                rv = mk("d-bad").run("revisit")
+            check("환경 변수 값을 못 읽으면 조용히 전부 켜지 않고 끈다 · 실행은 돈다", rv["ok"] and "못 읽었다" in (corpus_line(rv) or "") and (corpus_line(rv) or "").startswith("코퍼스 검색 꺼짐"), rv["summary"])
+
+            # detect는 건드리지 않는다 — 코퍼스를 주지 않는다 (앱은 detect의 코퍼스 검색을 안 켠다, 알려진 병목)
+            seen_env = {}
+            orig_detect = service.detect
+
+            async def spy_detect(ctx, model, now, model_name):
+                seen_env["corpus"] = ctx.env.get("RADAR_CORPUS")
+                return await orig_detect(ctx, model, now, model_name)
+            service.detect = spy_detect
+            try:
+                dv = mk("d-detect")
+                dv.shadow = False
+                dv.chat_factory = lambda flow: StubChat(script=stub_scripts.detect_script(), flow=flow)
+                r = dv.run("detect")
+            finally:
+                service.detect = orig_detect
+            check("detect 실행은 코퍼스를 받지 않는다 (예전 그대로) · 요약에 코퍼스 줄 없음", r["ok"] and seen_env.get("corpus") is None and corpus_line(r) is None, (seen_env, r["summary"]))
+        finally:
+            service.revisit = orig
 
 
 def scenario_hyo217(tmp):
