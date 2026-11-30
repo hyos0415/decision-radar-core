@@ -54,7 +54,7 @@ class Session:
             elif self.guard and name == "read_repo_file":
                 refused = check_read(self.reads)
                 self.reads += 1
-        out =json.dumps(refused, ensure_ascii=False) if refused else fn()
+        out = json.dumps(refused, ensure_ascii=False) if refused else fn()
         self.seen += "\n" + _SCHEME.sub("", out)
         if self.log:
             with open(self.log, "a", encoding="utf-8") as f:
