@@ -378,6 +378,8 @@ class RadarService:
             "RADAR_EXPORT": "git" if git_export else "local", "RADAR_DRY_RUN": "0" if git_export else "1",
             "RADAR_SNAPSHOT_DIR": self.snapshot_dir,  # detect·revisit는 스냅숏 모드만 (check_scope) — 웹에 나가지 않는다
             "RADAR_SERVED_LOG": os.path.join(self.data_dir, "served.log"),
+            # 구독 CLI 판정 폴더(도구 호출 기록) — 실행 기록 옆에 두고 14일만 남긴다 (HYO-264, engines.prune_runs)
+            "RADAR_CLI_RUNS": os.path.join(self.data_dir, "cli-runs"),
             "LANGSMITH_TRACING": "false", "LANGCHAIN_TRACING_V2": "false",
             "PYTHONIOENCODING": "utf-8", "TEMP": self.tmp, "TMP": self.tmp, "TMPDIR": self.tmp,
         })

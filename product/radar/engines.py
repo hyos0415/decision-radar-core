@@ -11,6 +11,7 @@ capture는 루프 중간에 사람 승인(HITL)으로 멈춰야 해서 구독 CL
 import asyncio
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -68,6 +69,45 @@ class CliLog:
 
 
 MCP_SERVER = Path(__file__).resolve().parent / "mcp_tools.py"
+
+# 판정 폴더 (HYO-264) — 판정 하나 = 폴더 하나. seen.txt(받은 프롬프트) · tools.jsonl(도구 호출) · result.json(결과 모양 · 턴 · 오류)을 남긴다.
+# model_error의 원인을 볼 수 있는 유일한 도구 호출 기록이라 바로 지우지 않고 KEEP_DAYS일만 남긴다 (2026-11-30: 지우지 않아 약 2,700개가 쌓였다).
+# mcp.json(MCP 서버에 넘긴 환경 변수 전체)은 진단에 쓸모가 없어 판정이 끝나면 바로 지운다.
+RUNS_ENV, KEEP_ENV, KEEP_DAYS = "RADAR_CLI_RUNS", "RADAR_CLI_KEEP_DAYS", 14
+RUN_FILES_KEPT = ("seen.txt", "tools.jsonl", "result.json")
+
+
+def runs_root(env):
+    """판정 폴더를 만들 곳 — RADAR_CLI_RUNS(앱은 데이터 폴더의 cli-runs/) · 없으면 임시 폴더의 radar-cli-runs/."""
+    return Path((env or {}).get(RUNS_ENV) or os.path.join(tempfile.gettempdir(), "radar-cli-runs"))
+
+
+def keep_days(env):
+    """남길 날 수 — 못 읽는 값은 기본(14일). 0이면 지난 판정 폴더를 모두 지운다."""
+    try:
+        return max(0.0, float((env or {}).get(KEEP_ENV) or KEEP_DAYS))
+    except ValueError:
+        return float(KEEP_DAYS)
+
+
+def prune_runs(env, now=None):
+    """keep_days가 지난 판정 폴더를 지운다 → 지운 수. 예전 자리(임시 폴더 바로 아래 radar-cli-*)도 같은 기준으로 지운다. 어떤 실패에도 던지지 않는다."""
+    cutoff = (now or time.time()) - keep_days(env) * 86400
+    n = 0
+    # 이름 모양이 맞는 것만 지운다 — RADAR_CLI_RUNS를 다른 폴더로 잘못 줘도 그 안의 남의 폴더는 건드리지 않는다
+    for parent, ours in ((runs_root(env), RUN_NAME.match), (Path(tempfile.gettempdir()), LEGACY_NAME.match)):
+        try:
+            olds = [p for p in parent.iterdir() if ours(p.name) and p.is_dir() and not p.is_symlink() and p.stat().st_mtime < cutoff]
+        except OSError:
+            continue
+        for p in olds:
+            shutil.rmtree(p, ignore_errors=True)
+            n += 1
+    return n
+
+
+RUN_NAME = re.compile(r"\d{8}-\d{6}-[A-Za-z0-9_-]+-[A-Za-z0-9_]{6,}$")   # mkdtemp(prefix="YYYYMMDD-HHMMSS-<agent>-")
+LEGACY_NAME = re.compile(r"radar-cli-[A-Za-z0-9_]{6,}$")                # 예전 mkdtemp(prefix="radar-cli-") — radar-cli-runs는 안 맞는다
 STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")  # 남아 있으면 Claude Code가 API 키로 과금한다 — 구독으로만 돌린다
 
 
@@ -104,6 +144,7 @@ class ClaudeCliRunner:
 
     def attach_log(self, ctx, flow, model_name):
         self.log = CliLog(ctx, flow)
+        prune_runs(ctx.env)   # 흐름 하나에 한 번 — 오래된 판정 폴더 정리 (HYO-264)
         return self.log
 
     def _cmd(self, system, schema, mcp_cfg, allowed):
@@ -114,10 +155,29 @@ class ClaudeCliRunner:
                 "--model", self.model, "--effort", self.effort, "--permission-mode", "dontAsk"]
 
     async def run(self, *, name, system, user, schema, tools, ctx, max_turns):
+        root = runs_root(ctx.env)
+        root.mkdir(parents=True, exist_ok=True)
+        run = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-") + "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in name) + "-",
+                                    dir=root))
+        info = {"agent": name, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        try:
+            out = await self._run_in(run, info, name=name, system=system, user=user, schema=schema, tools=tools, ctx=ctx, max_turns=max_turns)
+            info["ok"] = True
+            return out
+        except Exception as e:
+            info.update(ok=False, error=f"{type(e).__name__}: {str(e)[:500]}")
+            raise
+        finally:  # 환경 변수가 든 mcp.json은 바로 지우고, 결과 한 줄을 남긴다 (HYO-264)
+            try:
+                (run / "mcp.json").unlink(missing_ok=True)
+                (run / "result.json").write_text(json.dumps(info, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+            except OSError:
+                pass
+
+    async def _run_in(self, run, info, *, name, system, user, schema, tools, ctx, max_turns):
         from .tools import guarded_fetch, guarded_read, guarded_search  # 순환 import 피함
         names = [t.name for t in tools]
         guard = any(t is guarded_fetch or t is guarded_search or t is guarded_read for t in tools)
-        run = Path(tempfile.mkdtemp(prefix="radar-cli-"))
         log_path, seen_path = run / "tools.jsonl", run / "seen.txt"
         seen_path.write_text(user, encoding="utf-8")
         env = {k: v for k, v in ctx.env.items() if k not in STRIP_ENV}
@@ -148,6 +208,8 @@ class ClaudeCliRunner:
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise EngineError(f"engine_error: 결과 JSON 아님 (exit {proc.returncode}) {err.decode('utf-8', 'replace')[-300:]}")
         self._record(name, res, wall, len(tool_lines))
+        info.update(subtype=res.get("subtype"), is_error=res.get("is_error"), num_turns=res.get("num_turns"), max_turns=max_turns,
+                    tool_calls=len(tool_lines), wall_s=wall, structured_output=res.get("structured_output"))
         if res.get("is_error") or res.get("subtype") != "success":
             raise EngineError(f"engine_error: {res.get('subtype')} {str(res.get('result'))[:300]}")
         if res.get("num_turns", 0) > max_turns + 2:  # 도구 없이 2턴 · 도구 n번이면 n+2턴 (스파이크). API 엔진 루프의 턴 상한(loop.limit)과 같은 몫

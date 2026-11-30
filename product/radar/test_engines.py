@@ -113,7 +113,7 @@ async def main():
         check("내장 도구 끔 · 사용자 설정 안 읽음 · strict MCP · 세션 저장 안 함", argv[argv.index("--tools") + 1] == ""
               and argv[argv.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in argv and "--no-session-persistence" in argv, argv)
         check("--bare를 쓰지 않는다 (구독 로그인을 안 읽는다)", "--bare" not in argv)
-        check("빈 실행 폴더에서 띄운다", Path(cmd_seen["cwd"]).name.startswith("radar-cli-") and str(Path(cmd_seen["cwd"])) not in str(Path.cwd()))
+        check("빈 실행 폴더에서 띄운다", engines.RUN_NAME.match(Path(cmd_seen["cwd"]).name) and str(Path(cmd_seen["cwd"])) not in str(Path.cwd()))
         check("허용 목록 = revisit 도구 3개", [x for x in argv if x.startswith("mcp__radar__")] ==
               ["mcp__radar__snapshot_fetch", "mcp__radar__snapshot_search", "mcp__radar__read_repo_file"], argv)
 
@@ -335,6 +335,57 @@ async def main():
     await repo_nav()
     await read_budget()
     await hyo263()
+    await run_retention()
+
+
+async def run_retention():
+    """판정 폴더 — 정해진 곳 · mcp.json은 지움 · result.json · 14일 지난 것만 정리 (HYO-264)."""
+    with tempfile.TemporaryDirectory() as td:
+        ctx = make_ctx(td)
+        root = Path(td) / "cli-runs"
+        ctx.env[engines.RUNS_ENV] = str(root)
+        r = engines.ClaudeCliRunner(bin=FAKE, timeout=60)
+        script(td, "ok-run", {"calls": [{"tool": "read_repo_file", "args": {"repo": "medical-mate", "path": "data/stats.json"}}], "structured": VERDICT})
+        await r.run(name="condition-judge", system="s", user="조건", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+        runs = sorted(root.iterdir())
+        names = sorted(p.name for p in runs[0].iterdir()) if runs else []
+        check("판정 폴더: RADAR_CLI_RUNS 아래 · 이름 = 시각-에이전트-", len(runs) == 1 and engines.RUN_NAME.match(runs[0].name)
+              and "-condition-judge-" in runs[0].name, [p.name for p in runs])
+        check("판정 폴더: mcp.json(환경 변수)은 지우고 seen · tools · result는 남긴다", names == ["result.json", "seen.txt", "tools.jsonl"], names)
+        res = json.loads((runs[0] / "result.json").read_text(encoding="utf-8")) if runs else {}
+        check("result.json: 성공 · 턴 · 도구 수 · 답", res.get("ok") is True and res.get("tool_calls") == 1 and res.get("num_turns") == 3
+              and res.get("structured_output", {}).get("result") == "met", res)
+        check("result.json에 API 키가 없다", "sk-test-should-be-stripped" not in json.dumps(res) and "tok-test" not in json.dumps(res))
+
+        script(td, "err-run", {"is_error": True, "subtype": "error_during_execution", "structured": None})
+        try:
+            await r.run(name="condition-judge", system="s", user="조건", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+            raised = False
+        except engines.EngineError:
+            raised = True
+        failed = [json.loads((p / "result.json").read_text(encoding="utf-8")) for p in root.iterdir()]
+        bad = [x for x in failed if x.get("ok") is False]
+        check("실패한 판정도 폴더를 남기고 result.json에 오류 원문", raised and len(bad) == 1 and "error_during_execution" in bad[0].get("error", "")
+              and not any((p / "mcp.json").exists() for p in root.iterdir()), bad)
+
+        old = time.time() - 15 * 86400
+        stale = root / "20261101-000000-condition-judge-abcdef"
+        other = root / "not-ours"
+        for p in (stale, other):
+            p.mkdir()
+            os.utime(p, (old, old))
+        fresh = sorted(root.iterdir())
+        n = engines.prune_runs(ctx.env)
+        left = sorted(p.name for p in root.iterdir())
+        check("정리: 14일 지난 판정 폴더만 지운다 (이름 모양이 다른 폴더 · 최근 폴더는 남긴다)", n >= 1 and not stale.exists() and other.exists()
+              and len(left) == len(fresh) - 1, (n, left))
+        check("남길 날 수: 못 읽는 값은 14 · 0이면 지난 것 전부",
+              engines.keep_days({engines.KEEP_ENV: "x"}) == 14 and engines.keep_days({engines.KEEP_ENV: "0"}) == 0 and engines.keep_days({}) == 14)
+        r.attach_log(ctx, "revisit", "m")   # 흐름 시작에 정리가 돈다 — 0일이면 이름 맞는 지난 폴더가 다 지워진다
+        ctx.env[engines.KEEP_ENV] = "0"
+        r.attach_log(ctx, "revisit", "m")
+        check("흐름 시작(attach_log)에 정리 · 0일이면 이름 맞는 폴더는 모두 지움, 남의 폴더는 그대로",
+              sorted(p.name for p in root.iterdir()) == ["not-ours"], sorted(p.name for p in root.iterdir()))
 
 
 MARK = "SECRET-MARKER-262"
