@@ -50,6 +50,9 @@ github:
     surge_ratio: 3            # 지난 7일 ≥ 앞 4주 주평균 × 3
     surge_min_week: 300       #   그리고 지난 7일 ≥ 300
     steady_min_30d: 3000      # 또는 지난 30일 ≥ 3,000 (꾸준히 큰 것 — first-seen이 다음 주부터 new:false)
+    # 지난주 얼린 보고서의 스타 수와 비교해 (이번 − 지난주) < surge_min_week이면 history를 안 부른다 (HYO-267).
+    # 알려진 손실: 30일 ≥ 3,000인데 지난 7일 < 300인 「꾸준함」은 놓친다. 지난주 기록이 없거나 처음 본 repo는 그대로 조회. false = 전부 조회
+    prefilter_by_delta: true
   # 의존성 → GitHub repo. PyPI의 project_urls로 못 찾는 것만 적는다
   dependency_repos:
     vllm: vllm-project/vllm
