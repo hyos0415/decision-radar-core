@@ -218,7 +218,9 @@ def cmd_classify(a):
 
 # 주간 예약이 쓰는 고정 등급 파일 (HYO-122 PR 3) — 주마다 새로 만들지 않고 이어 쓴다(사람 overrides가 남게). 수집 스냅숏 repo(private,
 # 매주 push)에 둔다: 기계가 쓰는 상태이고 기기를 옮겨도 따라온다. RADAR_TIERS로 바꿀 수 있다
-WEEKLY_MODEL = "claude-sonnet-5-5"     # 재분류 모델 (사용자 2026-10-15: API · Sonnet 5.5)
+# 재분류 모델 — 처음엔 API Sonnet 5.5(사용자 2026-10-15). 관문과 같이 구독 CLI로 옮기기로 한 것(사용자 2026-11-11)을 2026-12-01에 적용 —
+# 모델 · 프롬프트는 그대로, 엔진만 `claude -p` (HYO-266: W49 API 키 401로 8개 모두 실패)
+WEEKLY_MODEL = "claude-cli/claude-sonnet-5-5"
 CLI_ENGINES = ("claude-cli/", "codex-cli/")
 GATE_BATCH = 10    # 구독 CLI 관문은 소식 10개를 한 세션에 (확정 시트 precondition-hyo169 §7 · importance-policy §8 변경 2026-11-11 밤 — Pro 한도)
 STACK_EXTRA = Path(__file__).resolve().parent / "stack-extra.json"
