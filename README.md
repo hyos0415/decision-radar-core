@@ -4,13 +4,9 @@
 
 *Each week, Decision Radar picks out the library and model changes that actually touch my code, drafts decision records (ADRs) for them, and carries the ones a human accepts into isolated experiments. Docs are in Korean.*
 
-## 문제: 혼자서는 내 코드에 닿는 변화를 놓칩니다
-
-내가 쓰는 라이브러리와 모델은 매주 새 버전이 나옵니다. 레이더가 한 주에 모으는 소식은 2,300\~3,100건입니다. 그중 내 코드에 실제로 닿는 것은 스무\~서른 건뿐인데, 사람이 매주 그걸 골라낼 수는 없습니다.
-
-실제로 놓친 적이 있습니다. 데스크톱 앱이 쓰던 Electron 39는 5월 5일 마지막 릴리스 뒤로 보안 수정이 끊겼는데, 저는 반년 가까이 몰랐습니다. 그 사이 지원 중인 버전에는 릴리스가 120번 나왔고, 번호가 붙은 보안 취약점(CVE) 수정만 40건이었습니다.
-
 ## 하는 일
+
+내가 쓰는 라이브러리와 모델은 매주 새 버전이 나옵니다. 레이더가 한 주에 모으는 소식은 2,300\~3,100건이고, 그중 내 코드에 실제로 닿는 것은 스무\~서른 건뿐입니다. 레이더가 그걸 골라 결정 초안으로 올리고, 결정은 사람이 합니다.
 
 ```mermaid
 flowchart LR
@@ -27,16 +23,49 @@ flowchart LR
 - **detect**: 에이전트가 남은 소식을 우리 스택의 의존성 표와 대 보고 결정 초안(ADR)을 씁니다. 영향 범위 · 근거 · 상태 같은 틀리면 안 되는 칸은 프롬프트가 아니라 코드(`radar.py` · `product/radar/`)가 맞춥니다.
 - **검토**: 초안은 데스크톱 앱 Inbox로 옵니다. 받아들이거나 기각하는 결정은 사람이 합니다. 레이더는 결정 기록의 상태를 바꾸지 않습니다.
 - **실험**: 받아들인 결정은 앱에서 「실험해 보기」로 바로 잽니다. 버전 올림은 대상 프로젝트의 격리된 사본에서 기존 검사를 앞뒤로 돌리고, 통과하면 PR 초안을 엽니다. 임베딩 교체는 검색 정답지로 지금 모델과 짝 비교합니다.
-- **revisit**: 보류하거나 기각한 결정에는 "이게 바뀌면 다시 본다"는 조건을 적어 둡니다. 레이더가 매주 그 조건을 확인합니다.
+- **revisit**: 보류하거나 기각한 결정에는 "이게 바뀌면 다시 본다"는 조건을 적어 둡니다. 레이더가 매주 그 조건을 확인합니다. 큰 파일은 목차 → 찾기 → 줄 범위로, 긴 페이지는 나눠서 읽고, 실제로 읽은 부분만 근거로 인정합니다.
 
-## 성과
+## 실행하기
 
-자세한 숫자와 근거는 [`docs/outcome.md`](docs/outcome.md)에 있습니다.
+이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다. Python 3.12, Node 22.
 
-- **지원 종료를 찾아 Electron을 39에서 45로 올렸습니다.** 레이더가 엉뚱한 버전의 지원 종료 공지를 올린 것을 따라가다 찾았습니다. 그 뒤 레이더가 우리 버전 숫자를 알고 판단하도록 고쳤습니다.
-- **레이더가 올린 버전 올림을 앱에서 실험하고 실제로 반영했습니다.** FastAPI 0.162.6이 첫 사례입니다. 레이더가 올린 Node 보안 릴리스 대응(Electron 45.4.1)은 그때 실험이 npm을 못 다뤄서 손으로 올렸고, 그 일을 계기로 npm 의존성도 앱에서 실험하게 만들었습니다.
-- **레이더가 올린 새 모델을 실제 평가셋으로 재고 바꾸지 않기로 했습니다.** Gemini 4 두 모델을 진료 도우미 앱의 추출 평가 88호출로 쟀습니다. 정확도는 가장 좋은 비교 기준과 같았지만 운영 모델보다 7배 느리고 3~4배 비쌌습니다.
-- **놓친 것도 기록합니다.** 예를 들어 Qwen3-Embedding은 레이더가 올리지 못했습니다. 따로 재 보니 지금 쓰는 BGE-M3보다 낫다고 할 수 없었고, 문서 인코딩은 2.6배 느렸습니다.
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r product/requirements.txt -r registry/requirements.txt
+
+python product/radar/run_eval.py --stub --synthetic        # 합성 케이스 5개 + 음성 대조 6개
+python .claude/skills/jhs-decisions/scripts/test_radar.py  # 안전 규칙층
+python desktop/backend/test_backend.py                     # 앱 백엔드 (스텁 · 임시 폴더)
+python pipeline/tests/test_tryout.py                       # 버전 올려 보기 + 변이 검사
+
+cd desktop && npm ci && npm run app:pack                   # 데스크톱 앱을 설치본으로 묶기 (스텁 모드, 예시 데이터)
+open "dist/mac-arm64/Decision Radar.app"                   # macOS Apple Silicon
+```
+
+스텁 통과는 배관이 맞게 이어졌다는 뜻일 뿐, 모델의 판단을 잰 것은 아닙니다.
+
+설치본은 이 레포의 백엔드를 띄웁니다. 묶을 때 레포 위치를 적어 두므로 레포를 옮기면 다시 묶습니다. 설치본 파일은 릴리스에 올리지 않습니다. 묶은 기기의 경로가 들어가고 서명이 ad-hoc이라 다른 기기에서는 돌지 않기 때문입니다. 화면을 고치면서 볼 때는 `npm run dev`를 씁니다. Windows 설치본(`dist\win-unpacked`)은 확인하지 않았습니다.
+
+### 실제 모델로 돌릴 때
+
+실행 엔진은 둘입니다.
+
+- **API 키**(`--engine api`): `.env`의 `ANTHROPIC_API_KEY`로 부릅니다. 다른 사람이 쓰거나 서비스로 돌릴 때는 이 경로를 씁니다.
+- **내 Claude Code 로그인**(`--engine claude-cli`): 내 기기에 설치하고 로그인한 공식 `claude` CLI를 `claude -p`로 부릅니다. 이 도구는 인증 정보를 읽거나 저장하지 않습니다. 로그인도 공식 CLI의 흐름(`claude auth login`)에 맡깁니다. 구독 사용은 [Anthropic의 약관과 사용 한도](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 그 한도는 개인의 일반적인 사용을 전제로 합니다.
+
+## 구조
+
+| 경로 | 내용 |
+|---|---|
+| `collector/` | 주간 수집 — 출처 설정 · 스냅숏 · 출처 건강 검사 |
+| `pipeline/` | 관문 · detect 입력 만들기 · 역할(자리) 질의 · 관심사 질의 · 버전 올려 보기(`tryout.py`) · 실험 실행기(`experiment.py`) |
+| `product/radar/` | 에이전트 코어 — detect · revisit · capture 흐름, 직접 쓴 에이전트 루프, 읽기 도구(MCP), 사람 승인 상태 |
+| `.claude/skills/jhs-decisions/` | 처음 만든 스킬판(기준선, 얼림)과 `radar.py` — 제품도 부르는 안전 규칙층 |
+| `desktop/` | 데스크톱 앱 — Electron · React 화면과 FastAPI 백엔드 |
+| `arena/` | 검색 실험 하네스 — 질의 유형별로 검색 방식을 견주는 곳, 임베딩 비교(`compare_embed.py`) |
+| `registry/` | 데이터 등록부 — 기술 · 출처 · component · 결정에 이름 하나를 붙이는 RDF · SHACL |
+| `eval/` | 평가 러너 · 픽스처 · 합성 케이스 · 실험 기록 |
+| `docs/design/` · `docs/decisions/` | 설계 문서(등록 문서 포함) · 결정 경위 |
 
 ## 결정 기록 예시
 
@@ -73,49 +102,9 @@ revisit_when:
   | 비교 프로토콜 | 2026-09-29 17:34 | `git log --grep "사전 등록: 스킬"` | `47c9ad2` |
   | 관문 정답지 W41 (측정 전 얼림) | 2026-10-06 17:43 | `git log --grep "레인 A 정답지 W41"` | `7f1eef5` |
 
-## 구조
-
-| 경로 | 내용 |
-|---|---|
-| `collector/` | 주간 수집 — 출처 설정 · 스냅숏 · 출처 건강 검사 |
-| `pipeline/` | 관문 · detect 입력 만들기 · 역할(자리) 질의 · 관심사 질의 · 버전 올려 보기(`tryout.py`) · 실험 실행기(`experiment.py`) |
-| `product/radar/` | 에이전트 코어 — detect · revisit · capture 흐름, 직접 쓴 에이전트 루프, 읽기 도구(MCP), 사람 승인 상태 |
-| `.claude/skills/jhs-decisions/` | 처음 만든 스킬판(기준선, 얼림)과 `radar.py` — 제품도 부르는 안전 규칙층 |
-| `desktop/` | 데스크톱 앱 — Electron · React 화면과 FastAPI 백엔드 |
-| `arena/` | 검색 실험 하네스 — 질의 유형별로 검색 방식을 견주는 곳, 임베딩 비교(`compare_embed.py`) |
-| `registry/` | 데이터 등록부 — 기술 · 출처 · component · 결정에 이름 하나를 붙이는 RDF · SHACL |
-| `eval/` | 평가 러너 · 픽스처 · 합성 케이스 · 실험 기록 |
-| `docs/design/` · `docs/decisions/` | 설계 문서(등록 문서 포함) · 결정 경위 |
-
-## 키 없이 돌려 보기
-
-API 키 · 실제 모델 없이 도는 것만 모았습니다. Python 3.12, Node 22.
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt -r product/requirements.txt -r registry/requirements.txt
-
-python product/radar/run_eval.py --stub --synthetic        # 합성 케이스 5개 + 음성 대조 6개
-python .claude/skills/jhs-decisions/scripts/test_radar.py  # 안전 규칙층
-python desktop/backend/test_backend.py                     # 앱 백엔드 (스텁 · 임시 폴더)
-python pipeline/tests/test_tryout.py                       # 버전 올려 보기 + 변이 검사
-
-cd desktop && npm ci && npm run app:pack                   # 데스크톱 앱을 설치본으로 묶기 (스텁 모드, 예시 데이터)
-open "dist/mac-arm64/Decision Radar.app"                   # macOS Apple Silicon
-```
-
-스텁 통과는 배관이 맞게 이어졌다는 뜻일 뿐, 모델의 판단을 잰 것은 아닙니다.
-
-설치본은 이 레포의 백엔드를 띄웁니다. 묶을 때 레포 위치를 적어 두므로 레포를 옮기면 다시 묶습니다. 설치본 파일은 릴리스에 올리지 않습니다. 묶은 기기의 경로가 들어가고 서명이 ad-hoc이라 다른 기기에서는 돌지 않기 때문입니다. 화면을 고치면서 볼 때는 `npm run dev`를 씁니다. Windows 설치본(`dist\win-unpacked`)은 확인하지 않았습니다.
-
-### 실제 모델로 돌릴 때
-
-실행 엔진은 둘입니다.
-
-- **API 키**(`--engine api`): `.env`의 `ANTHROPIC_API_KEY`로 부릅니다. 다른 사람이 쓰거나 서비스로 돌릴 때는 이 경로를 씁니다.
-- **내 Claude Code 로그인**(`--engine claude-cli`): 내 기기에 설치하고 로그인한 공식 `claude` CLI를 `claude -p`로 부릅니다. 이 도구는 인증 정보를 읽거나 저장하지 않습니다. 로그인도 공식 CLI의 흐름(`claude auth login`)에 맡깁니다. 구독 사용은 [Anthropic의 약관과 사용 한도](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 그 한도는 개인의 일반적인 사용을 전제로 합니다.
-
 ## 측정 결과
+
+자세한 숫자와 근거는 [`docs/outcome.md`](docs/outcome.md)에 있습니다.
 
 | 무엇 | 문서 |
 |---|---|
