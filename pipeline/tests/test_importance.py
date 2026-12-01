@@ -2388,7 +2388,7 @@ def test_weekly_tiers_plan_and_push_only_the_tier_file():
         finally:
             os.environ.pop("RADAR_TIERS") if old is None else os.environ.__setitem__("RADAR_TIERS", old)
         rep = json.loads((d / "rep.json").read_text(encoding="utf-8"))
-        assert rc == 0 and rep["model"] == "claude-sonnet-5-5" and rep["to_classify"] == rep["technologies"] and not tiers_path.exists(), out
+        assert rc == 0 and rep["model"] == "claude-cli/claude-sonnet-5-5" and rep["to_classify"] == rep["technologies"] and not tiers_path.exists(), out
         assert rep["technologies"] > 5                                                              # stack-extra(모델 id·서비스)도 함께
         assert cli_mod.push_tiers(d / "nogit" / "tiers.json", "m") == "push 안 함: git 사본이 아니다"
         cli_mod.classify(tiers_path, "stub", targets=t)
