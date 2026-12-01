@@ -196,8 +196,84 @@ def test_github_star_surge_channel():
     assert sum("/stargazers/history" in c for c in f.calls) == 2           # 중복 후보는 한 번만 조회
     assert f.gaps[:2] == [2.1, 2.1] and f.gaps[2:] == [0.8, 0.8], f.gaps    # 검색은 검색 간격, history는 core 간격
     assert f.min_interval["api.github.com"] == 2.1                          # 끝나면 되돌린다
-    assert rep["star_surge"] == {"candidates": 2, "kept": 1, "history_failed": 1, "surge": 1}, rep
+    sr = rep["star_surge"]
+    assert {k: sr[k] for k in ("candidates", "kept", "history_failed", "surge", "skipped_by_delta", "delta_base_week")} == \
+        {"candidates": 2, "kept": 1, "history_failed": 1, "surge": 1, "skipped_by_delta": 0, "delta_base_week": None}, rep
+    assert sr["counts"] == {"mvanhorn/last30days-skill": 73749, "o/quiet": 73749}, sr     # 후보 전부의 스타 수 저장 (소문자 키)
     assert rep["failed"][0]["repo"] == "o/quiet"
+
+
+def _prefilter_fixture():
+    def mk(name, stars):
+        return {"full_name": name, "html_url": f"https://github.com/{name}", "created_at": "2026-01-23T20:37:37Z",
+                "description": "d", "stargazers_count": stars, "forks_count": 1, "homepage": None, "language": "Python",
+                "topics": [], "license": None}
+    repos = [mk("o/slow", 10100), mk("o/hot", 10400), mk("o/new", 9000), mk("O/Edge", 10300)]
+
+    class F:
+        def __init__(self):
+            self.min_interval = {"api.github.com": 2.1}
+            self.hist = []
+        def get_json(self, url, headers=None):
+            if "/search/" in url:
+                return {"items": repos if "agent-skills" in url else []}
+            self.hist.append(url.split("/repos/")[1].split("/stargazers")[0])
+            return L30_HISTORY
+    return F()
+
+
+def test_github_star_surge_prefilter_by_delta():
+    f = _prefilter_fixture()
+    rep = {"requests": 0, "failed": []}
+    # 지난주 저장값: slow +100(건너뜀) · hot +400(조회) · Edge +300 = 경계(조회) · new는 없음(조회)
+    prev = {"week": "2026-W48", "counts": {"o/slow": 10000, "o/hot": 10000, "o/edge": 10000}}
+    items = github.star_surge(SURGE_CFG, f, NOW_1124, rep, {}, prev)
+    assert f.hist == ["o/hot", "o/new", "O/Edge"], f.hist
+    assert len(items) == 3
+    sr = rep["star_surge"]
+    assert sr["skipped_by_delta"] == 1 and sr["delta_base_week"] == "2026-W48" and sr["candidates"] == 4, sr
+    assert rep["requests"] == 2 + 3, rep                       # 검색 topic 2번 + history 3번 (건너뛴 것은 요청 안 셈)
+    assert sr["counts"]["o/slow"] == 10100 and len(sr["counts"]) == 4
+
+
+def test_github_star_surge_no_prev_fetches_all():
+    for prev in (None, {"week": None, "counts": {}}):
+        f = _prefilter_fixture()
+        rep = {"requests": 0, "failed": []}
+        github.star_surge(SURGE_CFG, f, NOW_1124, rep, {}, prev)
+        assert len(f.hist) == 4 and rep["star_surge"]["skipped_by_delta"] == 0, f.hist
+
+
+def test_github_load_prev_counts_and_collect():
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td) / "snaps"
+        assert github.load_prev_counts(repo)[2] == "snapshot_repo_missing"
+        repo.mkdir()
+        assert github.load_prev_counts(repo)[2] == "no_frozen_week"
+
+        def put(week, name, started, counts):
+            d = repo / week / "runs"
+            d.mkdir(parents=True, exist_ok=True)
+            run = {"started": started, "sources": {"github": {"star_surge": {"counts": counts}}}}
+            (d / f"{name}.json").write_text(json.dumps(run), encoding="utf-8")
+        (repo / "2026-W47" / "runs").mkdir(parents=True)
+        (repo / "2026-W47" / "runs" / "broken.json").write_text("{not json", encoding="utf-8")
+        assert github.load_prev_counts(repo)[2] == "no_prev_counts"
+        put("2026-W47", "a-weekly", "2026-11-17T22:00:00Z", {"o/old": 1})
+        put("2026-W48", "b-weekly", "2026-11-24T22:00:00Z", {"o/slow": 10000})
+        put("2026-W48", "c-aws", "2026-11-25T22:00:00Z", {})          # 빈 counts는 건너뛴다
+        assert github.load_prev_counts(repo) == ({"o/slow": 10000}, "2026-W48", None)
+        # collect: 켜져 있으면 지난주 값으로 거르고, 꺼 두거나 못 읽으면 전부 조회한다
+        cases = ((None, repo, 3, "on"), ({"prefilter_by_delta": False}, repo, 4, "off:disabled"),
+                 (None, Path(td) / "none", 4, "off:snapshot_repo_missing"))
+        for sc, snap, base, mode in cases:
+            f = _prefilter_fixture()
+            cfg = {"new_repos": {"created_within_days": 7, "min_stars": 100},
+                   "slow_growers": {"created_from_days": 30, "created_to_days": 7, "min_stars": 500},
+                   "star_surge": {**SURGE_CFG, "topics": ["agent-skills"], **(sc or {})}}
+            _, rep = github.collect(cfg, f, NOW_1124, snapshot_repo=snap)
+            assert len(f.hist) == base and rep["star_surge"]["delta_prefilter"] == mode, (f.hist, rep["star_surge"])
 
 
 def test_github_resolve_override_before_pypi():

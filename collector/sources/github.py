@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 import urllib.parse
+from pathlib import Path
 
 from .. import feeds, stack
 from ..item import Item, extract_links
@@ -110,7 +111,39 @@ def surge_kind(stats, cfg):
     return None
 
 
-def star_surge(cfg, fetcher, now, report, headers):
+def snapshot_repo_path(env=None):
+    """radar-snapshots 위치 — weekly.py와 같다 (RADAR_SNAPSHOT_REPO 또는 형제 폴더)."""
+    env = os.environ if env is None else env
+    return Path(env.get("RADAR_SNAPSHOT_REPO") or Path(__file__).resolve().parents[2].parent / "radar-snapshots")
+
+
+def load_prev_counts(repo):
+    """직전에 얼린 주차의 run.json에서 지난 스타 수 → ({full_name(소문자): stargazers_count} | None, 주차 | None, 이유).
+    얼린 주 폴더의 `runs/*.json`(수집 보고서 사본, snapshot.write가 얼린다) 중 star_surge.counts가 있는 가장 최근 것.
+    못 찾거나 읽을 수 없으면 (None, None, 이유) — 부르는 쪽이 전부 조회로 돌아간다."""
+    repo = Path(repo)
+    try:
+        weeks = sorted(p.name for p in repo.iterdir() if p.is_dir() and re.match(r"^\d{4}-W\d{2}$", p.name))
+    except OSError:
+        return None, None, "snapshot_repo_missing"
+    for week in reversed(weeks):
+        best = None
+        for f in sorted((repo / week / "runs").glob("*.json")):
+            try:
+                run = json.loads(f.read_text(encoding="utf-8"))
+                counts = run["sources"]["github"]["star_surge"]["counts"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if isinstance(counts, dict) and counts and (best is None or run.get("started", "") > best[0]):
+                best = (run.get("started", ""), counts)
+        if best:
+            return best[1], week, None
+    return None, None, "no_prev_counts" if weeks else "no_frozen_week"
+
+
+def star_surge(cfg, fetcher, now, report, headers, prev=None):
+    """prev = {"counts": {full_name(소문자): 지난주 stargazers_count}, "week": 주차} | None.
+    이번 − 지난주 저장값이 surge_min_week 미만이면 history를 부르지 않는다 (HYO-267). 저장값이 없는 repo는 부른다."""
     cands = {}
     for topic in cfg.get("topics") or []:
         url = f"{API}/search/repositories?" + urllib.parse.urlencode(
@@ -123,12 +156,18 @@ def star_surge(cfg, fetcher, now, report, headers):
             continue
         for r in d.get("items", []):
             cands.setdefault(r["full_name"].lower(), r)
+    prev_counts = (prev or {}).get("counts") or {}
+    floor = cfg["surge_min_week"]
     host = "api.github.com"
     search_gap = fetcher.min_interval.get(host)
     fetcher.min_interval[host] = cfg.get("history_interval_s", 0.8)
-    kept, failed = [], 0
+    kept, failed, skipped = [], 0, 0
     try:
-        for r in cands.values():
+        for key, r in cands.items():
+            before = prev_counts.get(key)
+            if before is not None and r.get("stargazers_count") is not None and r["stargazers_count"] - before < floor:
+                skipped += 1
+                continue
             report["requests"] += 1
             try:
                 hist = fetcher.get_json(f"{API}/repos/{r['full_name']}/stargazers/history?per_page=6", headers)
@@ -151,7 +190,10 @@ def star_surge(cfg, fetcher, now, report, headers):
         else:
             fetcher.min_interval[host] = search_gap
     report["star_surge"] = {"candidates": len(cands), "kept": len(kept), "history_failed": failed,
-                            "surge": sum(i.meta["surge"] == "surge" for i in kept)}
+                            "surge": sum(i.meta["surge"] == "surge" for i in kept),
+                            "skipped_by_delta": skipped, "delta_base_week": (prev or {}).get("week"),
+                            # 다음 주가 읽는다 — 후보 전부의 지금 스타 수 (얼린 runs/에 그대로 따라간다)
+                            "counts": {k: r["stargazers_count"] for k, r in cands.items() if r.get("stargazers_count") is not None}}
     return kept
 
 
@@ -371,7 +413,7 @@ def _ts(iso):
         return 0
 
 
-def collect(cfg, fetcher, now=None, claude_md_texts=None, target_roots=None, target_excludes=None):
+def collect(cfg, fetcher, now=None, claude_md_texts=None, target_roots=None, target_excludes=None, snapshot_repo=None):
     now = now or time.time()
     fetcher.min_interval.setdefault("api.github.com", cfg.get("min_interval_s", 2.1))
     fetcher.min_interval.setdefault("registry.npmjs.org", cfg.get("npm_min_interval_s", 0.5))
@@ -380,7 +422,15 @@ def collect(cfg, fetcher, now=None, claude_md_texts=None, target_roots=None, tar
     for channel, q in queries(cfg, now):
         items += search(cfg, fetcher, q, channel, report, headers)
     if cfg.get("star_surge"):
-        items += star_surge(cfg["star_surge"], fetcher, now, report, headers)
+        sc, prev, why = cfg["star_surge"], None, None
+        if sc.get("prefilter_by_delta", True):
+            counts, week, why = load_prev_counts(snapshot_repo or snapshot_repo_path())
+            prev = {"counts": counts, "week": week} if counts else None
+        else:
+            why = "disabled"
+        items += star_surge(sc, fetcher, now, report, headers, prev)
+        if "star_surge" in report:
+            report["star_surge"]["delta_prefilter"] = "on" if prev else f"off:{why}"
     if claude_md_texts or target_roots:
         # 하루 겹치게 받는다 — 같은 릴리스는 id가 같아 스냅숏 단계에서 합쳐진다
         window = cfg.get("release_window_days", 8)
