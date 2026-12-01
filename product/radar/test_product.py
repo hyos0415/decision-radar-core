@@ -512,5 +512,25 @@ with tempfile.TemporaryDirectory() as td:
     check("7 fresh_served_log: 빈 새 파일", os.path.exists(fresh) and os.path.getsize(fresh) == 0 and fresh != served)
     check("7 PAGE_BUDGET은 3 · revisit 도구 턴 상한은 그만큼 늘었다 (열기·검색 4 + 이어 읽기 3 + 여유 4)", PAGE_BUDGET == 3 and __import__("radar.revisit", fromlist=["x"]).REVISIT_MAX_TURNS == ops.REVISIT_MAX_TURNS + 3)
 
+    # 8 HYO-268 — detect 초안 단계는 가드판 도구 · 턴 상한은 이어 읽기만큼 늘었다 (W49 초안 2건이 턴 11 · 12 > 8로 버려졌다)
+    from radar.tools import detect_tools, guarded_fetch as gf, guarded_grep as gg, guarded_search as gs, snapshot_fetch as pf, snapshot_search as ps, corpus_grep as pg  # noqa: E402
+    from radar.detect_prompts import draft_prompt  # noqa: E402
+    detect_src = __import__("radar.detect", fromlist=["x"])
+    check("8 DETECT_MAX_TURNS = 8 + PAGE_BUDGET", detect_src.DETECT_MAX_TURNS == 8 + PAGE_BUDGET, detect_src.DETECT_MAX_TURNS)
+    for stage in ("draft", "repair"):
+        check(f"8 {stage} 도구 = 가드판 (열기·검색 · 이어 읽기 예산) — 가드 없는 판이 아니다", detect_tools(ctx_off, stage) == [gf, gs]
+              and not any(t in (pf, ps, pg) for t in detect_tools(ctx_on, stage)), [t.name for t in detect_tools(ctx_off, stage)])
+    check("8 코퍼스를 켜면 초안 단계 grep도 가드판", detect_tools(ctx_on, "draft") == [gf, gs, gg])
+    check("8 triage는 그대로 가드 없는 판 (snapshot_* · repo_grep)", detect_tools(ctx_off, "triage") == DETECT_TOOLS
+          and detect_tools(ctx_on, "triage") == DETECT_TOOLS + [pg])
+    news = {"title": "Foo v2", "url": "https://blog.example/foo-v2", "source": "blog.example"}
+    draft_user = draft_prompt("2026-12-01T09:00:00+09:00", {"technology": "foo"}, news, [])
+    model = Scripted([("snapshot_fetch", {"url": "https://blog.example/foo-v2"}), ("snapshot_fetch", {"url": "https://made.up/x"})],
+                     {"result": "undetermined", "reason": "시험", "observed_value": None, "evidence": []})
+    _, _, dconv = asyncio.run(radar_loop.arun(model, name="t", system="s", conv=Conversation.start(draft_user), schema=Verdict,
+                                              tools=detect_tools(ctx_off, "draft"), ctx=new_ctx(), max_turns=11))
+    dst = [jl(t).get("status") for _, t in dconv.results()]
+    check("8 초안 프롬프트의 소식 URL은 본 것으로 잡혀 열린다 · 지어낸 URL은 not_offered", dst[0] != "not_offered" and dst[1] == "not_offered", dst)
+
 print(f"\n{'FAILED ' + str(len(fails)) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)
