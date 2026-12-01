@@ -32,10 +32,12 @@ from .detect_prompts import (DRAFT_INSTRUCTIONS, REPAIR_INSTRUCTIONS, RESCUE_INS
                              rescue_prompt, triage_prompt)
 from .detect_schemas import DraftBody, Rescued, Triage
 from .engines import as_runner
-from .tools import detect_tools
+from .tools import PAGE_BUDGET, detect_tools
 
 STEPS = ("load", "triage", "draft", "write", "repair", "report")  # 단계 — status를 쓰는 단계 · 승인을 건너뛰는 단계가 끼면 test_product가 잡는다
-DETECT_MAX_TURNS = 8  # draft · repair — 소식 몇 건을 열어 보고 답 한 번이면 끝난다. 넘으면 루프로 보고 오류로 센다 (P3)
+# draft · repair 도구 턴 상한 (HYO-268) = 열기·검색 LOOKUP_BUDGET 4 + 이어 읽기 PAGE_BUDGET 3 + 거절 뒤 여유 1 = 8, 여기에 revisit처럼 이어 읽기 PAGE_BUDGET 3을 더해 11.
+# 예전 8은 이어 읽기(HYO-263) 전 값이다 — 소식 몇 건을 열어 보고 답 한 번이면 끝났다. 넘으면 루프로 보고 오류로 센다 (P3). 구독 CLI 엔진은 끝난 뒤 num_turns > 상한 + 2도 버린다
+DETECT_MAX_TURNS = 8 + PAGE_BUDGET
 TRIAGE_MAX_TURNS = 24  # triage는 소식 전체(주 20~40건)를 본다 — 8이면 열기·코드 찾기를 합쳐 8번뿐이라 찾아볼 여유가 없었다 (HYO-205, W47 세 번 모두 검색 0회)
 
 

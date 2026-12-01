@@ -229,9 +229,15 @@ CAPTURE_TOOLS = [guarded_fetch, match_adr, propose_adr]  # 대화에 인용된 1
 DETECT_TOOLS = [snapshot_fetch, snapshot_search, repo_grep]  # 읽기만. repo_grep = 우리 코드가 그것을 쓰는지 (HYO-205)
 
 
+DRAFT_TOOLS = [guarded_fetch, guarded_search]  # 초안 단계 — 열 수 있는 URL은 초안 프롬프트(소식 · 후보)와 도구 결과에 나온 것
+
+
 def detect_tools(ctx, stage="triage"):
     """코퍼스(RADAR_CORPUS)가 켜져 있으면 grep을 더 준다 (DCI, HYO-201) — 꺼져 있으면 예전 그대로.
     repo_grep은 거르기(triage · rescue)에만 준다 — 초안 단계(draft · repair)는 거르기가 찾아본 결과(code_search)를 받는다.
     W47에서 초안 에이전트가 초안마다 같은 것을 다시 찾아 초안 단계 도구가 9~10회 → 22~36회였다 (HYO-205)."""
-    base = DETECT_TOOLS if stage == "triage" else [t for t in DETECT_TOOLS if t is not repo_grep]
-    return base + [corpus_grep] if ctx.env.get("RADAR_CORPUS") else base
+    if stage == "triage":
+        return DETECT_TOOLS + [corpus_grep] if ctx.env.get("RADAR_CORPUS") else DETECT_TOOLS
+    # 초안 단계(draft · repair)는 가드판 — 열기·검색 LOOKUP_BUDGET회 · 이어 읽기 PAGE_BUDGET회 · 본 URL만 (HYO-268).
+    # HYO-263이 이어 읽기(offset · find)를 붙인 뒤 W49에서 초안 2건이 턴 상한(8)을 넘어 버려졌다. 거르기 쪽은 소식 전체를 봐서 그대로 둔다
+    return DRAFT_TOOLS + [guarded_grep] if ctx.env.get("RADAR_CORPUS") else DRAFT_TOOLS
