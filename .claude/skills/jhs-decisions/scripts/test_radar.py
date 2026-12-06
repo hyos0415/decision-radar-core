@@ -151,6 +151,41 @@ def _(t):
     assert any(o["rule"] == "R2" for o in d["overrides"])
 
 
+@case("R19 결정 날짜 전 변화로 met → not_met, 알림 0 (HYO-283: ADR 0002 c1, 2025-11-19 공지)")
+def _(t):
+    p = os.path.join(t, "adr", "0002-guardrails-injection.md")
+    s = open(p, encoding="utf-8").read()
+    open(p, "w", encoding="utf-8").write(s.replace("---\nstatus: rejected\n", "---\nstatus: rejected\ndate: 2026-09-28\n", 1))
+    lst = {x["id"]: x for x in run("list", os.path.join(t, "adr"))}
+    assert lst["0002"]["date"] == "2026-09-28" and lst["0001"]["date"] is None, (lst["0002"]["date"], lst["0001"]["date"])
+
+    def met(adr, cid, url, day):
+        r = results({(adr, cid): ("met", [(url, "official_doc")], None)})
+        if day is not None:
+            next(x for x in r if x["adr"] == adr and x["condition_id"] == cid)["change_date"] = day
+        return r
+    lang = "docs.cloudvendor.example/guardrails/languages"
+    d = decide(t, met("0002", "c1", lang, "2025-11-19"))
+    assert result_of(d, "0002/c1")["result"] == "not_met" and d["alerts"] == [], d["alerts"]
+    assert result_of(d, "0002/c1")["evidence_urls"] == [lang]  # 무엇을 보고 not_met인지 남는다
+    assert any(o["rule"] == "R19" and o["change_date"] == "2025-11-19" and o["decided"] == "2026-09-28" for o in d["overrides"])
+    # 결정 뒤 · 같은 날 · 날짜 없음(스킬 · 예전 판정) · 시각이 붙은 날짜 → met 그대로
+    for day in ("2026-10-01", "2026-09-28", None, "2026-11-02T10:00:00Z"):
+        d = decide(t, met("0002", "c1", lang, day))
+        assert result_of(d, "0002/c1")["result"] == "met" and alerts(d) == ["0002/c1"], day
+    # 못 읽는 날짜는 규칙을 걸지 않는다
+    d = decide(t, met("0002", "c1", lang, "last year"))
+    assert result_of(d, "0002/c1")["result"] == "met"
+    # 결정 날짜가 없는 ADR(0001)은 그대로
+    d = decide(t, met("0001", "c1", "jev.example/releases", "2020-01-01"))
+    assert result_of(d, "0001/c1")["result"] == "met" and not any(o["rule"] == "R19" for o in d["overrides"])
+    # 날짜를 YAML 문자열로 적은 ADR도 같다
+    s = open(p, encoding="utf-8").read().replace("date: 2026-09-28\n", "date: '2026-09-28'\n", 1)
+    open(p, "w", encoding="utf-8").write(s)
+    d = decide(t, met("0002", "c1", lang, "2025-11-19"))
+    assert result_of(d, "0002/c1")["result"] == "not_met"
+
+
 @case("JHS-025 numeric인데 observed_value 없음 → undetermined (대체 지표 금지)")
 def _(t):
     d = decide(t, results({("0001", "c2"): ("met", [("repo:finance-verifier/eval/results/jev-latest.json", "repo")], None)}))

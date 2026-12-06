@@ -259,6 +259,8 @@ def verdict_row(adr, cond, v):
            "evidence": [e.model_dump() for e in v.evidence]}
     if v.observed_value is not None:
         row["observed_value"] = v.observed_value
+    if getattr(v, "change_date", None):
+        row["change_date"] = v.change_date
     return row
 
 
