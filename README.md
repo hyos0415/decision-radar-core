@@ -57,7 +57,7 @@ curl http://127.0.0.1:8765/health
 
 ### 실제 모델로 돌릴 때
 
-실행 엔진은 둘입니다. 아래 `--engine`은 `product/radar/run_eval.py --model anthropic` 같은 터미널 명령에 주는 옵션이고, 데스크톱 앱 실사용 모드(「처음 설정」 5)는 같은 선택을 환경 변수 `RADAR_APP_ENGINE`(`claude-cli` 또는 `api`, 기본 `claude-cli`)으로 합니다.
+실행 엔진은 둘입니다. 아래 `--engine`은 `product/radar/run_eval.py --model anthropic` 같은 터미널 명령에 주는 옵션이고, 데스크톱 앱 실사용 모드(「처음 설정」 5)는 같은 선택을 환경 변수 `RADAR_APP_ENGINE`(`claude-cli` 또는 `api`, 기본 `claude-cli`)으로 합니다. 앱은 여기에 더해 Codex(`codex-cli`)로도 돌 수 있습니다(아래 「처음 설정」의 「Codex로 쓰려면」).
 
 - **API 키**(`--engine api`): `.env`의 `ANTHROPIC_API_KEY`로 부릅니다. 다른 사람이 쓰거나 서비스로 돌릴 때는 이 경로를 씁니다.
 - **내 Claude Code 로그인**(`--engine claude-cli`): 내 기기에 설치하고 로그인한 공식 `claude` CLI를 `claude -p`로 부릅니다. 이 도구는 인증 정보를 읽거나 저장하지 않습니다. 로그인도 공식 CLI의 흐름(`claude auth login`)에 맡깁니다. 구독 사용은 [Anthropic의 약관과 사용 한도](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 그 한도는 개인의 일반적인 사용을 전제로 합니다.
