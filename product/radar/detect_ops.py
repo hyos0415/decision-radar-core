@@ -421,7 +421,7 @@ def check_unused(c, excluded):
     return out
 
 
-def detect_report(c, now, *, skipped, dropped, excluded, written, failed, security=None, notes=None):
+def detect_report(c, now, *, skipped, dropped, excluded, written, failed, security=None, notes=None, stage_failed=None):
     """run_report (references/schema.md). pr.needed는 이번 실행에서 초안을 쓴 것이 1개 이상일 때 (detect).
 
     report의 candidates는 **초안을 쓴 후보**다 — 거른 뒤 남아 초안이 된 것. skipped_existing·dropped·excluded는 따로 둔다.
@@ -446,6 +446,9 @@ def detect_report(c, now, *, skipped, dropped, excluded, written, failed, securi
                    "greps": len(grep_log(c))},
         # 관문이 security로 남긴 소식이 어떻게 됐나 (HYO-205) — rescued: 「안 쓴다」며 버린 것을 코드가 후보로 되돌림 · excluded: 다른 이유로 버림(사람이 본다)
         **({"security": security} if security else {}),
+        # 거르기(triage) · 되살리기(rescue)가 모델 오류로 끝나 판정하지 못한 소식 (HYO-281) — source_urls는 그 단계가 봐야 했던 소식.
+        # excluded에도 남아 있다(되살리기 실패 = 거르기가 버린 채) — 「버렸다」가 아니라 「판정 못 함」이다. 앱이 이 소식만 다시 돈다
+        **({"stage_failed": stage_failed} if stage_failed else {}),
         # 거르기의 답을 코드가 맞춘 것 (HYO-206) — folded: 같은 내용이라 다른 후보의 근거에 붙인 소식 · missing: 거르기가 답을 빠뜨려 다시 물은 소식 ·
         # unanswered: 다시 물어도 답이 없던 소식(사람이 본다) · renamed: 관문 이름으로 고친 technology ·
         # slot_affected: 자리 설정의 component로 고친 후보 (HYO-219) · r16: affected를 CLAUDE.md 매핑대로 고친 후보 (before → after, HYO-246) ·

@@ -217,6 +217,17 @@ def _(t):
     assert any(o.get("why") == "결과 누락" for o in d["overrides"])
 
 
+@case("--only: 확인 범위 밖 조건은 채우지 않는다 · 범위 안에서 결과가 안 온 조건은 채운다 (HYO-281 — 모델 오류 조건만 다시 판정)")
+def _(t):
+    rp = os.path.join(t, "results.json")
+    json.dump([r for r in results() if (r["adr"], r["condition_id"]) == ("0004", "c1")], open(rp, "w", encoding="utf-8"))
+    d = run("decide", os.path.join(t, "adr"), rp, "--now", NOW, "--only", "0004:c1,0002:c2")
+    got = sorted(f"{r['adr']}/{r['condition_id']}" for r in d["results"])
+    assert got == ["0002/c2", "0004/c1"], got
+    assert result_of(d, "0002/c2")["reason"] == "not checked"
+    assert sorted(d["updates"]) == sorted({"0002", "0004"} & set(d["updates"])) and "0001" not in d["updates"], d["updates"]
+
+
 @case("INV-2 스냅숏 모드: 제공 안 된 URL 근거 → 제거 후 R2로 강등")
 def _(t):
     log = os.path.join(t, "served.log")

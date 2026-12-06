@@ -269,8 +269,18 @@ def error_row(adr, cond, e):
     return {**head, "result": "undetermined", "reason": f"model_error: {type(e).__name__}", "evidence": []}, err
 
 
-def decide(c, rows, now):
-    return radar(c, "decide", c.adr_dir, "-", "--now", now, "--apply", stdin=json.dumps(rows, ensure_ascii=False))
+def decide(c, rows, now, apply=True, only=None):
+    """radar.py decide. apply=False면 결정만 내고 ADR에 쓰지 않는다 — 부르는 쪽이 알림을 먼저 남긴 뒤 `apply`로 쓴다 (write-ahead, HYO-281).
+    only = 이번 실행의 확인 범위 [(adr, 조건)] — 결과 없는 조건 채우기(R1)를 그 안에서만 (모델 오류 조건만 다시 판정)."""
+    args = ["decide", c.adr_dir, "-", "--now", now] + (["--apply"] if apply else [])
+    if only is not None:
+        args += ["--only", ",".join(f"{a}:{k}" for a, k in only)]
+    return radar(c, *args, stdin=json.dumps(rows, ensure_ascii=False))
+
+
+def apply(c, d):
+    """decide(apply=False)가 낸 결정의 updates만 ADR에 쓴다 → 쓴 파일 목록 (radar.py apply — R8)."""
+    return radar(c, "apply", c.adr_dir, "-", stdin=json.dumps(d, ensure_ascii=False))["files_written"]
 
 
 def revisit_report(c, d, now):

@@ -7,11 +7,42 @@ import type { StatusKey } from '@renderer/lib/status'
 import { PageHeader, StatusIcon } from './Status'
 import { COPY } from '../../../copy'
 
-// tags only where they tell something: scheduled runs, and demo-mode runs (stub is the default)
-function runTags(r: Pick<RunResult, 'trigger' | 'mode'>): string[] {
+// claude-sonnet-5-5 → Sonnet 5.5 · codex/default → 기본 모델 · codex/<m> → <m>
+function modelLabel(model: string): string {
+  return model
+    .split(',')
+    .map((raw) => {
+      const m = raw.trim()
+      if (m.startsWith('codex/')) return m === 'codex/default' ? COPY.runs.codexDefault : m.slice(6)
+      const c = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(m)
+      return c ? `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}.${c[3]}` : m
+    })
+    .join(', ')
+}
+
+// "Codex · 기본 모델 · 세션 2" (HYO-280). Stub runs and records from before the engine field: none.
+function engineLabel(r: RunResult): string | null {
+  if (!r.engine) return null
+  const parts = [COPY.runs.engine[r.engine]]
+  const u = r.usage
+  if (u?.model) parts.push(modelLabel(u.model))
+  if (u && u.model_calls > 0)
+    parts.push(
+      r.engine === 'api' ? COPY.runs.calls(u.model_calls) : COPY.runs.sessions(u.model_calls)
+    )
+  return parts.join(' · ')
+}
+
+// tags only where they tell something: scheduled · retry runs, runs that did not use their slot,
+// demo-mode runs (stub is the default), and the engine the run used
+function runTags(r: RunResult): string[] {
   const tags: string[] = []
   if (r.trigger === 'schedule') tags.push(COPY.term.scheduled)
+  if (r.trigger === 'retry') tags.push(COPY.runs.retry)
+  if (r.hold) tags.push(COPY.runs.hold[r.hold])
   if (r.mode === 'demo') tags.push(COPY.term.demo)
+  const e = engineLabel(r)
+  if (e) tags.push(e)
   return tags
 }
 
@@ -21,7 +52,8 @@ function hasDetail(r: RunResult): boolean {
 }
 
 function runSummary(r: RunResult): string {
-  if (!r.ok) return r.error ?? COPY.runs.failed
+  // a held run's last summary line says why and what to do (log in · run by hand) — clearer than the error code
+  if (!r.ok) return (r.hold && r.summary[r.summary.length - 1]) || r.error || COPY.runs.failed
   return r.summary.join(' · ') || '—'
 }
 

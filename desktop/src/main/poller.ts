@@ -8,7 +8,7 @@ import { COPY } from '../copy'
 
 type InboxKind = 'capture' | 'detect' | 'pending' | 'revisit' | 'check'
 type InboxItem = { id: string; kind: InboxKind; title: string }
-type RunResult = { id: string }
+type RunResult = { id: string; flow: string; notify?: string | null }
 
 type PollerDeps = {
   onClick: (t: NavTarget) => void // show + focus main window and route it
@@ -123,6 +123,18 @@ function notify(title: string, items: InboxItem[]): void {
   n.show()
 }
 
+// A scheduled or retry run the user did not start (HYO-281): blocked by the engine check,
+// missed while the app was off, failed, or drafts still failing after the last retry.
+// The backend writes the line (RunResult.notify) once per slot/input; clicking opens the run history.
+function notifyRun(r: RunResult): void {
+  if (!Notification.isSupported() || !deps || !r.notify) return
+  const n = new Notification({ title: COPY.tray.runNoticeTitle(r.flow), body: r.notify })
+  live.add(n)
+  n.on('click', () => deps?.onClick({ view: 'runs', id: r.id }))
+  n.on('close', () => live.delete(n))
+  n.show()
+}
+
 // One notification per new item. Past the limit the rest share one 「외 N건」 instead of being dropped.
 function notifyNew(items: InboxItem[]): void {
   const shown = items.length > MAX_NOTIFY_PER_POLL ? items.slice(0, MAX_NOTIFY_PER_POLL - 1) : items
@@ -140,8 +152,9 @@ export async function pollNow(): Promise<void> {
     const runs = await getJson<{ items: RunResult[] }>('/runs')
     let changed = false
 
-    // Notifications come only from the Inbox (HYO-111): detect drafts and revisit alerts are
-    // Inbox items too, so a new run only refreshes the window.
+    // Notifications come from the Inbox (HYO-111): detect drafts and revisit alerts are Inbox
+    // items too. A new run only refreshes the window, unless the backend left a notice line on
+    // it (RunResult.notify — scheduled/retry runs that need the user, HYO-281).
     if (inbox) {
       deps.onPending(inbox.items.length)
       const fresh = inbox.items.filter((it) => !knownInbox.has(it.id))
@@ -154,6 +167,7 @@ export async function pollNow(): Promise<void> {
         if (knownRuns.has(r.id)) continue
         knownRuns.add(r.id)
         changed = true
+        if (baseline && r.notify) notifyRun(r)
       }
     }
     if (inbox && runs) baseline = true // the first complete poll is only a baseline
