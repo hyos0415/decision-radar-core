@@ -302,6 +302,17 @@ async def main():
             if nm.startswith("시간"):
                 check("시간 초과는 제한 시간 안에 끊긴다", time.time() - t0 < 15, time.time() - t0)
 
+        # 로그아웃 상태의 claude -p는 JSON이 아니라 「Not logged in」 글자만 내고 exit 1 (HYO-278) — 원문이 EngineError에 남아야 앱이 로그인 안내로 바꾼다
+        script(td, "f", {"stdout": "Not logged in \u00b7 Please run /login"})
+        rr = engines.ClaudeCliRunner(bin=FAKE, timeout=60)
+        try:
+            await rr.run(name="x", system="s", user="u", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+            check("로그아웃 CLI 글자 → EngineError", False, "예외 없음")
+        except engines.EngineError as e:
+            check("로그아웃 CLI 글자 → EngineError에 원문이 남고 로그인 실패로 가려진다", "Not logged in" in str(e) and engines.is_login_error(str(e)), e)
+        check("로그인 판별: 다른 실패는 로그인 문제로 보지 않는다", not any(engines.is_login_error(x) for x in [
+            "engine_error: 턴 20 > 14 (condition-judge)", "engine_error: timeout 300s (x)", "engine_error: error_max_turns null", None, ""]))
+
     # 3 가드 — 서버 세션을 직접 (LangChain 판과 같은 check_lookup)
     with tempfile.TemporaryDirectory() as td:
         ctx = make_ctx(td)

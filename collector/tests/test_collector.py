@@ -1061,6 +1061,237 @@ def test_fetcher_post_json():
     assert f.log == [("https://api.osv.dev/v1/querybatch", 200, 1)]
 
 
+class _EnvPatch:
+    """환경 변수 몇 칸을 바꿨다가 되돌린다 (None = 지움)."""
+    def __init__(self, **kv):
+        self.kv = kv
+        self.saved = {}
+
+    def __enter__(self):
+        import os
+        for k, v in self.kv.items():
+            self.saved[k] = os.environ.get(k)
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        return self
+
+    def __exit__(self, *a):
+        import os
+        for k, v in self.saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def _fake_gh(token, calls):
+    """subprocess.run 대역 — `gh auth token`이면 token을 돌려주고 호출을 센다."""
+    import subprocess
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0 if token else 1, stdout=(token + "\n") if token else "", stderr="")
+    return run
+
+
+def _auth_with(env, gh_token, dotenv=None):
+    """토큰 정하기를 한 번 돌린다 → (토큰, 출처, gh 호출 수, stderr 글). dotenv = 레포 `.env`의 GITHUB_TOKEN 대역 (기본 없음 — 개발 기기의 진짜 .env를 안 본다)."""
+    import contextlib
+    import io
+    calls, err = [], io.StringIO()
+    orig, orig_env = github.subprocess.run, github.envfile.env_value
+    github.subprocess.run = _fake_gh(gh_token, calls)
+    github.envfile.env_value = lambda key: dotenv if key == "GITHUB_TOKEN" else None
+    github._AUTH["source"] = None
+    try:
+        with _EnvPatch(**env), contextlib.redirect_stderr(err):
+            tok, src = github.token_with_source()
+    finally:
+        github.subprocess.run, github.envfile.env_value = orig, orig_env
+    return tok, src, len(calls), err.getvalue()
+
+
+def test_github_auth_env_wins_without_calling_gh():
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": "env-tok", "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok")
+    assert (tok, src, n, err) == ("env-tok", "env", 0, ""), (tok, src, n, err)
+    assert github.auth_source() == "env"
+
+
+def test_github_auth_gh_fallback_is_announced_and_recorded():
+    # 예약 수집(맥 launchd)이 지금 쓰는 길 — GITHUB_TOKEN 없이 gh 로그인으로 동작해야 한다
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok")
+    assert (tok, src, n) == ("gh-tok", "gh", 1), (tok, src, n)
+    assert "gh auth token" in err and "RADAR_GH_TOKEN_FALLBACK=0" in err and "gh-tok" not in err   # 알리되 토큰은 찍지 않는다
+    assert github.auth_source() == "gh"
+
+
+def test_github_auth_optout_never_calls_gh():
+    for val in ("0", "off", "false"):
+        tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": val}, "gh-tok")
+        assert (tok, src, n) == (None, "none", 0) and "GitHub 토큰이 없다" in err, (val, tok, src, n, err)
+    tok, src, _, _ = _auth_with({"GITHUB_TOKEN": "env-tok", "RADAR_GH_TOKEN_FALLBACK": "0"}, "gh-tok")
+    assert (tok, src) == ("env-tok", "env")                 # 끄는 것은 gh 대체 경로뿐 — 환경 변수 토큰은 그대로
+
+
+def test_github_auth_none_when_gh_missing_or_logged_out():
+    assert _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "")[:2] == (None, "none")
+
+
+def test_github_api_headers_follow_auth_source():
+    orig, orig_env = github.subprocess.run, github.envfile.env_value
+    github.subprocess.run = _fake_gh("gh-tok", [])
+    github.envfile.env_value = lambda key: None
+    try:
+        with _EnvPatch(GITHUB_TOKEN=None, RADAR_GH_TOKEN_FALLBACK=None):
+            headers, auth = github.api_headers_with_auth()
+        assert auth == "gh" and headers["Authorization"] == "Bearer gh-tok"
+        with _EnvPatch(GITHUB_TOKEN=None, RADAR_GH_TOKEN_FALLBACK="0"):
+            headers, auth = github.api_headers_with_auth()
+        assert auth == "none" and "Authorization" not in headers
+    finally:
+        github.subprocess.run, github.envfile.env_value = orig, orig_env
+
+
+def test_github_auth_order_environ_then_dotenv_then_gh():
+    # HYO-278: README가 말하는 `.env`의 GITHUB_TOKEN을 읽는다. 순서는 os.environ > .env > gh > 없음
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": "env-tok", "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok", dotenv="file-tok")
+    assert (tok, src, n, err) == ("env-tok", "env", 0, ""), (tok, src, n, err)
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok", dotenv="file-tok")
+    assert (tok, src, n, err) == ("file-tok", "dotenv", 0, ""), (tok, src, n, err)     # .env가 gh보다 앞 — gh를 부르지도 않는다
+    assert github.auth_source() == "dotenv"
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok", dotenv=None)
+    assert (tok, src, n) == ("gh-tok", "gh", 1)                                         # .env에 없으면 예전 그대로 gh (맥 예약의 현재 경로)
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": "0"}, "gh-tok", dotenv="file-tok")
+    assert (tok, src, n) == ("file-tok", "dotenv", 0)                                   # gh 금지여도 .env 토큰은 쓴다 (내 gh 로그인이 아니다)
+
+
+def test_github_auth_never_prints_token_values():
+    for kw in ({"env": {"GITHUB_TOKEN": "SECRET-ENV"}, "gh": "SECRET-GH", "dotenv": "SECRET-FILE"},
+               {"env": {"GITHUB_TOKEN": None}, "gh": "SECRET-GH", "dotenv": "SECRET-FILE"},
+               {"env": {"GITHUB_TOKEN": None}, "gh": "SECRET-GH", "dotenv": None},
+               {"env": {"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": "0"}, "gh": "SECRET-GH", "dotenv": None}):
+        _, _, _, err = _auth_with(kw["env"], kw["gh"], kw["dotenv"])
+        assert "SECRET" not in err, err
+
+
+def test_github_auth_none_prints_one_clear_notice_once():
+    import contextlib
+    import io
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "")
+    assert (tok, src, n) == (None, "none", 1)
+    assert err.count("\n") == 1 and "GitHub 토큰이 없다" in err and "분당 약 10회" in err and "GITHUB_TOKEN" in err, err
+    # 같은 실행 안에서 또 물어도 다시 알리지 않는다 (_AUTH가 이미 none)
+    orig, orig_env, buf = github.subprocess.run, github.envfile.env_value, io.StringIO()
+    github.subprocess.run, github.envfile.env_value = _fake_gh("", []), (lambda key: None)
+    try:
+        with _EnvPatch(GITHUB_TOKEN=None, RADAR_GH_TOKEN_FALLBACK=None), contextlib.redirect_stderr(buf):
+            github.token_with_source()
+    finally:
+        github.subprocess.run, github.envfile.env_value = orig, orig_env
+    assert buf.getvalue() == "", buf.getvalue()
+    # 토큰이 있으면 이 알림은 없다
+    assert "GitHub 토큰이 없다" not in _auth_with({"GITHUB_TOKEN": "t"}, "")[3]
+
+
+def test_envfile_reads_dotenv_and_health_shares_it():
+    import os
+    import tempfile
+    from collector import envfile, health
+    with tempfile.TemporaryDirectory() as t:
+        f = Path(t) / "dot.env"
+        f.write_text("# 주석\nOTHER=1\nGITHUB_TOKEN=\"quoted-tok\"\nexport LINEAR_API_KEY='lin-key'\n", encoding="utf-8")
+        with _EnvPatch(RADAR_ENV_FILE=str(f), GITHUB_TOKEN=None, LINEAR_API_KEY=None):
+            assert envfile.env_value("GITHUB_TOKEN") == "quoted-tok"
+            assert envfile.env_value("LINEAR_API_KEY") == "lin-key"           # export 접두어도 읽는다
+            assert health.env_value("GITHUB_TOKEN") == "quoted-tok"            # 건강 알림이 쓰던 것과 같은 구현
+            assert "GITHUB_TOKEN" not in os.environ                            # os.environ에 넣지 않는다
+        with _EnvPatch(RADAR_ENV_FILE=str(f), GITHUB_TOKEN="from-environ"):
+            assert envfile.env_value("GITHUB_TOKEN") == "from-environ"         # os.environ이 먼저
+
+
+def test_github_releases_without_claude_md_table_read_pypi_deps_from_manifests():
+    # HYO-278: 표가 없는 대상(처음 쓰는 사람)은 requirements · pyproject에서 PyPI 의존성을 읽는다
+    import tempfile
+    for md in ({}, {"me/app": "# 내 프로젝트\n\n표가 없다\n"}):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            (root / "requirements.txt").write_text("fastapi==0.110\nrequests>=2  # http\n-r other.txt\n", encoding="utf-8")
+            (root / "requirements-dev.txt").write_text("pytest\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname="x"\ndependencies=["pydantic>=2"]\n', encoding="utf-8")
+            queried = []
+
+            class F:
+                def get(self, url):
+                    queried.append(url.rsplit("/", 2)[-2])
+                    return 200, json.dumps({"info": {"project_urls": {"Source": "https://github.com/acme/" + queried[-1]}}}).encode()
+                def get_json(self, url, headers=None):
+                    return []
+            rep = {"requests": 0, "failed": []}
+            github.releases({}, F(), md, rep, 0, {}, {"me/app": root})
+            d = rep["dependencies"]
+            assert sorted(queried) == ["fastapi", "pydantic", "pytest", "requests"], queried
+            assert d["by_ecosystem"] == {"pypi": 4} and d["pypi_from_manifests"] == ["me/app"], d
+
+
+def test_github_releases_with_claude_md_table_ignore_manifests_exactly_as_before():
+    # 표가 있는 대상은 예전 그대로 — requirements에 더 있어도 조회 목록이 표에서만 나온다 (주인의 수집 입력이 안 바뀐다)
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        (root / "requirements.txt").write_text("fastapi==0.110\nuvicorn\nPyYAML\n", encoding="utf-8")
+        _write_pkg(root, {"dependencies": {"react": "19"}})
+        seen = []
+
+        class F:
+            def get(self, url):
+                seen.append(url)
+                return 200, json.dumps({"repository": "github:acme/x", "info": {}}).encode()
+            def get_json(self, url, headers=None):
+                return []
+        rep = {"requests": 0, "failed": []}
+        github.releases({}, F(), {"me/app": DESKTOP_STACK}, rep, 0, {}, {"me/app": root})
+        pypi = [u.rsplit("/", 2)[-2] for u in seen if "pypi.org" in u]
+        assert pypi == github.dependencies_from_claude_md(DESKTOP_STACK) == ["PyYAML", "litellm"], pypi
+        d = rep["dependencies"]
+        assert d["pypi_from_manifests"] == [] and d["by_ecosystem"] == {"pypi": 2, "npm": 1}, d
+        # 표에 npm 행만 있어도 「표가 있다」 — 그 대상의 requirements는 읽지 않는다 (감시 범위를 표가 정한다)
+        only_npm = "### 의존성 → component\n\n| 의존성 | component |\n|---|---|\n| React 19 (npm, `package.json`) | web |\n"
+        assert github.has_dependency_table(only_npm) and not github.has_dependency_table("# 표 없음") and not github.has_dependency_table(None)
+
+
+def test_user_agent_is_generic_and_overridable():
+    with _EnvPatch(RADAR_USER_AGENT=None):
+        assert fetch.user_agent() == "decision-radar-collector/0.1"
+        assert "hyos0415" not in fetch.user_agent() and "github.com" not in fetch.user_agent()
+    with _EnvPatch(RADAR_USER_AGENT="my-radar/2 (me@example.org)"):
+        assert fetch.user_agent() == "my-radar/2 (me@example.org)"
+    with _EnvPatch(RADAR_USER_AGENT="  "):
+        assert fetch.user_agent() == fetch.DEFAULT_UA          # 빈 값은 기본으로
+
+
+def test_user_agent_goes_out_on_the_request():
+    import io
+    import urllib.request
+    seen = []
+
+    class Resp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=60):
+        seen.append(req.get_header("User-agent"))
+        return Resp(b"ok")
+
+    orig = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        f = fetch.Fetcher(sleep=lambda s: None)
+        with _EnvPatch(RADAR_USER_AGENT=None):
+            f.get("https://example.org/a")
+        with _EnvPatch(RADAR_USER_AGENT="x/1 (a@b.c)"):
+            f.get("https://example.org/b")
+    finally:
+        urllib.request.urlopen = orig
+    assert seen == ["decision-radar-collector/0.1", "x/1 (a@b.c)"], seen
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

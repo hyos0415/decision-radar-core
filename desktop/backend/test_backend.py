@@ -201,7 +201,9 @@ def main():
         scenario_hyo217(tmp)
         scenario_hyo247(tmp)
         scenario_hyo262(tmp)
+        scenario_hyo278_login(tmp)
         scenario_hyo263(tmp)
+        scenario_hyo271(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -259,6 +261,13 @@ if a[:2] == ["auth", "status"]:
     sys.exit(0)
 sys.exit(2)
 '''
+
+
+def _seed_history(path):
+    """이력 있는 데이터 폴더를 흉내낸다 — 빈 runs.jsonl (HYO-271: 첫 실사용 시작이 아니면 그림자 기본이 켜짐)."""
+    os.makedirs(path, exist_ok=True)
+    open(os.path.join(path, "runs.jsonl"), "a", encoding="utf-8").close()
+    return path
 
 
 class _Env:
@@ -616,7 +625,7 @@ def _scenario_shadow(root, kw, fake, adr_remote):
     kw = {**kw, "real_adr": adr}
     check("그림자: api 엔진이면 꺼짐", RadarService(os.path.join(root, "sh-api"), **kw).shadow is False)
     with _Env(RADAR_CLAUDE_BIN=_fake_claude(os.path.join(root, "sh-cli")), RADAR_SHADOW=None):
-        sd = os.path.join(root, "sh-data")
+        sd = _seed_history(os.path.join(root, "sh-data"))
         svc = RadarService(sd, **{**kw, "engine": "claude-cli"})
         svc.shadow_async = False
         svc.shadow_factory = fake
@@ -759,7 +768,7 @@ def _scenario_hyo166(tmp):
     def make(name, **over):
         adr = os.path.join(root, f"adr-{name}")
         _clone(adr_remote, adr)
-        svc = RadarService(os.path.join(root, f"data-{name}"), **{**dict(app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="claude-cli",
+        svc = RadarService(_seed_history(os.path.join(root, f"data-{name}")), **{**dict(app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="claude-cli",
                                                                         chat_factory=stub), **over})
         svc.skill_shadow_ref, svc.skill_shadow_until, svc.skill_shadow_async = "HEAD", "2099-12-31", False
         return svc, adr
@@ -2473,6 +2482,55 @@ def scenario_hyo158_blocked(tmp):
               third == [f"{ids[3]}: PR 반영 다시 됨 (PR #3 아직 열림)"] and fourth == [] and gh.prs[3]["state"] == "OPEN", (third, fourth))
 
 
+def scenario_hyo271(tmp):
+    """HYO-271: 이력 없는 새 데이터 폴더의 첫 실사용 시작은 정기 실행 · API 그림자가 꺼짐 — 선택은 파일에 남고, 환경 변수가 이기고, 이력 있는 폴더는 예전 기본."""
+    print("\n— HYO-271: 첫 실사용 시작 안전 기본값 —")
+    with _Env(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", RADAR_SHADOW=None, RADAR_SKILL_SHADOW=None, RADAR_SCHEDULE=None,
+              RADAR_CLAUDE_BIN=_fake_claude(os.path.join(tmp, "c271-cli"))):
+        root = os.path.join(tmp, "real271")
+        os.makedirs(root)
+        adr_remote, adr, base, snaps = _real_repos(root)
+        kw = dict(app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="claude-cli")
+        state = lambda d: os.path.join(d, "real-defaults.json")
+
+        fresh = os.path.join(root, "fresh")
+        a = RadarService(fresh, **kw)
+        check("첫 시작: API 그림자 · 스킬 그림자 · 정기 실행이 꺼짐", a.shadow is False and a.skill_shadow is False and a.schedule_default_on() is False)
+        check("첫 시작: 선택을 파일에 남긴다", os.path.exists(state(fresh)) and json.load(open(state(fresh), encoding="utf-8"))["schedule"] is False)
+        check("첫 시작: health에 그림자 꺼짐이 보인다", TestClient(server.create_app(a)).get("/health").json()["real"]["shadow"] is False)
+        n = a.real_defaults_notice() or ""
+        check("첫 시작: 켜는 방법을 알리는 한 줄", "RADAR_SCHEDULE=on" in n and "RADAR_SHADOW=on" in n and "RADAR_SKILL_SHADOW=on" in n)
+        check("첫 시작 알림(HYO-278): 문장이 자연스럽고 스킬 그림자까지 적는다", "은(는)" not in n and "정기 실행, API 그림자, 스킬 그림자를 꺼 둔 채 연다" in n, n)
+        with _Env(RADAR_SHADOW="on", RADAR_SKILL_SHADOW="on"):
+            n2 = a.real_defaults_notice() or ""
+            check("첫 시작 알림(HYO-278): 정기 실행만 남으면 받침에 맞는 조사(을)", "정기 실행을 꺼 둔 채 연다" in n2 and "RADAR_SHADOW" not in n2, n2)
+        open(os.path.join(fresh, "runs.jsonl"), "w").close()  # 수동 실행으로 이력이 생겨도 — 한 번 정한 선택은 그대로
+        b = RadarService(fresh, **kw)
+        check("재시작: 이력이 생겨도 정한 선택 유지", b.shadow is False and b.schedule_default_on() is False and b.real_defaults_notice() is not None)
+        with _Env(RADAR_SCHEDULE="on", RADAR_SHADOW="on", RADAR_SKILL_SHADOW="on"):
+            c = RadarService(fresh, **kw)
+            check("환경 변수가 이긴다: 켠다", c.shadow is True and c.schedule_default_on() is True and c.real_defaults_notice() is None)
+        with _Env(RADAR_SCHEDULE="off", RADAR_SHADOW="off"):
+            check("환경 변수: 끄기도 그대로", RadarService(fresh, **kw).shadow is False)
+        check("환경 변수가 파일을 바꾸지 않는다", json.load(open(state(fresh), encoding="utf-8"))["shadow"] is False)
+
+        old = _seed_history(os.path.join(root, "old"))
+        d = RadarService(old, **kw)
+        check("이력 있는 폴더: 예전 기본(정기 실행 · 그림자 켜짐)", d.shadow is True and d.skill_shadow is True and d.schedule_default_on() is True)
+        check("이력 있는 폴더: 파일을 만들지 않고 알림도 없다", not os.path.exists(state(old)) and d.real_defaults_notice() is None)
+        with _Env(RADAR_SCHEDULE="off", RADAR_SHADOW="off"):
+            e = RadarService(old, **kw)
+            check("이력 있는 폴더: 환경 변수로 끄면 꺼짐", e.shadow is False and e.schedule_default_on() is False)
+
+        edited = os.path.join(root, "edited")
+        RadarService(edited, **kw)
+        json.dump({"schedule": True, "shadow": True, "first_start": True}, open(state(edited), "w"))
+        f = RadarService(edited, **kw)
+        check("파일 값을 true로 고치면 켜짐", f.shadow is True and f.schedule_default_on() is True and f.real_defaults_notice() is None)
+        stub = RadarService(os.path.join(root, "stub"))
+        check("스텁 모드: 정기 실행 기본은 그대로 꺼짐 · 파일 없음", stub.schedule_default_on() is False and not os.path.exists(state(os.path.join(root, "stub"))))
+
+
 def scenario_hyo263(tmp):
     """HYO-263 — 실사용 revisit이 코퍼스 검색(radar.py snapshot search · grep)을 보게 한다: 입력 주까지의 얼린 주 전부가 기본,
     RADAR_REVISIT_CORPUS_WEEKS로 끄거나(0) 줄이고(N), 그림자도 같은 코퍼스를 본다. 코퍼스가 없거나 깨졌거나 값이 이상해도 실행은 돌고,
@@ -2511,7 +2569,7 @@ def scenario_hyo263(tmp):
         kw = dict(app_mode="real", real_adr=adr, snapshot_repo=snaps, engine="claude-cli", chat_factory=fake)
 
         def mk(name):
-            svc = RadarService(os.path.join(root, name), **kw)
+            svc = RadarService(_seed_history(os.path.join(root, name)), **kw)
             svc.shadow_async, svc.shadow_factory = False, fake
             return svc
 
@@ -2741,6 +2799,42 @@ def scenario_hyo262(tmp):
         for e in errs), rec)
     check("실패한 조건마다 한 줄", len({(e.get("adr"), e.get("condition_id")) for e in errs}) == len(errs) >= 2, errs)
     check("API 응답 · 목록에는 새 칸이 안 나간다 (계약 그대로)", "model_errors" not in r and all("model_errors" not in x for x in c.get("/runs").json()["items"]))
+
+
+def scenario_hyo278_login(tmp):
+    """HYO-278 — 로그인 안 된 claude(-p가 Not logged in)로 돈 detect·revisit은 실패로 기록되고 「새 소식 없음」으로 읽히지 않는다. 정기 실행도 같다."""
+    print("\n— HYO-278: 로그인 안 된 CLI 실행 —")
+    from radar import engines
+
+    class LoggedOut:  # ClaudeCliRunner가 결과 JSON 없이 로그인 안내만 받았을 때의 EngineError
+        def attach_log(self, ctx, flow, model_name):
+            return engines.CliLog(ctx, flow)
+
+        async def run(self, **kw):
+            raise engines.EngineError("engine_error: 결과 JSON 아님 (exit 1) Not logged in \u00b7 Please run /login")
+
+    class Fails(LoggedOut):  # 대조 — 로그인과 무관한 모델 실패
+        async def run(self, **kw):
+            raise engines.EngineError("engine_error: 턴 20 > 14 (condition-judge)")
+
+    data = os.path.join(tmp, "data278")
+    devdata.seed(data)
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc))
+    svc.chat = lambda flow, script=None: Fails()
+    r = c.post("/runs/revisit", json={}).json()
+    check("대조: 로그인과 무관한 모델 실패는 지금처럼 ok", r["ok"] and r["error"] is None, r)
+    svc.chat = lambda flow, script=None: LoggedOut()
+    for flow in ("detect", "revisit"):
+        for trigger in ("manual", "schedule"):
+            r = svc.run(flow, trigger=trigger)
+            line = " ".join(r["summary"])
+            check(f"{flow}/{trigger}: 로그인 안 됨 → ok false · 오류 login_required", r["ok"] is False and (r["error"] or "").startswith("login_required"), r)
+            check(f"{flow}/{trigger}: 요약이 로그인 방법을 말하고 「새 초안 없음」으로 안 읽힌다",
+                  "claude auth login" in line and "RADAR_APP_ENGINE=api" in line and "새 초안 없음" not in line and "후보 0건" not in line, r["summary"])
+    rec = svc.runs(limit=1)[0]
+    check("실행 기록(runs.jsonl · GET /runs)에도 실패로 남는다", rec["ok"] is False and rec["error"].startswith("login_required")
+          and c.get("/runs").json()["items"][0]["ok"] is False, rec)
 
 
 def _adr247(title, tech, use, repo, comp, *, status="proposed", date="2026-11-20", evidence="release_note", extra=""):

@@ -284,7 +284,11 @@ def main(argv=None):
 
 def serve(svc, a):
     # 기본 꺼짐(scheduling.py 머리말) — 실사용 모드만 기본 켜짐: 주간 실행은 앱이 한다 (사용자 10/26). RADAR_SCHEDULE=off로 끈다
-    scheduler_on = os.environ.get("RADAR_SCHEDULE", "on" if svc.mode == "real" else "off") == "on"
+    # HYO-271: 이력 없는 새 데이터 폴더의 첫 실사용 시작은 꺼짐 (svc.schedule_default_on) — RADAR_SCHEDULE을 직접 주면 그 값
+    scheduler_on = svc.schedule_default_on()
+    notice = svc.real_defaults_notice()
+    if notice:
+        print(notice, flush=True)
     if scheduler_on:
         scheduling.Scheduler(svc).start()
         print(f"정기 실행 켜짐 ({', '.join(f['slot'] + ' ' + f['flow'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"

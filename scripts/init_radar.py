@@ -74,7 +74,7 @@ revisit_when:                # 기각 · 보류한 결정은 「언제 다시 �
 링크 없는 주장 · 커뮤니티 출처 · 모델이 한 말. 근거가 아닙니다.
 ```
 
-- `status`는 사람만 바꿉니다. 도구가 만든 초안은 `proposed`로 시작하고, 검토 PR을 merge하면 채택, close하면 기각입니다.
+- `status`는 사람만 바꿉니다. 도구가 만든 초안은 `proposed`로 시작합니다. 앱에서 초안을 승인하거나 검토 PR을 merge하면 결정 기록이 `status: proposed`로 생길 뿐이고, 승인한 뒤에도 `proposed`로 남는 것이 정상입니다(검토 PR을 close하면 기각으로 기록합니다). 채택 · 기각 · 보류는 별도의 사람 결정입니다. 앱의 Decisions 「제안」에서 status PR로 바꾸거나 이 파일의 `status`를 직접 고칩니다.
 - 자세한 필드 규칙은 Decision Radar 레포의 `.claude/skills/jhs-decisions/references/schema.md`.
 - 이 폴더가 비어 있어도 앱과 주간 사슬은 돕니다. 결정이 쌓일수록 「이미 정한 것」을 걸러 낼 수 있습니다.
 """
@@ -91,18 +91,24 @@ PROFILE = """# Decision Radar 프로필 — 「새로 볼 만한 것」을 고�
 # 아래는 예시입니다. 자기 관심사로 바꾸세요 (처음에는 2~5개면 충분합니다).
 version: 1
 interests:
-  - id: agent-runtime
-    topic: 에이전트 런타임
-    description: LLM 에이전트를 돌리는 프레임워크와 SDK. 도구 호출 · 상태 관리 · 관측 포함
-    examples: [LangGraph, OpenAI Agents SDK]
-    not: [챗봇 UI 템플릿]
-    aliases: [agent framework, agent SDK, tool calling]
+  - id: web-framework
+    topic: 웹 프레임워크 업데이트
+    description: 쓰는 웹 프레임워크(백엔드 · 프런트엔드)의 주요 버전 · 호환 깨짐 · 지원 종료 소식
+    examples: [Django, FastAPI, React]
+    not: [튜토리얼, 입문 강의]
+    aliases: [web framework, breaking change, major release]
     priority: normal
-  - id: retrieval
-    topic: 검색 · 임베딩
-    description: 검색 증강(RAG)에 쓰는 임베딩 모델 · 벡터 인덱스 · 재순위 기법
-    examples: [BM25, 벡터 인덱스]
-    aliases: [RAG, embedding, reranker, vector search]
+  - id: database-client
+    topic: 데이터베이스 클라이언트 · 드라이버
+    description: 쓰는 데이터베이스의 클라이언트 라이브러리 · ORM · 마이그레이션 도구의 새 버전과 보안 공지
+    examples: [SQLAlchemy, psycopg, Prisma]
+    aliases: [ORM, database driver, migration]
+    priority: normal
+  - id: auth-library
+    topic: 인증 · 권한 라이브러리
+    description: 로그인 · 토큰 · OAuth를 다루는 라이브러리의 보안 수정과 사용 방식이 바뀌는 릴리스
+    examples: [OAuth, JWT 라이브러리]
+    aliases: [authentication, authorization, session, security advisory]
     priority: normal
 """
 
@@ -289,7 +295,7 @@ def next_steps(adr, snap):
     say("5. 예약 환경을 확인한다 (등록은 안 함) — 구독 로그인된 claude · git 원격 · 대상 폴더")
     if sys.platform == "darwin":
         say(f"     {py} -m collector.schedule_mac --check")
-        say(f"     {py} -m collector.schedule_mac --install      # 확인이 통과하면 화 16:00 예약 등록")
+        say(f"     {py} -m collector.schedule_mac --install      # 확인이 통과하면 작업 둘을 등록: 화 16:00 주간 사슬 · 목 16:00 AWS What's New만")
     elif win:
         say("     powershell -ExecutionPolicy Bypass -File collector\\schedule_windows.ps1 -WeeklyDay Tuesday -WeeklyTime 16:00 -AwsDay Thursday -AwsTime 16:00")
     else:

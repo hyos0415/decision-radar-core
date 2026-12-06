@@ -54,7 +54,7 @@ sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한
 import devprofiles  # noqa: E402
 import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
-from radar import corpus, detect_ops, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
+from radar import corpus, detect_ops, engines, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
 from radar.adr_copy import copy_adr  # noqa: E402
 from radar.export import ExportRefused, GhPr  # noqa: E402
 from radar import script as stub_scripts  # noqa: E402
@@ -81,6 +81,7 @@ META_FILE = "app-meta.json"
 EVENTS_FILE = "events.jsonl"
 RUNS_FILE = "runs.jsonl"
 EXPERIMENTS_FILE = "experiments.jsonl"  # 실험해 보기 결과 한 줄씩 (HYO-116)
+REAL_DEFAULTS_FILE = "real-defaults.json"  # 실사용 첫 시작의 기본값 선택 (HYO-271) — 이력 없는 새 폴더에서만 만든다
 SHADOW_FILE = "shadow.jsonl"  # API 그림자 기록 (HYO-99 3단계) — 화면에 안 띄운다
 SKILL_SHADOW_DIR = "shadow-skill"  # 스킬 그림자 (HYO-166, 비교 프로토콜 §7 「같은 순간 짝」) — <data>/shadow-skill/<주>/. 11/22까지 봉인
 SKILL_SHADOW_INDEX = "index.jsonl"  # 주마다 한 줄 — 성공 · 실패 · 이유만 (내용은 주 폴더에)
@@ -114,6 +115,9 @@ SNAPSHOT_REPO_DEFAULT = os.path.join(os.path.dirname(REPO), "radar-snapshots")
 DETECT_FEEDS = "detect"  # radar-snapshots/detect/<주차>/ — 수집 PC가 관문 → detect 입력까지 만들어 push한다
 TOPICS_DIR_REAL = "topics"  # radar-snapshots/topics/<주차>.json — 수집 PC의 주간 사슬 topics 단계 (collector/weekly.py TOPICS_DIR, #399)
 REVISIT_FEEDS = "revisit"  # radar-snapshots/revisit/<주차>/ — 같은 주 ADR source_hint 문서 + detect 입력 (HYO-159)
+LOGIN_REQUIRED_ERROR = "login_required: claude에 로그인되어 있지 않다"
+LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — claude에 로그인되어 있지 않다. 터미널에서 `claude auth login --claudeai`로 로그인하거나 "
+                          "RADAR_APP_ENGINE=api(.env 키)로 바꾼 뒤 다시 돌린다. 「새 소식 없음」이 아니다")
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
 
@@ -290,13 +294,73 @@ class RadarService:
         if not os.environ.get("RADAR_TOPICS_DIR"):
             self.topics_dir = os.path.join(snapshot_repo, TOPICS_DIR_REAL)
         # API 그림자 (사용자 10/26): 주 엔진이 구독 CLI면 같은 입력을 API로도 돌려 기록만 — 4주 뒤 엔진 비교. RADAR_SHADOW=off로 끈다
-        self.shadow = engine == "claude-cli" and os.environ.get("RADAR_SHADOW", "on") != "off"
+        # 첫 실사용 시작(이력 없는 새 데이터 폴더)이면 기본이 꺼짐이다 (HYO-271) — 환경 변수를 직접 준 칸은 그 값이 이긴다
+        self.real_defaults = self._real_defaults()
+        shadow_on = os.environ.get("RADAR_SHADOW", "on" if self.real_defaults["shadow"] else "off") != "off"
+        self.shadow = engine == "claude-cli" and shadow_on
         # 스킬 그림자 (HYO-166, 사용자 11/3): 정기 detect 뒤 같은 기기에서 스킬 detect를 구독 CLI로 — 기록만, 봉인. RADAR_SKILL_SHADOW=off로 끈다
-        self.skill_shadow = engine == "claude-cli" and os.environ.get("RADAR_SKILL_SHADOW", "on") != "off"
+        # API 그림자와 같은 기본값을 따른다 (둘 다 사용량을 쓴다)
+        skill_on = os.environ.get("RADAR_SKILL_SHADOW", "on" if self.real_defaults["shadow"] else "off") != "off"
+        self.skill_shadow = engine == "claude-cli" and skill_on
         # 검토 PR (HYO-158, 사용자 11/2): detect 초안을 ADR repo PR로 — merge = 채택 · close = 기각. RADAR_REVIEW=app이면 앱 Inbox에서만
         self.review_pr = os.environ.get("RADAR_REVIEW", "pr") != "app"
         self.real_info = {"adr_repo": adr_root, "snapshot_repo": snapshot_repo, "claude_bin": claude_bin, "shadow": self.shadow,
                           "skill_shadow": self.skill_shadow, "review": "pr" if self.review_pr else "app"}
+
+    def _real_defaults(self):
+        """실사용 첫 시작의 기본값 (HYO-271). 정기 실행 · API 그림자는 사용량을 쓰므로, 이력이 없는 새 데이터 폴더의 첫 시작은 꺼진 채 연다.
+        - `<data>/real-defaults.json`이 있으면 그 값 (한 번 정한 선택은 재시작해도 같다 — 지우면 다시 정한다)
+        - 없고 `runs.jsonl`이 있으면 이력이 있는 폴더 — 예전 기본(켜짐), 파일은 만들지 않는다
+        - 둘 다 없으면 첫 시작 — 꺼짐으로 정하고 파일에 남긴다
+        환경 변수(RADAR_SCHEDULE · RADAR_SHADOW)를 직접 준 칸은 이 값보다 항상 우선한다 (소비하는 쪽에서)."""
+        path = os.path.join(self.data_dir, REAL_DEFAULTS_FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            return {"schedule": bool(d.get("schedule")), "shadow": bool(d.get("shadow")), "first_start": bool(d.get("first_start", True))}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            return {"schedule": False, "shadow": False, "first_start": True}  # 읽을 수 없는 파일 — 안전한 쪽(꺼짐)
+        if os.path.exists(self.runs_path):
+            return {"schedule": True, "shadow": True, "first_start": False}
+        rec = {"schedule": False, "shadow": False, "first_start": True, "decided": dt.date.today().isoformat(),
+               "note": "새 데이터 폴더의 첫 실사용 시작 — 정기 실행 · API 그림자를 꺼 둔다. 켜려면 RADAR_SCHEDULE=on · RADAR_SHADOW=on, 또는 이 파일의 값을 true로 고친다"}
+        try:
+            os.makedirs(self.data_dir, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(rec, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+        return {"schedule": False, "shadow": False, "first_start": True}
+
+    def schedule_default_on(self):
+        """정기 실행을 켤지 — RADAR_SCHEDULE이 있으면 그 값, 없으면 실사용은 첫 시작 기본값 (이력 있는 폴더는 켜짐), 그 밖의 모드는 꺼짐."""
+        env = os.environ.get("RADAR_SCHEDULE")
+        if env is not None:
+            return env == "on"
+        return self.mode == "real" and bool(self.real_defaults["schedule"])
+
+    def real_defaults_notice(self):
+        """첫 시작이라 기본을 꺼 둔 칸이 있으면 알림 한 줄 (없으면 None) — 서버 시작 로그가 찍는다."""
+        if self.mode != "real" or not self.real_defaults["first_start"]:
+            return None
+        off, how = [], []
+        if os.environ.get("RADAR_SCHEDULE") is None and not self.real_defaults["schedule"]:
+            off.append("정기 실행")
+            how.append("RADAR_SCHEDULE=on")
+        if os.environ.get("RADAR_SHADOW") is None and not self.real_defaults["shadow"]:
+            off.append("API 그림자")
+            how.append("RADAR_SHADOW=on")
+        if os.environ.get("RADAR_SKILL_SHADOW") is None and not self.real_defaults["shadow"]:
+            off.append("스킬 그림자")
+            how.append("RADAR_SKILL_SHADOW=on")
+        if not off:
+            return None
+        last = off[-1][-1]
+        obj = "을" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "를"   # 받침이 있으면 을 (예: 정기 실행 + 을)
+        return (f"첫 실사용 시작이라 구독 사용량을 아끼려고 {', '.join(off)}{obj} 꺼 둔 채 연다. "
+                f"켜려면 {' '.join(how)}로 다시 시작하거나 {os.path.join(self.data_dir, REAL_DEFAULTS_FILE)}의 값을 true로 고친다")
 
     def _api_key(self):
         return bool(load_dotenv().get("ANTHROPIC_API_KEY"))
@@ -1990,6 +2054,10 @@ class RadarService:
                         res["summary"] += [x for x in [self._export_record(rep)] if x]
                 if diag.get("p3_errors"):
                     res["summary"].append(f"오류 {len(diag['p3_errors'])}건: " + "; ".join(e.get("kind", "?") for e in diag["p3_errors"]))
+                if failed and any(engines.is_login_error(e.get("message")) for e in failed):
+                    # 로그인이 안 된 CLI — 판정이 전부 model_error로 끝나 「후보 0건 · 새 초안 없음」처럼 보인다. 새 소식이 없었던 게 아니라
+                    # 돌지 못한 것이다: 실패로 기록하고 요약을 바꿔 사용자가 로그인하게 한다 (정기 실행도 같은 길, HYO-278)
+                    res.update(ok=False, error=LOGIN_REQUIRED_ERROR, summary=notes + [LOGIN_REQUIRED_SUMMARY])
             except Exception as e:  # 실행이 죽어도 앱은 산다 — 기록에 남기고 보인다
                 res.update(ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)
