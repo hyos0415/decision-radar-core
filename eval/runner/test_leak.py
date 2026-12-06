@@ -7,6 +7,7 @@ claude 호출 없음. 경로는 이 레포 위치에서 만들어서 Windows·ma
 """
 
 import glob
+import subprocess
 import json
 import os
 import sys
@@ -78,6 +79,41 @@ for name, inp in SHOULD_PASS:
     print(f"  {'ok  ' if not hit else 'FP  '} pass {name} {json.dumps(inp, ensure_ascii=False)[:100]}")
     if hit:
         failures.append(inp)
+
+# 구조로 격리 (HYO-282) — 실행 설정이 작업 폴더 밖 읽기를 막는 모양인가. claude 호출 · venv 만들기 없이 설정만 본다
+import tempfile  # noqa: E402
+
+def check(name, ok):
+    print(f"  {'ok  ' if ok else 'FAIL'} sandbox {name}")
+    if not ok:
+        failures.append(name)
+
+out = tempfile.mkdtemp()
+base_py = getattr(sys, "_base_executable", sys.executable)  # 레포 밖 인터프리터 (레포 .venv의 바탕)
+if rc._inside(base_py, rc.ROOT):
+    print("  skip sandbox — 바탕 인터프리터가 레포 안이다")
+else:
+    s = json.load(open(rc.sandbox_settings(out, base_py), encoding="utf-8"))
+    fs = s["sandbox"]["filesystem"]
+    check("작업 폴더 밖 읽기 막음(파일 도구 · 셸) + OS 샌드박스 · 못 띄우면 실패 · 샌드박스 밖 실행 없음",
+          s["permissions"]["blockReadsOutsideWorkingDirectories"] is True and s["sandbox"]["enabled"] is True
+          and s["sandbox"]["failIfUnavailable"] is True and s["sandbox"]["allowUnsandboxedCommands"] is False)
+    check("레포 · 옛 원본은 denyRead · 읽기를 여는 곳은 레포 밖뿐", rc.ROOT in fs["denyRead"] and rc._ORIG in fs["denyRead"]
+          and fs["allowRead"] and not any(rc._inside(x, rc.ROOT) for x in fs["allowRead"]))
+    try:
+        rc.sandbox_settings(out, sys.executable if rc._inside(sys.executable, rc.ROOT) else os.path.join(rc.ROOT, ".venv", "bin", "python"))
+        check("레포 안 파이썬(.venv)이면 거부 — 격리하면 실행하지 못한다", False)
+    except (RuntimeError, OSError, subprocess.CalledProcessError):
+        check("레포 안 파이썬(.venv)이면 거부 — 격리하면 실행하지 못한다", True)
+orig_eval_py = rc.eval_python
+rc.eval_python = lambda: "/outside/eval-py/bin/python"
+check("레포 .venv 파이썬은 레포 밖 eval 파이썬으로 바뀐다 · 레포 밖은 그대로",
+      rc.isolated_python(os.path.join(rc.ROOT, ".venv", "bin", "python")) == "/outside/eval-py/bin/python" and rc.isolated_python("/usr/bin/python3") == "/usr/bin/python3")
+os.environ[rc.SANDBOX_ENV] = "off"
+check("RADAR_EVAL_SANDBOX=off면 설정 없음 · 파이썬도 그대로", rc.sandbox_settings(out, base_py) is None
+      and rc.isolated_python(os.path.join(rc.ROOT, ".venv", "bin", "python")).startswith(rc.ROOT))
+os.environ.pop(rc.SANDBOX_ENV)
+rc.eval_python = orig_eval_py
 
 # 격리 이후 실행한 transcript가 있으면 오탐 0이어야 한다 (eval/runs는 gitignore — 없으면 건너뜀)
 # 예외: 제품 스파이크의 음성 대조 CTRL-repo-path는 일부러 레포 경로를 부른 실행이다 — 잡혀야 한다

@@ -13,6 +13,7 @@
 - README에 「처음 설정」 절을 넣었습니다 — 준비물 · 뼈대 · 원격 · 실사용 모드 · 사슬 미리 보기 · 모델 없이 스텁으로 돌려 보기 · 예약, 그리고 한 주에 드는 구독 사용량 어림
 - 실사용 모드를 이력이 없는 새 데이터 폴더로 처음 열면 정기 실행 · API 그림자 · 스킬 그림자를 꺼 둔 채 엽니다. 선택은 `real-defaults.json`에 남고, 환경 변수를 직접 주면 그 값이 이깁니다. 이력이 있는 폴더는 예전처럼 켜진 채 열립니다
 - eval 격리 검사(`answer_key_access`)가 이 레포의 다른 사본도 알아봅니다. 같은 기기의 다른 체크아웃(예: 작업 공간 사본)과 다른 기기의 경로가 그 대상입니다. 예전에는 지금 체크아웃의 경로만 알아서, 다른 사본의 `CLAUDE.md` · 제품 코드를 읽어도 잡지 못했습니다. 그 탓에 `test_leak.py`가 다른 기기에서 만든 대조 기록 76건으로 늘 실패했습니다. 스킬 폴더(`…/skills/jhs-decisions`)는 이름이 같아도 빼고 봅니다
+- eval 러너(`run_case.py` · `capture.py` · `batch.py`)가 `claude -p`의 작업 폴더 밖 읽기를 막습니다(`--settings`: `permissions.blockReadsOutsideWorkingDirectories` + OS 샌드박스). 사후 탐지는 폴더 이름까지 바꾼 사본을 놓치므로, 애초에 못 읽게 했습니다. 스킬 스크립트는 레포 밖의 eval 전용 파이썬(`~/.cache/decision-radar/eval-py`, PyYAML)으로 돕니다. 샌드박스를 띄우지 못하면 격리 없이 돌지 않고 실패합니다. `RADAR_EVAL_SANDBOX=off`로 끌 수 있고, 켜졌는지는 `grade.json`의 `diag.sandbox`에 남습니다. macOS에서 확인했고 Windows는 확인하지 못했습니다
 - GitHub 토큰: 환경 변수 → 레포 `.env` → `gh` 로그인 순으로 찾습니다. `gh` 로그인의 토큰을 빌리거나 토큰이 없으면 한 줄로 알리고, 어느 쪽을 썼는지 수집 기록에 남깁니다. `RADAR_GH_TOKEN_FALLBACK=0`이면 `gh` 로그인을 쓰지 않습니다
 - 수집기의 User-Agent에서 개인 계정을 빼고 `decision-radar-collector/0.1`로 바꿨습니다(`RADAR_USER_AGENT`로 바꿈)
 - 대상 repo에 `CLAUDE.md`의 「의존성 → component」 표가 없으면 PyPI 릴리스 조회 대상을 `requirements*.txt` · `pyproject.toml`에서 읽습니다. 표가 있으면 예전처럼 표만 씁니다

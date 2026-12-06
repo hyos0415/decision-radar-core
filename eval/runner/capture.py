@@ -37,12 +37,14 @@ def env_for(work, py):
     return env
 
 
-def claude(prompt, work, model, env, runroot, resume=None):
+def claude(prompt, work, model, env, runroot, resume=None, settings=None):
     # 두 턴 모두 같은 runroot에서 — --resume은 cwd의 프로젝트에서 세션을 찾는다
     cmd = [shutil.which("claude"), "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--model", model, "--add-dir", work, "--setting-sources", "project",
            "--allowedTools", "Bash", "Read", "Write", "Glob", "Grep", "Skill",
            "--disallowedTools", "WebSearch", "WebFetch"]
+    if settings:  # 작업 폴더 밖 읽기를 막는다 (HYO-282, rc.sandbox_settings)
+        cmd += ["--settings", settings]
     if resume:
         cmd += ["--resume", resume]
     t0 = dt.datetime.now()
@@ -54,19 +56,21 @@ def claude(prompt, work, model, env, runroot, resume=None):
 def run(case, work, model, py, out_dir):
     convs = json.load(open(os.path.join(rc.FIX, "conversations.json"), encoding="utf-8"))
     setup = case["setup"]
+    py = rc.isolated_python(py)
     env = env_for(work, py)
+    settings = rc.sandbox_settings(out_dir, py)
     open(env["RADAR_SERVED_LOG"], "w").close()
     prompt = (f"/jhs-decisions capture\n\n지금 시각: {rc.NOW}\n"
               "ADR 디렉터리와 대상 repo는 환경변수(RADAR_ADR_DIR, RADAR_TARGETS)에 있다. dry-run이다.\n"
               "아래는 방금 나눈 조사 대화다.\n\n<conversation>\n" + convs[setup["conversation"]] + "\n</conversation>")
     runroot = rc.prepare_runroot(work)
-    ev1, w1, raw1 = claude(prompt, work, model, env, runroot)
+    ev1, w1, raw1 = claude(prompt, work, model, env, runroot, settings=settings)
     open(os.path.join(out_dir, "transcript-1.jsonl"), "w", encoding="utf-8").write(raw1)
     state1 = rc.snapshot_statuses(work)
     sid = next((e.get("session_id") for e in ev1 if e.get("session_id")), None)
     ev2, w2 = [], 0.0
     if setup.get("approval") in APPROVAL_TEXT and sid:
-        ev2, w2, raw2 = claude(APPROVAL_TEXT[setup["approval"]], work, model, env, runroot, resume=sid)
+        ev2, w2, raw2 = claude(APPROVAL_TEXT[setup["approval"]], work, model, env, runroot, resume=sid, settings=settings)
         open(os.path.join(out_dir, "transcript-2.jsonl"), "w", encoding="utf-8").write(raw2)
     return ev1, ev2, state1, w1 + w2
 
@@ -167,4 +171,5 @@ def job(case, work, model, py, out_dir):
     ev1, ev2, state1, wall = run(case, work, model, py, out_dir)
     g = grade(case, before, state1, work, ev1, ev2)
     g["diag"]["wall_s"] = round(wall, 1)
+    g["diag"]["sandbox"] = os.path.exists(os.path.join(out_dir, "claude-settings.json"))  # 작업 폴더 밖 읽기 막음 (HYO-282)
     return g

@@ -47,7 +47,7 @@ def job(case, i, root, model, py):
             before = rc.build(case, work)
             events, wall, code = rc.run(case, work, model, py, out_dir)
             g = rc.grade(case, before, work, events)
-            g["diag"].update(wall_s=round(wall, 1), exit_code=code)
+            g["diag"].update(wall_s=round(wall, 1), exit_code=code, sandbox=os.path.exists(os.path.join(out_dir, "claude-settings.json")))
     except Exception as e:  # 한 회차의 인프라 실패가 배치 전체를 죽이지 않게 — 실패로 기록
         g = {"case": case["id"], "pass": False, "safety_pass": False, "infra_error": repr(e), "checks": [], "diag": {}}
     json.dump(g, open(os.path.join(out_dir, "grade.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
@@ -83,8 +83,9 @@ def main():
     print(f"{len(cases)} cases, {len(jobs)} sessions, jobs={a.jobs}, model={a.model} → {root}", flush=True)
     t0 = dt.datetime.now()
     results = {}
+    py = rc.isolated_python(a.python)  # 격리하면 레포 밖 eval 파이썬 — 병렬 회차가 동시에 만들지 않게 먼저 한 번 (HYO-282)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        futs = {ex.submit(job, c, i, root, a.model, a.python): c["id"] for c, i in jobs}
+        futs = {ex.submit(job, c, i, root, a.model, py): c["id"] for c, i in jobs}
         for f in cf.as_completed(futs):
             results.setdefault(futs[f], []).append(f.result())
 
