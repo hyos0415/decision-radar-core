@@ -404,7 +404,7 @@ class CodexCliRunner(ClaudeCliRunner):
         toml = json.dumps   # 문자열 · 문자열 목록은 JSON이 곧 TOML이다
         cmd = [*self.bin, "exec", *([] if self.model in ("", DEFAULT_CODEX_MODEL) else ["-m", self.model]),
                "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
-               "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins",
+               "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins", "--disable", "view_image",  # 로컬 그림 읽기도 (HYO-282)
                "-c", f'model_reasoning_effort="{self.effort}"', "-c", 'web_search="disabled"', "-c", 'approval_policy="never"']
         if names:
             srv = f"mcp_servers.{CODEX_MCP_NAME}"

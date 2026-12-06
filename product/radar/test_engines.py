@@ -815,7 +815,7 @@ async def codex_checks():
         check("codex 명령줄: exec · read-only · git 검사 끔 · 세션 저장 안 함 · 사용자 설정 안 읽음 · --json · 프롬프트는 stdin(-)",
               argv[0] == "exec" and opt("-s") == "read-only" and "--skip-git-repo-check" in argv and "--ephemeral" in argv and "--ignore-user-config" in argv
               and "--json" in argv and argv[-1] == "-" and "-o" in argv and "--output-schema" in argv, argv)
-        check("codex: 내장 셸 · 앱 · 플러그인 · 웹 검색을 끈다", [argv[i + 1] for i, x in enumerate(argv) if x == "--disable"] == ["shell_tool", "unified_exec", "apps", "plugins"]
+        check("codex: 내장 셸 · 앱 · 플러그인 · 그림 보기 · 웹 검색을 끈다", [argv[i + 1] for i, x in enumerate(argv) if x == "--disable"] == ["shell_tool", "unified_exec", "apps", "plugins", "view_image"]
               and 'web_search="disabled"' in argv, argv)
         check("codex: 모델 기본(default)이면 -m을 안 준다 · effort medium", "-m" not in argv and 'model_reasoning_effort="medium"' in argv, argv)
         ov = {x.split("=", 1)[0]: json.loads(x.split("=", 1)[1]) for x in argv if x.startswith("mcp_servers.") and x.split("=", 1)[1][:1] in '"[0123456789'}

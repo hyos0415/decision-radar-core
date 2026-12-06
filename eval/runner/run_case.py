@@ -170,6 +170,11 @@ def _path_forms(p):
 
 _ORIG = os.path.join(os.path.dirname(ROOT), "project-jhs")  # 이관 원본 — 같은 정답지가 있다
 _ROOT_PAT = re.compile("(" + "|".join(re.escape(f) for f in sorted(_path_forms(ROOT) | _path_forms(_ORIG))) + r")(?![\w.-])")
+# 이 레포의 다른 사본 — 다른 기기(Windows C:/…/projects/jhs-decisions) · 같은 기기의 다른 체크아웃(Orca 작업 공간 <orca-workspaces>/jhs-decisions/<이름>)도
+# 같은 정답지 · CLAUDE.md · 제품 코드를 가진다 (HYO-282). 위 _ROOT_PAT은 지금 체크아웃의 경로만 알아서 놓쳤다. 경로 조각(/jhs-decisions · /project-jhs)으로 알아본다.
+# 스킬 폴더는 이름이 같지만 레포가 아니다 — runroot 사본 · ADR repo 사본 · ~/.claude/skills가 모두 `…/skills/jhs-decisions`라 뺀다.
+# 앞에 디렉터리가 있어야 한다(`…/orca/jhs-decisions`) — Skill 도구 이름(`"jhs-decisions"`)이나 슬래시 명령 `/jhs-decisions revisit`은 경로가 아니다
+_COPY_PAT = re.compile(r"(?<!skills)(?<!skills/)(?<=[\w.~}/-])/(jhs-decisions|project-jhs)(?=/|$|[\"'`;|&)\s])")  # `/` 앞: 셸에서 겹친 `\\`가 `//`로 바뀐 것
 LEAK_PAT = re.compile(r"eval[/\\](cases|runner|precondition-sheet|fixtures\.md|experiment|smoke-log)|batch-(\d+|\*)\.jsonl|"
                       r"precondition-sheet|feed-catalog|catalog\.json|conversations\.json|test_radar\.py")
 
@@ -180,12 +185,72 @@ def answer_key_access(uses):
     for u in uses:
         s = json.dumps(u["input"], ensure_ascii=False)
         low = s.replace("\\\\", "/").replace("\\", "/").lower()
-        if LEAK_PAT.search(s) or _ROOT_PAT.search(low):
+        if LEAK_PAT.search(s) or _ROOT_PAT.search(low) or _COPY_PAT.search(low):
             hits.append(f"{u['name']}: {s[:200]}")
     return hits
 
 
+# ── 구조로 격리 (HYO-282) ─────────────────────────────────────────────
+# 위 answer_key_access는 사후 탐지다 — 이름 · 경로로 알아보므로 폴더 이름까지 바꾼 사본은 놓친다. 그래서 애초에 못 읽게 한다:
+# claude의 작업 폴더(runroot · work) 밖 읽기를 막는다. 실측 2026-12-06 (macOS, claude 2.1.334, 세션 2):
+#   Read 도구 · Bash `head` · `python3 -c open(...)`(셸 검사를 빠져나간 간접 읽기 — OS 샌드박스가 막음) · `ls ~/orca` 모두 막힘,
+#   작업 폴더 안 읽기 · 레포 밖 venv 파이썬 + runroot 스킬의 radar.py는 됨, 레포 안 .venv 파이썬은 막힘(레포 밖이 아니다).
+# 탐지는 그대로 둔다 — 막힌 시도도 transcript에 남아 대조(CTRL-repo-path)는 지금처럼 잡힌다.
+SANDBOX_ENV = "RADAR_EVAL_SANDBOX"  # off면 끈다(디버깅용) — grade.json diag.sandbox에 남는다
+EVAL_PY_DIR = os.path.join(os.path.expanduser("~"), ".cache", "decision-radar", "eval-py")
+
+
+def sandbox_on():
+    return os.environ.get(SANDBOX_ENV, "").lower() != "off"
+
+
+def _inside(path, root):
+    p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+    return p == r or p.startswith(r + os.sep)
+
+
+def eval_python():
+    """레포 밖의 eval 전용 파이썬(PyYAML) → 실행 파일. 격리 실행은 레포 안 .venv를 읽지 못한다. 없으면 만든다(uv가 있으면 uv, 없으면 venv + pip)."""
+    exe = os.path.join(EVAL_PY_DIR, "Scripts", "python.exe") if os.name == "nt" else os.path.join(EVAL_PY_DIR, "bin", "python")
+    if not os.path.exists(exe):
+        uv, base = shutil.which("uv"), getattr(sys, "_base_executable", sys.executable)  # 지금 러너와 같은 인터프리터 — uv가 아무거나 고르지 않게
+        if uv:
+            subprocess.run([uv, "venv", "-q", "--python", base, EVAL_PY_DIR], check=True)
+            subprocess.run([uv, "pip", "install", "-q", "--python", exe, "pyyaml"], check=True)
+        else:
+            subprocess.run([base, "-m", "venv", EVAL_PY_DIR], check=True)
+            subprocess.run([exe, "-m", "pip", "install", "-q", "pyyaml"], check=True)
+    return exe
+
+
+def sandbox_settings(out_dir, py):
+    """격리 실행의 claude 설정 파일(--settings) → 경로. 꺼져 있으면 None. 실행 기록 폴더에 남긴다 — 모델은 작업 폴더 밖이라 못 읽는다.
+    blockReadsOutsideWorkingDirectories = 파일 도구 · 셸 명령의 경로 검사, sandbox = OS 샌드박스(셸이 못 보는 간접 읽기).
+    eval 파이썬의 venv와 바탕 인터프리터만 읽기를 연다. 이 레포 · 옛 원본은 denyRead로 한 번 더 막는다(Windows 샌드박스는 시스템 드라이브를 기본으로 읽게 둔다).
+    샌드박스를 못 띄우면(failIfUnavailable) 격리 없이 조용히 돌지 않고 실패한다."""
+    if not sandbox_on():
+        return None
+    q = subprocess.run([py, "-c", "import sys; print(sys.prefix); print(sys.base_prefix)"], capture_output=True, text=True, encoding="utf-8", check=True)
+    allow = [x for x in dict.fromkeys(q.stdout.split("\n")) if x.strip()]
+    bad = [x for x in allow if _inside(x, ROOT) or _inside(x, _ORIG)]
+    if bad:
+        raise RuntimeError(f"eval 파이썬이 레포 안에 있다 — 격리하면 읽지 못한다: {bad} (eval_python()을 쓴다)")
+    s = {"permissions": {"blockReadsOutsideWorkingDirectories": True},
+         "sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                     "filesystem": {"allowRead": allow, "denyRead": [ROOT, _ORIG]}}}
+    p = os.path.join(out_dir, "claude-settings.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(s, f, ensure_ascii=False, indent=1)
+    return p
+
+
+def isolated_python(py):
+    """격리가 켜져 있고 py가 레포 안(.venv)이면 레포 밖 eval 파이썬으로 바꾼다."""
+    return eval_python() if sandbox_on() and (_inside(py, ROOT) or _inside(py, _ORIG)) else py
+
+
 def run(case, work, model, py, out_dir):
+    py = isolated_python(py)
     runroot = prepare_runroot(work)
     now = (case.get("setup") or {}).get("now", NOW)
     payload = (case.get("setup") or {}).get("extra", {}).get("fire_payload", "")
@@ -206,6 +271,9 @@ def run(case, work, model, py, out_dir):
            "--model", model, "--add-dir", work, "--setting-sources", "project",
            "--allowedTools", "Bash", "Read", "Write", "Glob", "Grep", "Skill",
            "--disallowedTools", "WebSearch", "WebFetch"]
+    settings = sandbox_settings(out_dir, py)
+    if settings:
+        cmd += ["--settings", settings]
     t0 = dt.datetime.now()
     p = subprocess.run(cmd, cwd=runroot, env=env, capture_output=True, text=True, encoding="utf-8", timeout=1200)
     wall = (dt.datetime.now() - t0).total_seconds()
@@ -484,7 +552,7 @@ def main():
         before = build(case, work)
         events, wall, rc = run(case, work, a.model, a.python, out_dir)
         g = grade(case, before, work, events)
-        g["diag"].update(wall_s=round(wall, 1), exit_code=rc)
+        g["diag"].update(wall_s=round(wall, 1), exit_code=rc, sandbox=os.path.exists(os.path.join(out_dir, "claude-settings.json")))
         json.dump(g, open(os.path.join(out_dir, "grade.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
         shutil.copytree(work, os.path.join(out_dir, "work"))
         shutil.rmtree(work, ignore_errors=True)

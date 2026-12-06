@@ -31,12 +31,18 @@ SEP = "\n\n---\n\n"
 
 
 DEFAULT_MODEL_ID = "default"   # `-m`을 빼고 codex가 고르게 한다 (HYO-275)
+# codex 내장 도구 끄기 (HYO-282) — 셸(shell_tool · unified_exec) · 앱 · 플러그인 · 로컬 그림 보기 · 웹 검색. 관문 · 등급 · 자리 · 관심사와 eval 채점기(codex)가 쓴다
+NO_TOOLS = ("--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins", "--disable", "view_image",
+            "-c", 'web_search="disabled"')
 
 
 def build_cmd(bin, model, effort, schema_path, last_path):
     """`codex exec` 한 번의 명령줄 — 관문 · 자리 질의 · 관심사 질의가 같다. 프롬프트는 stdin(`-`)."""
+    # 도구를 모두 끈다 (HYO-282) — 이 단계들은 도구가 필요 없다(프롬프트는 stdin, 답은 --output-schema로 codex가 파일에 쓴다). `-s read-only`는
+    # 쓰기만 막고 디스크 전체를 읽게 둔다 — 셸이 켜져 있으면 모델이 레포 · .env를 읽을 수 있었다(실측 12/06: `head -1 …/CLAUDE.md` 성공).
+    # 입력은 인터넷에서 모은 소식 글이라 글 속 지시가 그 읽기를 시킬 수 있다. Claude 쪽 사슬의 `--tools ""`와 같은 자리, 앱 엔진(engines.CodexCliRunner)과 같은 끄기
     cmd = [*bin, "exec", *([] if model in ("", DEFAULT_MODEL_ID) else ["-m", model]),
-           "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+           "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", *NO_TOOLS,
            "-c", f'model_reasoning_effort="{effort}"', "-c", "mcp_servers={}",
            "--output-schema", str(schema_path), "-o", str(last_path), "--json"]
     if sys.platform == "win32":

@@ -78,14 +78,21 @@ def parse_answers(out):
     return json.loads(m.group(0)) if m else None
 
 
+# codex 내장 도구 끄기 — pipeline/importance/codex_backend.NO_TOOLS와 같다 (HYO-282). `-s read-only`는 읽기를 막지 않아, 예전처럼 셸로
+# prompt.md를 읽게 하면 같은 셸로 레포의 정답지도 읽을 수 있었다(실측 12/06: 셸이 켜진 codex가 레포 CLAUDE.md를 읽음). 그래서 문구 + 표본을 stdin으로 넣고 도구를 끈다
+CODEX_NO_TOOLS = ("--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins", "--disable", "view_image",
+                  "-c", 'web_search="disabled"', "-c", "mcp_servers={}")
+CODEX_STRIP_ENV = ("OPENAI_API_KEY", "CODEX_API_KEY")  # 남아 있으면 API로 과금될 수 있다 — 구독 로그인으로만 (engines.CODEX_STRIP_ENV)
+
+
 def run_codex(case, rubric, items, workdir):
-    open(os.path.join(workdir, "prompt.md"), "w", encoding="utf-8").write(prompt_for(case, rubric))
-    json.dump([{"id": x["id"], "text": x["text"]} for x in items], open(os.path.join(workdir, "items.json"), "w", encoding="utf-8"),
-              ensure_ascii=False, indent=1)
-    p = subprocess.run(["codex", "exec", "-m", JUDGES["codex"], "-s", "read-only", "--skip-git-repo-check",
-                        "prompt.md를 읽고 그 지시대로 items.json을 채점하라. JSON 배열만 출력한다."],
-                       cwd=workdir, capture_output=True, text=True, encoding="utf-8", timeout=900, shell=os.name == "nt",
-                       stdin=subprocess.DEVNULL)
+    """구독 `codex exec` — 빈 디렉터리 · 도구 없음 · 사용자 config 안 읽음 · 세션 안 남김. 문구 + 표본을 stdin으로 한 번에 (run_claude와 같은 모양)."""
+    text = prompt_for(case, rubric) + "\n\nitems.json:\n" + json.dumps([{"id": x["id"], "text": x["text"]} for x in items],
+                                                                        ensure_ascii=False, indent=1)
+    env = {k: v for k, v in os.environ.items() if k not in CODEX_STRIP_ENV}
+    p = subprocess.run(["codex", "exec", "-m", JUDGES["codex"], "-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+                        *CODEX_NO_TOOLS, "-"],
+                       input=text, cwd=workdir, env=env, capture_output=True, text=True, encoding="utf-8", timeout=900, shell=os.name == "nt")
     res = parse_answers(p.stdout)
     return (res, None) if res else (None, p.stdout[-1500:])
 

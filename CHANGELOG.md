@@ -12,6 +12,9 @@
 - `scripts/init_radar.py`: 결정 기록(ADR) repo와 수집 스냅숏 repo의 뼈대를 만듭니다 — `docs/adr/`, 감시 대상 목록, 관심사 예시, 스택 추가분 파일, 빈 등급 파일, 폴더 형식 설명. 이미 있는 파일은 건드리지 않고 원격을 만들거나 push하지 않습니다. 끝에 다음 할 일을 찍습니다
 - README에 「처음 설정」 절을 넣었습니다 — 준비물 · 뼈대 · 원격 · 실사용 모드 · 사슬 미리 보기 · 모델 없이 스텁으로 돌려 보기 · 예약, 그리고 한 주에 드는 구독 사용량 어림
 - 실사용 모드를 이력이 없는 새 데이터 폴더로 처음 열면 정기 실행 · API 그림자 · 스킬 그림자를 꺼 둔 채 엽니다. 선택은 `real-defaults.json`에 남고, 환경 변수를 직접 주면 그 값이 이깁니다. 이력이 있는 폴더는 예전처럼 켜진 채 열립니다
+- eval 격리 검사(`answer_key_access`)가 이 레포의 다른 사본도 알아봅니다. 같은 기기의 다른 체크아웃(예: 작업 공간 사본)과 다른 기기의 경로가 그 대상입니다. 예전에는 지금 체크아웃의 경로만 알아서, 다른 사본의 `CLAUDE.md` · 제품 코드를 읽어도 잡지 못했습니다. 그 탓에 `test_leak.py`가 다른 기기에서 만든 대조 기록 76건으로 늘 실패했습니다. 스킬 폴더(`…/skills/jhs-decisions`)는 이름이 같아도 빼고 봅니다
+- eval 러너(`run_case.py` · `capture.py` · `batch.py`)가 `claude -p`의 작업 폴더 밖 읽기를 막습니다(`--settings`: `permissions.blockReadsOutsideWorkingDirectories` + OS 샌드박스). 사후 탐지는 폴더 이름까지 바꾼 사본을 놓치므로, 애초에 못 읽게 했습니다. 스킬 스크립트는 레포 밖의 eval 전용 파이썬(`~/.cache/decision-radar/eval-py`, PyYAML)으로 돕니다. 샌드박스를 띄우지 못하면 격리 없이 돌지 않고 실패합니다. `RADAR_EVAL_SANDBOX=off`로 끌 수 있고, 켜졌는지는 `grade.json`의 `diag.sandbox`에 남습니다. macOS에서 확인했고 Windows는 확인하지 못했습니다
+- Codex: 주간 사슬의 모델 단계(관문 · 등급 · 자리 질의 · 관심사)와 eval 채점기(`--judge codex`)가 codex의 내장 도구를 모두 끕니다(셸 · 앱 · 플러그인 · 그림 보기 · 웹 검색). `-s read-only`는 쓰기만 막고 읽기는 디스크 전체를 허용해서, 셸이 켜진 codex가 레포 파일을 읽을 수 있었습니다(실측). 관문은 인터넷에서 모은 글을 읽으므로, 글 속 지시가 그런 읽기를 시킬 수도 있었습니다. 앱 엔진은 원래 셸을 꺼 두었고, 이번에 그림 보기도 껐습니다
 - GitHub 토큰: 환경 변수 → 레포 `.env` → `gh` 로그인 순으로 찾습니다. `gh` 로그인의 토큰을 빌리거나 토큰이 없으면 한 줄로 알리고, 어느 쪽을 썼는지 수집 기록에 남깁니다. `RADAR_GH_TOKEN_FALLBACK=0`이면 `gh` 로그인을 쓰지 않습니다
 - 수집기의 User-Agent에서 개인 계정을 빼고 `decision-radar-collector/0.1`로 바꿨습니다(`RADAR_USER_AGENT`로 바꿈)
 - 대상 repo에 `CLAUDE.md`의 「의존성 → component」 표가 없으면 PyPI 릴리스 조회 대상을 `requirements*.txt` · `pyproject.toml`에서 읽습니다. 표가 있으면 예전처럼 표만 씁니다
