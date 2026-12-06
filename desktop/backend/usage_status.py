@@ -30,7 +30,16 @@ CLAUDE_TIMEOUT = 30       # PTY 읽기 전체 상한 (초)
 CODEX_TIMEOUT = 20
 SRC_CLAUDE = "claude-usage-screen"
 SRC_CODEX = "codex-app-server"
-APP_VERSION = "0.4.0"
+def _app_version():
+    """codex app-server에 알릴 앱 버전 — desktop/package.json에서 읽는다(릴리스 때 한 곳만 올리게, HYO-283). 못 읽으면 "0"."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "package.json"), encoding="utf-8") as f:
+            return str(json.load(f).get("version") or "0")
+    except (OSError, ValueError):
+        return "0"
+
+
+APP_VERSION = _app_version()
 
 # PTY 진행 속도 — 테스트는 줄인다
 PTY_STEPS = {"trust_wait": 12.0, "quiet": 2.0, "after_type": 1.5, "read": 10.0, "settle": 1.2}
