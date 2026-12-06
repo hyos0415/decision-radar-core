@@ -27,7 +27,7 @@ flowchart LR
 
 ## 실행하기
 
-이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다. Python 3.12, Node 22.
+이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다(만드는 법은 아래 「처음 설정」). Python 3.12, Node 22.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -52,6 +52,84 @@ open "dist/mac-arm64/Decision Radar.app"                   # macOS Apple Silicon
 
 - **API 키**(`--engine api`): `.env`의 `ANTHROPIC_API_KEY`로 부릅니다. 다른 사람이 쓰거나 서비스로 돌릴 때는 이 경로를 씁니다.
 - **내 Claude Code 로그인**(`--engine claude-cli`): 내 기기에 설치하고 로그인한 공식 `claude` CLI를 `claude -p`로 부릅니다. 이 도구는 인증 정보를 읽거나 저장하지 않습니다. 로그인도 공식 CLI의 흐름(`claude auth login`)에 맡깁니다. 구독 사용은 [Anthropic의 약관과 사용 한도](https://code.claude.com/docs/en/legal-and-compliance)를 따릅니다. 그 한도는 개인의 일반적인 사용을 전제로 합니다.
+
+## 처음 설정
+
+내 프로젝트를 감시하며 주마다 돌리려면 레포 두 개(결정 기록 · 수집 스냅숏)가 더 필요합니다. `scripts/init_radar.py`가 뼈대를 만듭니다. 순서대로 따라 합니다.
+
+**1. 준비물**
+
+- Python 3.12, Node 22, git
+- `claude` CLI를 설치하고 Claude 구독 계정으로 로그인해 둔 것 (`claude auth login`). 기본 엔진이 이 CLI를 `claude -p`로 부릅니다. API 키로 돌리려면 `.env`의 `ANTHROPIC_API_KEY`와 `--engine api`
+- `GITHUB_TOKEN`: GitHub API로 릴리스 · 저장소 소식을 받을 때 씁니다 (`.env` 또는 환경 변수)
+- `gh` CLI(선택): 결정 초안을 ADR repo의 검토 PR로 올릴 때 씁니다. 없으면 앱 Inbox에서만 검토합니다 (`RADAR_REVIEW=app`)
+
+**2. 받아서 스텁 앱까지**
+
+위 「실행하기」의 명령을 먼저 한 번 돌려 환경이 맞는지 봅니다. 여기까지는 키도 모델도 쓰지 않습니다.
+
+**3. 두 레포의 뼈대 만들기**
+
+```bash
+python scripts/init_radar.py --target ../my-project            # 감시할 내 프로젝트 (여러 번 줄 수 있다)
+# 기본 위치는 이 레포 옆 ../adr · ../radar-snapshots. 바꾸려면 --adr <폴더> --snapshots <폴더>
+```
+
+만드는 것은 아래뿐이고, 이미 있는 파일은 건드리지 않습니다(다시 돌려도 안전). 원격을 만들거나 push하지는 않습니다.
+
+| 폴더 | 파일 | 용도 |
+|---|---|---|
+| ADR repo (`../adr`) | `docs/adr/` | 결정 기록. 파일 이름과 머리말 형식은 그 안의 `README.md` |
+| | `radar-targets.json` | 감시할 프로젝트 목록 (이 폴더 기준 상대 경로) |
+| | `radar-profile.yaml` | 「새로 볼 만한 것」을 고르는 관심사. 예시를 자기 것으로 바꿉니다 |
+| | `radar-stack-extra.json` | 매니페스트에 없는 기술 추가분 (아래) |
+| 수집 스냅숏 repo (`../radar-snapshots`) | `tiers.json` · `first_seen.jsonl` | 주간 사슬이 채우는 상태. 폴더 형식은 그 안의 `README.md` |
+
+대상 프로젝트는 `requirements.txt` · `package.json`과, 있으면 루트 `CLAUDE.md`의 「의존성 → component」 표에서 스택을 읽습니다. 수집 스냅숏에는 남의 글 원문이 들어가니 비공개로 둡니다.
+
+**4. 원격 붙이기**
+
+GitHub에서 비공개 repo 두 개를 빈 채로 만들고 붙입니다. 앱 실사용 모드는 ADR repo가 `main` 브랜치이고 origin이 있어야 열립니다.
+
+```bash
+git -C ../adr remote add origin <ADR repo 주소> && git -C ../adr push -u origin main
+git -C ../radar-snapshots remote add origin <data repo 주소> && git -C ../radar-snapshots push -u origin main
+```
+
+**5. 실사용 모드 환경 변수**
+
+폴더를 기본 위치에 뒀다면 `RADAR_APP_MODE=real`만 있으면 됩니다. 다른 곳에 뒀다면 `RADAR_REAL_ADR`(ADR repo) · `RADAR_SNAPSHOT_REPO`(수집 스냅숏 repo)를 더하고, 사슬이 읽는 `RADAR_TARGETS` · `RADAR_PROFILE` · `RADAR_ADR_DIR` · `RADAR_TIERS`도 같은 위치로 맞춥니다. `init_radar.py`가 끝에 내 폴더에 맞는 값을 찍어 줍니다.
+
+```bash
+RADAR_APP_MODE=real npm run dev      # desktop/ 에서. 시작 검사에 걸리면 이유를 한 줄로 말하고 열지 않습니다
+```
+
+**6. 주간 사슬을 미리 보기**
+
+```bash
+python -m collector.weekly --dry-run     # 부를 명령만 출력 (모델 · 네트워크 없음)
+```
+
+**7. 예약**
+
+한 기기에서만 예약합니다. 두 기기가 같은 주를 얼리면 두 번째는 거부되고 push가 엇갈립니다.
+
+```bash
+python -m collector.schedule_mac --check       # macOS: 예약과 같은 환경으로 claude · 로그인 · git 원격 · 대상 폴더 확인 (등록 안 함)
+python -m collector.schedule_mac --install     # 확인이 통과하면 등록
+# Windows: collector/schedule_windows.ps1 (사용법은 collector/README.md)
+```
+
+**한 주에 드는 구독 세션** — 아래는 레포 주인이 두 프로젝트를 감시하며 관찰한 값입니다. 프로젝트 수 · 소식 수에 따라 달라지니 어림으로만 봅니다. 한도는 구독 요금제를 따릅니다.
+
+- 관문(`claude -p`): 소식 10개를 한 세션에 묻습니다. 소식이 250개 안팎이면 세션 25개쯤
+- detect: 프로젝트 둘에서 17\~21세션쯤
+- 기술 등급: 의존성이 바뀌어 지문이 달라진 기술만 다시 분류합니다. 바뀐 게 없으면 0
+- 처음 한 번은 등급을 전부 매기느라 더 듭니다. 첫 주는 `--dry-run`으로 단계를 본 뒤 한 단계씩(`--from <단계>`) 돌려 보는 편이 안전합니다
+
+**스택에 기술 더하기** — 모델 id나 외부 서비스(예: 쓰는 LLM, 호스팅 서비스)처럼 의존성 파일에 안 나오는 기술은 ADR repo의 `radar-stack-extra.json`에 적습니다. 항목 하나는 `{"name": "…", "usage": "무엇에 쓰나", "source": "어디서 알았나"}`입니다. 찾는 순서는 환경 변수 `RADAR_STACK_EXTRA`(파일 경로) → ADR repo의 `radar-stack-extra.json` → 이 레포 기본값(`pipeline/importance/stack-extra.json`)이고, 어느 파일을 썼는지는 주간 보고서(`collector/out/last-tiers.json`의 `stack_extra`)에 남습니다.
+
+세부는 [`collector/README.md`](collector/README.md)(수집 · 예약 · 주간 사슬)와 [`desktop/README.md`](desktop/README.md)(앱 · 실사용 모드)를 봅니다.
 
 ## 구조
 

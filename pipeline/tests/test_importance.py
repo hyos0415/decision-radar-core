@@ -2381,15 +2381,20 @@ def test_weekly_tiers_plan_and_push_only_the_tier_file():
             subprocess.run(["git", "-C", str(work), "config", k, v], check=True, capture_output=True)
         _write(work / "other.txt", "남의 파일\n")                                                      # 커밋되면 안 된다
         tiers_path = work / "tiers.json"
-        old = os.environ.get("RADAR_TIERS")
+        extra_file = d / "extra.json"                                                              # 공개 사본은 레포 기본 stack-extra가 비어 있다 (HYO-274) — env로 고정
+        _write(extra_file, json.dumps([{"name": f"svc-{i}", "usage": "시험용 서비스", "source": "test"} for i in range(6)]))
+        old, old_x = os.environ.get("RADAR_TIERS"), os.environ.get("RADAR_STACK_EXTRA")
         os.environ["RADAR_TIERS"] = str(tiers_path)
+        os.environ["RADAR_STACK_EXTRA"] = str(extra_file)
         try:
             rc, out = _cli(["weekly-tiers", "--targets", str(t), "--plan", "--report", str(d / "rep.json")])
         finally:
             os.environ.pop("RADAR_TIERS") if old is None else os.environ.__setitem__("RADAR_TIERS", old)
+            os.environ.pop("RADAR_STACK_EXTRA") if old_x is None else os.environ.__setitem__("RADAR_STACK_EXTRA", old_x)
         rep = json.loads((d / "rep.json").read_text(encoding="utf-8"))
         assert rc == 0 and rep["model"] == "claude-cli/claude-sonnet-5-5" and rep["to_classify"] == rep["technologies"] and not tiers_path.exists(), out
         assert rep["technologies"] > 5                                                              # stack-extra(모델 id·서비스)도 함께
+        assert rep["stack_extra"] == {"file": str(extra_file), "source": "env", "entries": 6}, rep["stack_extra"]   # 어느 파일을 썼나 (HYO-274)
         assert cli_mod.push_tiers(d / "nogit" / "tiers.json", "m") == "push 안 함: git 사본이 아니다"
         cli_mod.classify(tiers_path, "stub", targets=t)
         assert cli_mod.push_tiers(tiers_path, "tiers: test") == "push 완료"

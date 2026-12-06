@@ -223,7 +223,25 @@ def cmd_classify(a):
 WEEKLY_MODEL = "claude-cli/claude-sonnet-5-5"
 CLI_ENGINES = ("claude-cli/", "codex-cli/")
 GATE_BATCH = 10    # 구독 CLI 관문은 소식 10개를 한 세션에 (확정 시트 precondition-hyo169 §7 · importance-policy §8 변경 2026-11-11 밤 — Pro 한도)
-STACK_EXTRA = Path(__file__).resolve().parent / "stack-extra.json"
+STACK_EXTRA = Path(__file__).resolve().parent / "stack-extra.json"   # 레포 기본값 — 사용자 쪽 파일이 없을 때만 (HYO-274)
+STACK_EXTRA_ADR_FILE = "radar-stack-extra.json"                       # ADR repo(= 대상 목록 파일이 있는 폴더) 안의 사용자 파일
+
+
+def resolve_stack_extra(targets_path=None, env=None):
+    """매니페스트에 없는 기술(모델 id · 서비스) 목록 파일 → (경로, 출처 "env" | "adr" | "default").
+    순서: env RADAR_STACK_EXTRA > <ADR repo>/radar-stack-extra.json (ADR repo = env RADAR_TARGETS 또는 <부모>/adr 의 대상 목록이 있는 폴더) > 레포 기본값 stack-extra.json.
+    env가 있는데 파일이 없으면 오류 — 오타가 조용히 기본값으로 떨어지지 않게 한다."""
+    env = os.environ if env is None else env
+    given = env.get("RADAR_STACK_EXTRA")
+    if given:
+        if not Path(given).is_file():
+            raise SystemExit(f"RADAR_STACK_EXTRA 파일이 없다: {given}")
+        return Path(given), "env"
+    tp = Path(targets_path or env.get("RADAR_TARGETS") or (REPO.parent / "adr" / "radar-targets.json"))
+    user = tp.parent / STACK_EXTRA_ADR_FILE
+    if user.is_file():
+        return user, "adr"
+    return STACK_EXTRA, "default"
 
 
 def default_tiers_path():
@@ -251,14 +269,17 @@ def push_tiers(path, message):
 def cmd_weekly(a):
     """주간 예약(수집 → freeze 뒤): 내 대상 전부 + stack-extra를 고정 등급 파일에 맞춘다. 실제 모델 — 지문 바뀐 기술만 부른다."""
     tiers = Path(a.tiers) if a.tiers else default_tiers_path()
-    extra = json.loads(STACK_EXTRA.read_text(encoding="utf-8")) if STACK_EXTRA.exists() else []
+    extra_path, extra_src = resolve_stack_extra()   # --targets는 사슬이 원격 HEAD로 만든 임시 사본일 수 있다 — ADR repo는 env · 기본 위치로 찾는다
+    extra = json.loads(extra_path.read_text(encoding="utf-8")) if extra_path.exists() else []
     rep = classify(tiers, a.model, targets=a.targets or True, extra=extra, real_api=True, plan=a.plan, skip_if_no_key=True,
                    call_log=a.call_log)
+    rep["stack_extra"] = {"file": str(extra_path), "source": extra_src, "entries": len(extra)}   # 어느 파일을 썼나 (HYO-274)
     rep["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     lines = report_lines(rep)
     if not a.plan and not a.no_push:                    # 파일에 커밋 안 된 변경이 있으면 올린다 (이번에 분류한 게 없어도 — 손으로 돌린 결과가 남지 않게)
         rep["push"] = push_tiers(tiers, f"tiers: {rep['finished_at'][:10]} {a.model} 분류 {len(rep['classified'])} · 기술 {rep['technologies']}")
         lines.append(rep["push"])
+    lines.append(f"스택 추가분: {extra_path} ({extra_src}, {len(extra)}개)")
     for line in lines:
         print(line)
     print(f"-> {tiers}")
