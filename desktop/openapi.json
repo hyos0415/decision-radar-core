@@ -167,6 +167,144 @@
         }
       }
     },
+    "/usage": {
+      "get": {
+        "summary": "Usage",
+        "description": "구독 사용량 (HYO-271) — 5시간 · 주간 창의 % 와 리셋. 캐시를 바로 돌려준다 (읽기는 백그라운드 — 요청을 막지 않는다).",
+        "operationId": "usage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/usage/refresh": {
+      "post": {
+        "summary": "Usage Refresh",
+        "description": "백그라운드로 사용량을 다시 읽는다 (모델 호출 0). 이미 읽는 중이면 끝난 뒤 한 번 더.",
+        "operationId": "usageRefresh",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageRefresh"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "서비스 오류 — detail 한 줄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/engine/login": {
       "post": {
         "summary": "Engine Login",
@@ -7448,6 +7586,216 @@
         ],
         "title": "Usage",
         "description": "이 작업의 모델 사용량 (HYO-98) — 호출마다 남는 llm_call 기록(product/radar/llm_log)의 합."
+      },
+      "UsageInfo": {
+        "properties": {
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "claude-cli",
+                  "codex-cli",
+                  "api"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine",
+            "description": "지금 실행 엔진 — 스텁은 null (화면은 아무것도 안 보인다)"
+          },
+          "supported": {
+            "type": "boolean",
+            "title": "Supported",
+            "description": "읽을 수 있는 엔진인가 (claude-cli · codex-cli)"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "claude-usage-screen",
+                  "codex-app-server"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "값을 읽은 곳"
+          },
+          "five_hour": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "weekly": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan",
+            "description": "요금제 (codex가 알려 준다 — 예: plus)"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At",
+            "description": "마지막으로 읽은 시각 (ISO)"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds",
+            "description": "마지막으로 읽은 지 몇 초 — 값이 없으면 null"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "값이 오래됐거나(45분 넘음) 마지막 읽기가 실패했다 — 이전 값을 그대로 보인다"
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "description": "지금 백그라운드에서 읽는 중"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "마지막 읽기가 실패한 이유 (사람 말)"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "읽을 수 없는 엔진의 한 줄 (api: 사용량 정보 없음)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "supported",
+          "source",
+          "fetched_at",
+          "stale_seconds",
+          "stale",
+          "refreshing",
+          "error"
+        ],
+        "title": "UsageInfo",
+        "description": "구독 사용량 (`GET /usage`, HYO-271) — 로그인된 구독 CLI가 스스로 보여 주는 화면·응답만 읽는다 (모델 호출 0 · 토큰 직접 사용 없음). 마지막으로 읽은 값을 캐시에서 바로 돌려준다."
+      },
+      "UsageRefresh": {
+        "properties": {
+          "started": {
+            "type": "boolean",
+            "title": "Started",
+            "description": "백그라운드 읽기를 시작했다 (이미 읽는 중이면 끝난 뒤 한 번 더)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "started"
+        ],
+        "title": "UsageRefresh"
+      },
+      "UsageWindow": {
+        "properties": {
+          "used_percent": {
+            "type": "number",
+            "title": "Used Percent",
+            "description": "이 창에서 쓴 비율 (0~100)"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At",
+            "description": "리셋 시각 ISO 8601 (codex가 알려 준다)"
+          },
+          "resets_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets Text",
+            "description": "리셋 문구 원문 (claude `/usage` 화면 — 예: `9:20pm (Asia/Seoul)`)"
+          },
+          "window_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Minutes",
+            "description": "창 길이(분) — 5시간 300 · 주간 10080"
+          }
+        },
+        "type": "object",
+        "required": [
+          "used_percent"
+        ],
+        "title": "UsageWindow",
+        "description": "구독 사용량 창 하나 (HYO-271) — 5시간 창 · 주간 창."
       },
       "ValidationError": {
         "properties": {

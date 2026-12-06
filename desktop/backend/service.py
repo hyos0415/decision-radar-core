@@ -55,6 +55,7 @@ sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한
 import devprofiles  # noqa: E402
 import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
+import usage_status  # noqa: E402
 from radar import corpus, detect_ops, engines, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
 from radar.adr_copy import copy_adr  # noqa: E402
 from radar.export import ExportRefused, GhPr  # noqa: E402
@@ -239,6 +240,7 @@ class RadarService:
                              snapshot_repo or os.environ.get("RADAR_SNAPSHOT_REPO") or SNAPSHOT_REPO_DEFAULT,
                              engine or os.environ.get("RADAR_APP_ENGINE") or self._default_engine())
         os.makedirs(self.tmp, exist_ok=True)
+        self.usage = usage_status.UsageMonitor(self)  # 구독 사용량 (HYO-271) — 자동 갱신은 serve()가 start()할 때부터
         self.lock = threading.RLock()
         # 답 접수(HYO-217): 실사용은 답을 적어 두고 바로 돌려준 뒤 git·PR 일을 export 작업이 한다. 스텁·데모는 내보내기가 로컬이라 그대로 동기
         if async_answers is None:

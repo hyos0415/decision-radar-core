@@ -205,6 +205,7 @@ def main():
         scenario_hyo263(tmp)
         scenario_hyo271(tmp)
         scenario_hyo275_codex(tmp)
+        scenario_hyo271_usage(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -3174,6 +3175,259 @@ def scenario_hyo247(tmp):
         r = c.post("/decisions/status-pr", json={"changes": [{"adr": "0010", "status": "hold", "reason": "나중에"}]})
         check("같은 날 같은 ADR을 다시 내면 시각을 붙인 새 브랜치로 (덮어쓰지 않는다)", r.status_code == 200 and r.json()["branch"].startswith(f"status/{today.replace('-', '')}-0010-")
               and r.json()["pr_number"] == 2, r.text[:300])
+
+
+USAGE_SCREEN = """\
+Settings Status   Config   Usage   Stats
+Current session
+████████████████████████▌                         49%used
+Resets 9:20pm (Asia/Seoul)
+Current week (all models)
+██████████████                                    28%used
+Resets Dec 9 at 4am (Asia/Seoul)
+
+Session
+Usage:0input,0output,0cacheread,0cachewrite
+"""
+
+FAKE_CLAUDE_USAGE = '''\
+import os, sys, time
+# 가짜 claude — 폴더 신뢰 창 → 「Yes」(아래 화살표 + 엔터)를 받아야 계속, 아니면 「No, exit」로 끝난다 → `/usage` + 엔터에 화면
+log = os.environ.get("FAKE_USAGE_LOG")
+if log:
+    open(log, "w").write(os.getcwd() + "\\n" + ("KEY" if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") else "nokey") + "\\n" + " ".join(sys.argv[1:]))
+screen = os.environ["FAKE_USAGE_SCREEN"]
+def say(s):
+    sys.stdout.write(s)
+    sys.stdout.flush()
+say("\\x1b[2J Accessing workspace:\\n\\n Quick safety check: Is this a project you created or one you trust?\\n \\u276f No, exit\\n   Yes, I trust this folder\\n Enter to confirm\\n")
+first = sys.stdin.readline()
+if "\\x1b[B" not in first:
+    say("Claude Code didn't start because this folder isn't trusted.\\n")
+    sys.exit(1)
+say("\\x1b[1mWelcome\\x1b[0m\\n> ")
+cmd = sys.stdin.readline()
+if "/usage" in cmd:
+    say(open(screen, encoding="utf-8").read())
+time.sleep(60)
+'''
+
+FAKE_CODEX_USAGE = '''\
+import json, os, sys
+if sys.argv[1:2] != ["app-server"]:
+    sys.exit(2)
+mode = os.environ.get("FAKE_CODEX_MODE", "ok")
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "initialize":
+        assert m["params"]["clientInfo"]["name"] == "decision-radar"
+        print(json.dumps({"id": m["id"], "result": {"userAgent": "fake"}}), flush=True)
+    elif m.get("method") == "account/rateLimits/read":
+        if mode == "error":
+            print(json.dumps({"id": m["id"], "error": {"code": -32000, "message": "not logged in"}}), flush=True)
+        else:
+            w = lambda p, mins, at: {"usedPercent": p, "windowDurationMins": mins, "resetsAt": at}
+            print(json.dumps({"id": m["id"], "result": {"rateLimits": {"limitId": "codex", "primary": w(12, 300, 1796565627), "secondary": w(34.5, 10080, 1797133287),
+                                                                        "planType": "plus"}, "accountId": "secret-account-id"}}), flush=True)
+'''
+
+
+def scenario_hyo271_usage(tmp):
+    """HYO-271: 구독 사용량 — 파서 · 가짜 claude(PTY)/codex로 GET /usage · 캐시 · stale · 엔진 · 실행 뒤 갱신 (모델 호출 0)."""
+    print("\n— HYO-271: 구독 사용량 —")
+    import threading
+    import time
+    import usage_status as us
+    from jobs import Jobs
+    root = os.path.join(tmp, "usage")
+    os.makedirs(root)
+
+    # 1. 파서
+    p = us.parse_claude_usage(USAGE_SCREEN)
+    check("파서: 세션 49% · 리셋 · 주간 28% · 리셋", p["five_hour"]["used_percent"] == 49 and p["five_hour"]["resets_text"] == "9:20pm (Asia/Seoul)"
+          and p["weekly"]["used_percent"] == 28 and p["weekly"]["resets_text"] == "Dec 9 at 4am (Asia/Seoul)", p)
+    squeezed = "\n".join(l.replace(" ", "") if i else l for i, l in enumerate(USAGE_SCREEN.splitlines()))
+    p = us.parse_claude_usage(squeezed)
+    check("파서: 공백이 다 빠진 화면도 읽고 리셋 문구 공백을 되돌린다", p["five_hour"]["used_percent"] == 49 and p["weekly"]["used_percent"] == 28
+          and p["weekly"]["resets_text"] == "Dec 9 at 4am (Asia/Seoul)" and p["five_hour"]["resets_text"] == "9:20pm (Asia/Seoul)", p)
+    ansi = "\x1b[2J\x1b[1mCurrent\x1b[1Csession\x1b[0m\n\x1b[32m████\x1b[0m 61.5% used\nResets 1am (Asia/Seoul)\n"
+    check("파서: ANSI · 커서 오른쪽 이동 · 소수점 · 주간 없음", us.parse_claude_usage(ansi) == {"five_hour": {"used_percent": 61.5, "resets_at": None, "resets_text": "1am (Asia/Seoul)", "window_minutes": 300}})
+    two = USAGE_SCREEN.replace("49%", "10%") + "\n" + USAGE_SCREEN.replace("49%", "77%")
+    check("파서: 화면이 다시 그려졌으면 마지막 것을 읽는다", us.parse_claude_usage(two)["five_hour"]["used_percent"] == 77)
+    for junk in ("", "hello\nworld", "Current session\nno numbers here\n"):
+        try:
+            us.parse_claude_usage(junk)
+            ok = False
+        except ValueError:
+            ok = True
+        check(f"파서: 못 읽는 화면은 오류 ({junk[:18]!r})", ok)
+    check("신뢰 창 감지: 공백이 빠져도", us._trust_dialog("Quicksafetycheck:Isthisaprojectyoucreatedoroneyoutrust?") and not us._trust_dialog("Welcome"))
+
+    # 2. 가짜 claude(PTY) 끝에서 끝 — GET /usage
+    if sys.platform != "win32":
+        fake = os.path.join(root, "fake_claude_usage.py")
+        open(fake, "w", encoding="utf-8").write(FAKE_CLAUDE_USAGE)
+        screen = os.path.join(root, "screen.txt")
+        open(screen, "w", encoding="utf-8").write(USAGE_SCREEN)
+        log = os.path.join(root, "claude-run.log")
+        saved_steps = dict(us.PTY_STEPS)
+        us.PTY_STEPS.update(trust_wait=8.0, quiet=0.5, after_type=0.3, read=6.0, settle=0.4)
+        data = os.path.join(root, "data")
+        try:
+            with _Env(RADAR_CLAUDE_BIN=fake, FAKE_USAGE_SCREEN=screen, FAKE_USAGE_LOG=log, ANTHROPIC_API_KEY="sk-must-not-leak"):
+                svc = RadarService(data)
+                svc.engine = "claude-cli"
+                c = TestClient(server.create_app(svc))
+                u0 = c.get("/usage").json()
+                check("사용량: 읽기 전에는 값 없음 · 읽을 수 있는 엔진", u0["supported"] and u0["five_hour"] is None and u0["fetched_at"] is None and u0["engine"] == "claude-cli", u0)
+                t0 = time.time()
+                r = c.post("/usage/refresh")
+                check("refresh 요청은 바로 돌아온다 (백그라운드)", r.status_code == 200 and r.json()["started"] and time.time() - t0 < 1.5, r.text)
+                _wait_usage(svc)
+                u = c.get("/usage").json()
+                check("사용량(claude): 5시간 49% · 주간 28% · 리셋 문구 · 출처", u["five_hour"]["used_percent"] == 49 and u["weekly"]["used_percent"] == 28
+                      and u["five_hour"]["resets_text"] == "9:20pm (Asia/Seoul)" and u["source"] == "claude-usage-screen" and not u["error"] and not u["stale"], u)
+                lines = open(log, encoding="utf-8").read().splitlines()
+                check("전용 폴더에서 열었다 · API 키는 지웠다 · 도구 · 설정 · MCP를 끄고 열었다", os.path.realpath(lines[0]) == os.path.realpath(os.path.join(data, us.PROBE_DIR))
+                      and lines[1] == "nokey" and "--strict-mcp-config" in lines[2] and "--tools" in lines[2], lines)
+                check("캐시 파일 <data>/usage.json (이메일 칸 없음)", os.path.exists(os.path.join(data, us.USAGE_FILE))
+                      and "email" not in open(os.path.join(data, us.USAGE_FILE), encoding="utf-8").read().lower())
+                svc2 = RadarService(data)  # 다시 시작 — 마지막 값이 바로 보인다
+                svc2.engine = "claude-cli"
+                u2 = TestClient(server.create_app(svc2)).get("/usage").json()
+                check("재시작 뒤에도 마지막 값이 바로 보임", u2["five_hour"]["used_percent"] == 49 and u2["fetched_at"] == u["fetched_at"] and u2["stale_seconds"] is not None, u2)
+                svc2.engine = "codex-cli"
+                check("엔진이 바뀌면 다른 엔진의 캐시는 보이지 않는다", svc2.usage.snapshot()["five_hour"] is None)
+                # 실패 → 이전 값은 stale로 남는다
+                with _Env(RADAR_CLAUDE_BIN=os.path.join(root, "no-such-claude")):
+                    svc.usage.refresh()
+                u = c.get("/usage").json()
+                check("읽기 실패: 이유 · 이전 값 유지 · stale", u["error"] and "claude" in u["error"] and u["five_hour"]["used_percent"] == 49 and u["stale"], u)
+                # 못 읽는 화면(구조가 바뀜) → 오류 문구
+                open(screen, "w", encoding="utf-8").write("totally different screen\n")
+                svc.usage.refresh()
+                u = c.get("/usage").json()
+                check("화면이 바뀌어 못 읽음: 오류 · 이전 값 stale", u["error"] and u["stale"] and u["five_hour"]["used_percent"] == 49, u)
+                # 낡은 값 — 45분이 넘으면 stale
+                open(screen, "w", encoding="utf-8").write(USAGE_SCREEN)
+                svc.usage.refresh()
+                check("다시 읽으면 오류 지움 · stale 아님", not c.get("/usage").json()["error"] and not c.get("/usage").json()["stale"])
+                svc.usage.state["fetched_ts"] -= us.STALE_AFTER + 60
+                check("45분 넘은 값은 stale", svc.usage.snapshot()["stale"] and svc.usage.snapshot()["stale_seconds"] > us.STALE_AFTER)
+            # Windows는 PTY가 없다
+            real_platform = sys.platform
+            sys.platform = "win32"
+            try:
+                us.read_claude(fake, os.path.join(root, "probe-win"))
+                msg = ""
+            except RuntimeError as e:
+                msg = str(e)
+            finally:
+                sys.platform = real_platform
+            check("Windows: PTY를 못 써서 이유를 돌려준다", "Windows" in msg, msg)
+        finally:
+            us.PTY_STEPS.clear()
+            us.PTY_STEPS.update(saved_steps)
+
+    # 3. 가짜 codex — app-server JSON-RPC
+    fakex = os.path.join(root, "fake_codex_usage.py")
+    open(fakex, "w", encoding="utf-8").write(FAKE_CODEX_USAGE)
+    svc = RadarService(os.path.join(root, "data-codex"))
+    svc.engine = "codex-cli"
+    c = TestClient(server.create_app(svc))
+    with _Env(RADAR_CODEX_BIN=fakex, FAKE_CODEX_MODE="ok"):
+        svc.usage.refresh()
+        u = c.get("/usage").json()
+        check("사용량(codex): 5시간 12% · 주간 34.5% · 리셋 ISO · 요금제 · 출처", u["five_hour"]["used_percent"] == 12 and u["weekly"]["used_percent"] == 34.5
+              and u["five_hour"]["resets_at"].startswith("2026-12-06T14:00:27") and u["weekly"]["window_minutes"] == 10080 and u["plan"] == "plus"
+              and u["source"] == "codex-app-server" and not u["error"], u)
+        check("codex: 계정 id는 응답 · 캐시 어디에도 없다", "secret-account-id" not in json.dumps(u) and "secret-account-id" not in open(svc.usage.path, encoding="utf-8").read())
+    with _Env(RADAR_CODEX_BIN=fakex, FAKE_CODEX_MODE="error"):
+        svc.usage.refresh()
+        u = c.get("/usage").json()
+        check("codex 오류 응답: 이유 · 이전 값 stale", u["error"] and "not logged in" in u["error"] and u["five_hour"]["used_percent"] == 12 and u["stale"], u)
+    with _Env(RADAR_CODEX_BIN=os.path.join(root, "no-such-codex")):
+        svc.usage.refresh()
+        check("codex 없음: 이유", "codex" in c.get("/usage").json()["error"])
+    w = us.parse_codex_limits({"rateLimits": {"primary": {"usedPercent": 5, "windowDurationMins": 10080, "resetsAt": 1}, "secondary": {"usedPercent": 9, "windowDurationMins": 300, "resetsAt": 2}}})
+    check("codex: 창 길이로 짝짓는다 (primary가 주간이어도)", w["weekly"]["used_percent"] == 5 and w["five_hour"]["used_percent"] == 9, w)
+
+    # 4. 엔진별 — api · 스텁은 읽지 않는다
+    calls = []
+    svc = RadarService(os.path.join(root, "data-engine"))
+    svc.usage.reader_claude = lambda *a, **k: calls.append("claude") or {"five_hour": {"used_percent": 1, "resets_at": None, "resets_text": None, "window_minutes": 300}, "weekly": None}
+    svc.usage.reader_codex = lambda *a, **k: calls.append("codex") or {"five_hour": None, "weekly": {"used_percent": 2, "resets_at": None, "resets_text": None, "window_minutes": 10080}, "plan": None}
+    c = TestClient(server.create_app(svc))
+    u = c.get("/usage").json()
+    check("스텁: 엔진 null · 읽지 않음", u["engine"] is None and not u["supported"] and u["five_hour"] is None and u["note"] is None, u)
+    svc.engine = "api"
+    u = c.get("/usage").json()
+    check("api 엔진: 「사용량 정보 없음」 한 줄 · 리더를 부르지 않는다", u["engine"] == "api" and not u["supported"] and "API 키" in u["note"]
+          and c.post("/usage/refresh").json()["started"] is False and calls == [], (u, calls))
+    svc.engine = "claude-cli"
+    svc.usage.refresh()
+    svc.engine = "codex-cli"
+    svc.usage.refresh()
+    check("엔진 선택: claude-cli → claude 리더 · codex-cli → codex 리더", calls == ["claude", "codex"], calls)
+
+    # 5. 한 번에 하나 — 겹치면 끝난 뒤 한 번 더
+    gate, started, runs = threading.Event(), threading.Event(), []
+
+    def slow(*a, **k):
+        runs.append(1)
+        started.set()
+        gate.wait(5)
+        return {"five_hour": {"used_percent": len(runs), "resets_at": None, "resets_text": None, "window_minutes": 300}, "weekly": None}
+
+    svc.engine = "claude-cli"
+    svc.usage.reader_claude = slow
+    check("refresh_async: 시작", svc.usage.refresh_async() is True)
+    started.wait(3)
+    svc.usage.refresh_async()
+    svc.usage.refresh_async()
+    check("읽는 중에는 snapshot이 refreshing · 동시에 둘이 돌지 않는다", c.get("/usage").json()["refreshing"] and len(runs) == 1, runs)
+    gate.set()
+    _wait_usage(svc)
+    check("겹친 요청은 끝난 뒤 한 번만 더 (총 2번)", len(runs) == 2 and not c.get("/usage").json()["refreshing"], runs)
+
+    # 6. 실행 뒤 갱신 — start() 전에는 자동 갱신 없음, 켠 뒤에는 작업이 끝날 때마다
+    svc = RadarService(os.path.join(root, "data-after"))
+    seen = []
+    svc.usage.reader_claude = lambda *a, **k: seen.append(1) or {"five_hour": {"used_percent": 7, "resets_at": None, "resets_text": None, "window_minutes": 300}, "weekly": None}
+    svc.engine = "claude-cli"
+    jobs = Jobs(svc, start=False)
+    jobs.submit("detect")
+    jobs.run_one(*jobs.q.get_nowait())
+    _wait_usage(svc)
+    check("자동 갱신 꺼짐(start 전): 작업이 끝나도 읽지 않는다", seen == [], seen)
+    svc.usage.enabled = True  # start()와 같다 — 주기 스레드는 따로 띄우지 않는다
+    jobs.submit("revisit")
+    jobs.run_one(*jobs.q.get_nowait())
+    _wait_usage(svc)
+    check("작업(revisit)이 끝나면 사용량을 다시 읽는다", seen == [1] and svc.usage.snapshot()["five_hour"]["used_percent"] == 7, seen)
+    import scheduling
+    sched = scheduling.Scheduler(svc)
+    orig_run, orig_due = svc.run, scheduling.due
+    svc.run = lambda flow, trigger="manual": {"ok": True}
+    scheduling.due = lambda flow, now, runs: flow == "detect"
+    try:
+        sched.tick()
+    finally:
+        svc.run, scheduling.due = orig_run, orig_due
+    _wait_usage(svc)
+    check("정기 실행이 끝나도 다시 읽는다", len(seen) == 2, seen)
+
+
+def _wait_usage(svc, timeout=40):
+    """백그라운드 읽기가 끝날 때까지 (예약된 한 번 더 포함)."""
+    import time
+    end = time.time() + timeout
+    time.sleep(0.05)
+    while time.time() < end and svc.usage.busy:
+        time.sleep(0.05)
+    time.sleep(0.05)
+    while time.time() < end and svc.usage.busy:
+        time.sleep(0.05)
 
 
 if __name__ == "__main__":

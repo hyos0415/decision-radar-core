@@ -62,6 +62,16 @@ def create_app(svc: RadarService = None, scheduler_on: bool = False, jobs: Jobs 
         """실행 엔진 상태 (HYO-99) — 구독 CLI 설치·버전·로그인 · API 키 유무. 읽기만 한다."""
         return svc.engine_info(refresh)
 
+    @app.get("/usage", response_model=S.UsageInfo, operation_id="usage")
+    def usage():
+        """구독 사용량 (HYO-271) — 5시간 · 주간 창의 % 와 리셋. 캐시를 바로 돌려준다 (읽기는 백그라운드 — 요청을 막지 않는다)."""
+        return svc.usage.snapshot()
+
+    @app.post("/usage/refresh", response_model=S.UsageRefresh, operation_id="usageRefresh")
+    def usage_refresh():
+        """백그라운드로 사용량을 다시 읽는다 (모델 호출 0). 이미 읽는 중이면 끝난 뒤 한 번 더."""
+        return {"started": svc.usage.refresh_async()}
+
     @app.post("/engine/login", response_model=S.LoginResult, operation_id="engineLogin")
     def engine_login():
         """OS 터미널에 `claude auth login --claudeai`를 연다. 로그인은 사람이 터미널에서 마치고, 화면은 `GET /engine?refresh=true`로 다시 본다."""
@@ -293,6 +303,7 @@ def serve(svc, a):
         scheduling.Scheduler(svc).start()
         print(f"정기 실행 켜짐 ({', '.join(f['slot'] + ' ' + f['flow'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"
               ", 지난 칸은 따라잡는다)", flush=True)
+    svc.usage.start()  # 구독 사용량 (HYO-271) — 시작 때 한 번, 30분마다, 작업이 끝난 뒤. 백그라운드
     import uvicorn
     uvicorn.run(create_app(svc, scheduler_on), host=a.host, port=a.port, log_level="warning")
 

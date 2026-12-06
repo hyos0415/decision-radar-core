@@ -6,6 +6,8 @@ import type { BackendStatus } from '../../../shared'
 import { cn } from '@renderer/lib/utils'
 import { Button } from '@renderer/components/ui/button'
 import { COPY } from '../../../copy'
+import { useUsage } from '@renderer/lib/useUsage'
+import { UsageDetail, UsageLine } from './UsageStatus'
 
 const POLL_MS = 3000
 const POLL_MAX_MS = 5 * 60 * 1000 // 5분 안에 연결 안 되면 멈추고 「다시 시도」
@@ -33,6 +35,7 @@ export function EngineStatus(): React.JSX.Element {
   const card = useRef<HTMLDivElement>(null)
   const timer = useRef<number | null>(null)
   const alive = useRef(true)
+  const usage = useUsage() // 구독 사용량 (HYO-271) — 버튼 아래 한 줄 · 패널 자세히
 
   function stopPolling(): void {
     if (timer.current !== null) window.clearInterval(timer.current)
@@ -164,6 +167,7 @@ export function EngineStatus(): React.JSX.Element {
           ) : null}
         </span>
       </button>
+      <UsageLine state={usage} />
       {open && (
         <div className="run-menu engine-panel" role="dialog" aria-label={c.title}>
           <div className="engine-row">
@@ -182,6 +186,7 @@ export function EngineStatus(): React.JSX.Element {
             info.cli.auth_method !== (codex ? 'chatgpt' : 'claude.ai') && (
               <p className="engine-note">{codex ? c.notSubscriptionCodex : c.notSubscription}</p>
             )}
+          <UsageDetail state={usage} />
           {error && <p className="engine-note tone-danger">{error}</p>}
           {!info && !error && <p className="engine-note">{c.checking}</p>}
 

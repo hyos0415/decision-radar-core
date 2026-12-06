@@ -312,6 +312,43 @@ html.platform-darwin .sidebar-header {
   font-size: 11px;
   line-height: 16px;
 }
+/* 구독 사용량 (HYO-271) — 「실행 엔진」 버튼 아래 한 줄 · 패널 안 자세히 */
+.engine-usage {
+  padding: 0 10px 7px 33px; /* 버튼 아이콘(15px) + 간격 아래로 글자를 맞춘다 */
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.engine-usage.muted {
+  color: var(--muted-foreground);
+}
+.engine-usage.stale {
+  font-style: italic;
+}
+.usage-detail,
+.usage-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.usage-detail {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.usage-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  overflow: hidden;
+}
+.usage-bar > div {
+  height: 100%;
+  background: var(--muted-foreground);
+}
 .engine-link {
   color: var(--foreground);
   text-decoration: underline;

@@ -41,6 +41,46 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/usage': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Usage
+     * @description 구독 사용량 (HYO-271) — 5시간 · 주간 창의 % 와 리셋. 캐시를 바로 돌려준다 (읽기는 백그라운드 — 요청을 막지 않는다).
+     */
+    get: operations['usage']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/usage/refresh': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Usage Refresh
+     * @description 백그라운드로 사용량을 다시 읽는다 (모델 호출 0). 이미 읽는 중이면 끝난 뒤 한 번 더.
+     */
+    post: operations['usageRefresh']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/engine/login': {
     parameters: {
       query?: never
@@ -2524,6 +2564,98 @@ export interface components {
        */
       cost_usd_equiv?: number | null
     }
+    /**
+     * UsageInfo
+     * @description 구독 사용량 (`GET /usage`, HYO-271) — 로그인된 구독 CLI가 스스로 보여 주는 화면·응답만 읽는다 (모델 호출 0 · 토큰 직접 사용 없음). 마지막으로 읽은 값을 캐시에서 바로 돌려준다.
+     */
+    UsageInfo: {
+      /**
+       * Engine
+       * @description 지금 실행 엔진 — 스텁은 null (화면은 아무것도 안 보인다)
+       */
+      engine: ('claude-cli' | 'codex-cli' | 'api') | null
+      /**
+       * Supported
+       * @description 읽을 수 있는 엔진인가 (claude-cli · codex-cli)
+       */
+      supported: boolean
+      /**
+       * Source
+       * @description 값을 읽은 곳
+       */
+      source: ('claude-usage-screen' | 'codex-app-server') | null
+      five_hour?: components['schemas']['UsageWindow'] | null
+      weekly?: components['schemas']['UsageWindow'] | null
+      /**
+       * Plan
+       * @description 요금제 (codex가 알려 준다 — 예: plus)
+       */
+      plan?: string | null
+      /**
+       * Fetched At
+       * @description 마지막으로 읽은 시각 (ISO)
+       */
+      fetched_at: string | null
+      /**
+       * Stale Seconds
+       * @description 마지막으로 읽은 지 몇 초 — 값이 없으면 null
+       */
+      stale_seconds: number | null
+      /**
+       * Stale
+       * @description 값이 오래됐거나(45분 넘음) 마지막 읽기가 실패했다 — 이전 값을 그대로 보인다
+       */
+      stale: boolean
+      /**
+       * Refreshing
+       * @description 지금 백그라운드에서 읽는 중
+       */
+      refreshing: boolean
+      /**
+       * Error
+       * @description 마지막 읽기가 실패한 이유 (사람 말)
+       */
+      error: string | null
+      /**
+       * Note
+       * @description 읽을 수 없는 엔진의 한 줄 (api: 사용량 정보 없음)
+       */
+      note?: string | null
+    }
+    /** UsageRefresh */
+    UsageRefresh: {
+      /**
+       * Started
+       * @description 백그라운드 읽기를 시작했다 (이미 읽는 중이면 끝난 뒤 한 번 더)
+       */
+      started: boolean
+    }
+    /**
+     * UsageWindow
+     * @description 구독 사용량 창 하나 (HYO-271) — 5시간 창 · 주간 창.
+     */
+    UsageWindow: {
+      /**
+       * Used Percent
+       * @description 이 창에서 쓴 비율 (0~100)
+       */
+      used_percent: number
+      /**
+       * Resets At
+       * @description 리셋 시각 ISO 8601 (codex가 알려 준다)
+       */
+      resets_at?: string | null
+      /**
+       * Resets Text
+       * @description 리셋 문구 원문 (claude `/usage` 화면 — 예: `9:20pm (Asia/Seoul)`)
+       */
+      resets_text?: string | null
+      /**
+       * Window Minutes
+       * @description 창 길이(분) — 5시간 300 · 주간 10080
+       */
+      window_minutes?: number | null
+    }
     /** ValidationError */
     ValidationError: {
       /** Location */
@@ -2873,6 +3005,136 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  usage: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UsageInfo']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  usageRefresh: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UsageRefresh']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
         }
       }
       /** @description 서비스 오류 — detail 한 줄 */
