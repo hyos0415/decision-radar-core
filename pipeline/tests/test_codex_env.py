@@ -128,9 +128,13 @@ def test_switch_is_read_from_dotenv_too():
 def test_codex_cmd_default_model_drops_dash_m():
     a = codex_backend.build_cmd(["codex"], "default", "medium", "S", "L")
     b = codex_backend.build_cmd(["codex"], "gpt-6-sol", "medium", "S", "L")
-    tail = ["-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-c", 'model_reasoning_effort="medium"',
+    tail = ["-s", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", *codex_backend.NO_TOOLS, "-c", 'model_reasoning_effort="medium"',
             "-c", "mcp_servers={}", "--output-schema", "S", "-o", "L", "--json"]
     assert a == ["codex", "exec", *tail, "-"] and b == ["codex", "exec", "-m", "gpt-6-sol", *tail, "-"], (a, b)
+    # HYO-282 — 도구를 모두 끈다: `-s read-only`는 읽기를 막지 않는다(실측: 셸이 켜진 codex가 레포 CLAUDE.md를 읽었다)
+    for feat in ("shell_tool", "unified_exec", "apps", "plugins", "view_image"):
+        assert ["--disable", feat] in [a[i:i + 2] for i in range(len(a) - 1)], feat
+    assert 'web_search="disabled"' in a
     be = backends.make_backend("codex-cli/default", allow_real=True, bin=FAKE)
     assert be.model == "default" and be.name == "codex-cli/default" and "-m" not in be._cmd("S", "L")
 
