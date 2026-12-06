@@ -51,7 +51,8 @@ def token_with_source():
             _AUTH["source"] = "gh"
             return t, "gh"
     if _AUTH["source"] != "none":
-        print("알림: GitHub 토큰이 없다(GITHUB_TOKEN · .env · gh 로그인 모두) — 인증 없는 GitHub API는 한도가 작다(시간당 60회, 검색은 분당 약 10회). "
+        where = "GITHUB_TOKEN · .env · gh 로그인 모두" if gh_fallback_allowed() else "GITHUB_TOKEN · .env 둘 다 — gh 로그인은 RADAR_GH_TOKEN_FALLBACK로 껐다"
+        print(f"알림: GitHub 토큰이 없다({where}) — 인증 없는 GitHub API는 한도가 작다(시간당 60회, 검색은 분당 약 10회). "
               "저장소 검색과 릴리스 조회 대부분이 실패해 소식이 거의 안 모인다. `.env`에 GITHUB_TOKEN을 넣는 것을 권한다", file=sys.stderr, flush=True)
     _AUTH["source"] = "none"
     return None, "none"

@@ -51,6 +51,8 @@ python desktop/backend/server.py --port 8765 --data-dir /tmp/radar-demo
 curl http://127.0.0.1:8765/health
 ```
 
+실사용 모드도 같은 방법으로 띄울 수 있습니다: `RADAR_APP_MODE=real python desktop/backend/server.py --port 8765` (데이터 폴더는 `RADAR_APP_DATA`, 아래 「처음 설정」 5).
+
 설치본은 이 레포의 백엔드를 띄웁니다. 묶을 때 레포 위치를 적어 두므로 레포를 옮기면 다시 묶습니다. 설치본 파일은 릴리스에 올리지 않습니다. 묶은 기기의 경로가 들어가고 서명이 ad-hoc이라 다른 기기에서는 돌지 않기 때문입니다. 화면을 고치면서 볼 때는 `npm run dev`를 씁니다. Windows 설치본(`dist\win-unpacked`)은 확인하지 않았습니다.
 
 ### 실제 모델로 돌릴 때
@@ -127,7 +129,12 @@ python -m collector.run --sources hn,huggingface --out collector/out/try
 python -m pipeline.importance weekly-tiers --model stub --no-push --tiers collector/out/try-tiers.json
 python -m pipeline.profile_filter run --snapshot collector/out/try --profile ../adr/radar-profile.yaml \
   --gate stub --tiers collector/out/try-tiers.json --out collector/out/try-gate
+python -m pipeline.detect_feed --run collector/out/try-gate --out collector/out/try-feed
 ```
+
+마지막 줄이 앱의 detect가 읽는 입력(`feed.json` · `funnel.json` 등)을 만듭니다. 스텁 경로에서는 `feed.json`이 비어 있어도(`[]`) 정상입니다 — HN · Hugging Face 소식은 내 스택의 릴리스가 아니고, 스텁 관문은 판단하지 않습니다.
+
+위 수집은 GitHub를 부르지 않습니다. 토큰 · 의존성 읽기를 확인하려면 `--sources github`로 수집합니다(토큰이 없으면 몇 분 걸리고 대부분 한도에 막힙니다). 그 기록 `run.json`에서 어떤 토큰을 썼는지는 맨 위 `github.auth`에, 조회한 의존성은 `sources.github.dependencies`에 있습니다(`pypi_from_manifests`는 `CLAUDE.md` 표가 없어 매니페스트에서 PyPI 의존성을 읽은 대상 목록).
 
 **7. 예약**
 
