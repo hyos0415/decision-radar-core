@@ -1,6 +1,6 @@
 """자리 질의 — 새 모델 소식을 이름이 아니라 「자리」로 대 본다 (HYO-168 나, `docs/design/query-topk.md` §3).
 
-  python -m pipeline.slots run --snapshot ../radar-snapshots/2026-W45 --slots ../adr/radar-slots.yaml --out pipeline/out/2026-W45 [--engine claude|stub] [--reuse]
+  python -m pipeline.slots run --snapshot ../radar-snapshots/2026-W45 --slots ../adr/radar-slots.yaml --out pipeline/out/2026-W45 [--engine claude|codex|stub] [--reuse]
 
 관문(레인 A)은 「내가 쓰는 이름에 급한 일이 생겼나」를 묻는다. 이 단계는 「내 자리에 들어올 새 후보가 나왔나」를 묻는다 —
 GPT-6.1 Terra(관문 분류 자리) · Claude Haiku 5.5(조건 추출 자리)가 이름 기반 관문에서 빠졌다.
@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from . import agent
 from .profile_filter import read_items, write_json
 
 TOPK = 3
@@ -264,6 +265,17 @@ def judge_claude(user, model="claude-sonnet-5-5", effort="medium", timeout=900, 
     return res["structured_output"], res
 
 
+def judge_codex(user, model=None, effort="medium", timeout=900, system=SYSTEM):
+    """구독 `codex exec` 한 번 (HYO-275) — judge_claude와 같은 문구 · 스키마. 빈 실행 폴더 · read-only · ephemeral · 사용자 설정 · MCP 없음 · 키 지움은
+    importance/codex_backend.build_cmd가 한다. → structured_output, 원본 (claude 쪽과 같은 모양)"""
+    from .importance import codex_backend
+    from .importance.cli_backend import CliError
+    try:
+        return codex_backend.run_structured(system, user, SCHEMA, model=model, effort=effort, timeout=timeout, tmp_prefix="radar-slots-codex-")
+    except CliError as e:
+        raise SlotError(f"codex 실패: {e}") from e
+
+
 def judge_stub(cands, slots):
     """테스트·배관용 — 제목에 자리의 지금 모델 계열 낱말이 있으면 fit 2. 모델 판단이 아니다."""
     out = []
@@ -416,8 +428,14 @@ def run(items, slots, engine="claude", out=None, reuse=False, model=None):
         if raw_path:
             write_json(raw_path, {"engine": "claude-cli", "model": model, "structured_output": so, "usage": res.get("usage"),
                                   "cost_usd_equiv": res.get("total_cost_usd"), "billing": "subscription"})
+    elif engine == "codex":
+        cm = None if model.startswith("claude") else model     # claude 모델 id(기본값 · RADAR_SLOTS_MODEL)는 codex에 넘기지 않는다
+        so, res = judge_codex(prompt(cands, slots), model=cm or agent.codex_model(), system=system_for(slots))
+        if raw_path:
+            write_json(raw_path, {"engine": "codex-cli", "model": cm or agent.codex_model(), "structured_output": so,
+                                  "usage": res.get("usage"), "cost_usd_equiv": None, "billing": "subscription"})
     else:
-        raise SlotError(f"모르는 엔진 {engine!r} (claude · stub — codex는 HYO-169)")
+        raise SlotError(f"모르는 엔진 {engine!r} (claude · codex · stub)")
     judged, dropped = validate(so, cands, slots)
     lang_adjusted = apply_lang(cands, judged, slots)
     per = rank(cands, judged, slots)
@@ -449,10 +467,11 @@ def main(argv=None):
     r.add_argument("--snapshot", required=True, help="주차 폴더 또는 items.jsonl")
     r.add_argument("--slots", required=True, help="자리 프로필 (ADR repo radar-slots.yaml)")
     r.add_argument("--out", required=True, help="결과 폴더 — profile_filter run과 같은 폴더 (detect_feed가 slots.json을 읽는다)")
-    r.add_argument("--engine", default=os.environ.get("RADAR_SLOTS_ENGINE", "claude"), help="claude(구독 claude -p) · stub")
+    r.add_argument("--engine", default=agent.engine_default("RADAR_SLOTS_ENGINE"),
+                   help="claude(구독 claude -p) · codex(구독 codex exec, HYO-275) · stub — 기본: env RADAR_SLOTS_ENGINE, 없으면 RADAR_AGENT(기본 claude)")
     r.add_argument("--reuse", action="store_true", help="slots-raw.json이 있으면 모델을 다시 부르지 않는다")
     r.add_argument("--model", default=os.environ.get("RADAR_SLOTS_MODEL", DEFAULT_MODEL),
-                   help="claude -p 모델 (전체 id, 기본 claude-sonnet-5-5 — 2026-11-12 Haiku 비교)")
+                   help="claude -p 모델 (전체 id, 기본 claude-sonnet-5-5 — 2026-11-12 Haiku 비교). codex 엔진은 claude로 시작하는 id를 무시하고 RADAR_CODEX_MODEL(없으면 codex 기본)을 쓴다")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

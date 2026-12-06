@@ -31,7 +31,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from collector import health, snapshot  # noqa: E402
-from pipeline import basis, union  # noqa: E402
+from pipeline import agent, basis, union  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 STEP_LOG = "last-weekly-steps.log"  # 예약 작업 콘솔 로그(last-weekly.log)와 달라야 한다 — 위 머리말
@@ -41,13 +41,27 @@ TOPICS_DIR = "topics"  # radar-snapshots/topics/<주차>.json — 레인 C 화�
 DEFAULT_GATE = "claude-cli/claude-haiku-5-5"  # W48(11/24)부터 구독 claude -p, 묶음 10 (HYO-169 — 11/22 뒤 Claude Pro만). W47까지 gpt-6.1-sol API
 
 
+def default_gate(env=None):
+    """관문 기본 백엔드 — RADAR_AGENT=codex면 codex-cli/<모델>, 아니면 DEFAULT_GATE (HYO-275). RADAR_GATE · --gate가 먼저다."""
+    return DEFAULT_GATE if agent.current(env) == "claude" else agent.gate_default(env)
+
+
 def gate_hint(gate):
     """관문 실패 때 볼 곳 — 엔진마다 다르다."""
     if gate.startswith("claude-cli/"):
         return "claude 로그인(`claude auth status`) · 경로(RADAR_CLAUDE_BIN — 맥은 `python -m collector.schedule_mac --check`) · 구독 한도"
     if gate.startswith("codex-cli/"):
-        return "codex 로그인 · 구독 한도"
+        return "codex 로그인(`codex login status`) · 경로(RADAR_CODEX_BIN — 맥은 `python -m collector.schedule_mac --check`) · 구독 한도"
     return "OPENAI_API_KEY(.env) · 모델 이름"
+
+
+def codex_exec_line(model, env=None):
+    """RADAR_AGENT=codex일 때 모델 단계가 실제로 돌릴 `codex exec` 명령줄 (--dry-run 표시용 — 스키마 · 답 파일은 실행마다 임시 폴더). 프롬프트는 stdin."""
+    from pipeline.importance import codex_backend
+    env = os.environ if env is None else env
+    b = env.get("RADAR_CODEX_BIN") or "codex"
+    m = model[len(codex_backend.PREFIX):] if model.startswith(codex_backend.PREFIX) else model
+    return " ".join(codex_backend.build_cmd(codex_backend.resolve_bin(b), m, "medium", "<schema.json>", "<last.json>")) + "   # stdin = 프롬프트"
 
 
 def run_step(module, args, log, cwd=REPO):
@@ -161,7 +175,7 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
     out_dir = Path(out_dir or Path(root) / "collector" / "out")
     out_dir.mkdir(parents=True, exist_ok=True)
     log = out_dir / STEP_LOG
-    gate = a.gate or (os.environ if env is None else env).get("RADAR_GATE") or DEFAULT_GATE
+    gate = a.gate or (os.environ if env is None else env).get("RADAR_GATE") or default_gate(env)
     start = STEPS.index(a.start)
     summary = {"week": a.week, "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "finished": None, "steps": [],
                "targets": None}  # 판정 기준 한 줄 — 등급·관문을 안 돌렸으면 None
@@ -334,7 +348,7 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
 
 def dry_run(a, env=None, root=REPO):
     p = paths(env, root)
-    gate = a.gate or (os.environ if env is None else env).get("RADAR_GATE") or DEFAULT_GATE
+    gate = a.gate or (os.environ if env is None else env).get("RADAR_GATE") or default_gate(env)
     wk = a.week or "<주: 얼린 뒤 최신>"
     run_out = Path(root) / "pipeline" / "out" / wk
     py = sys.executable
@@ -353,8 +367,17 @@ def dry_run(a, env=None, root=REPO):
         "revisit": f"{py} -m pipeline.revisit_feed --adr-dir {p['adr_dir']} --snapshots {p['snapshots']} --week {wk} --out {p['snapshots'] / 'revisit' / wk}",
         "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} {topics_rel(wk)}; commit; " + ("(push 없음)" if a.no_push else "push"),
     }
+    codex = agent.current(env) == "codex"
+    if codex:
+        print(f"에이전트: codex ({agent.ENV}=codex — 관문 · 등급 · 자리 · 관심사 질의가 구독 `codex exec`, 모델 {agent.codex_model(env)})")
+        tiers_model = agent.tiers_default(env)
+        steps_model = {"tiers": tiers_model, "gate": gate if gate.startswith("codex-cli/") else None,
+                       "slots": "codex-cli/" + agent.codex_model(env) if agent.engine_default("RADAR_SLOTS_ENGINE", env) == "codex" else None,
+                       "interest": "codex-cli/" + agent.codex_model(env) if agent.engine_default("RADAR_INTEREST_ENGINE", env) == "codex" else None}
     for name in STEPS[STEPS.index(a.start):]:
         print(f"{name}: {cmds[name]}")
+        if codex and steps_model.get(name):
+            print(f"    -> {codex_exec_line(steps_model[name], env)}")
     print("(--dry-run: 실행하지 않았다)")
     return 0
 

@@ -13,6 +13,9 @@
   관문(W48부터, HYO-169)이 구독 `claude -p`를 쓴다. 못 찾으면 설치를 거부한다 (HYO-182)
 - `--check`는 launchd가 주는 최소 환경 + plist의 EnvironmentVariables로 claude · 구독 로그인 · git 원격 · 대상 폴더를 확인한다.
   `--call`을 붙이면 Haiku `claude -p` 한 번(구독 세션 1개)까지 부른다
+- Codex로 돌리려면 (HYO-275): `RADAR_AGENT=codex python -m collector.schedule_mac --check` · `--install` (또는 `--agent codex`, `.env`의 RADAR_AGENT).
+  claude 대신 `codex` 절대 경로를 찾아 plist에 `RADAR_CODEX_BIN` · `RADAR_AGENT=codex`(· 정해 둔 `RADAR_CODEX_MODEL`)와 PATH를 넣고,
+  `--check`는 `codex --version` · `codex login status`(ChatGPT 로그인)를 본다 (`--call`은 `codex exec` 한 번). 기본(claude)이면 plist가 예전과 바이트 단위로 같다
 """
 import argparse
 import json
@@ -24,6 +27,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pipeline import agent as radar_agent  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
 DAYS = {"sunday": 0, "monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6}
 LABELS = {"weekly": "com.decision-radar.collector-weekly", "aws": "com.decision-radar.collector-aws"}
@@ -31,6 +39,7 @@ BASE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sb
 LAUNCHD_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK")   # launchd가 사용자 작업에 주는 것 — 나머지 셸 변수는 없다
 SUBSCRIPTION = "claude.ai"                                      # desktop/backend/engine_status.py와 같다
 CHECK_MODEL = "claude-haiku-5-5"
+CODEX_SUBSCRIPTION = "ChatGPT"                                  # `codex login status`가 「Logged in using ChatGPT」라고 말한다 (API 키면 「…using an API key」)
 
 
 def parse_day(s):
@@ -64,17 +73,36 @@ def require_claude(env=None):
     return c
 
 
-def launch_env(claude=None):
-    """plist EnvironmentVariables. claude 폴더를 PATH 맨 앞에 — npm으로 깐 claude는 같은 폴더의 node를 찾는다."""
-    head = posixpath.dirname(claude) if claude else ""            # 빈 칸은 PATH에서 「현재 폴더」라 넣지 않는다
-    dirs = ([head] if head else []) + list(BASE_PATH)
+def find_codex(env=None):
+    """지금 셸에서 codex 절대 경로 — RADAR_CODEX_BIN이 있으면 그것. 없으면 None (HYO-275)."""
+    env = os.environ if env is None else env
+    return env.get("RADAR_CODEX_BIN") or shutil.which("codex", path=env.get("PATH"))
+
+
+def require_codex(env=None):
+    c = find_codex(env)
+    if not c:
+        raise SystemExit("codex CLI를 못 찾았다 — RADAR_AGENT=codex면 관문 · 등급 · 자리 · 관심사 질의가 구독 codex exec를 쓴다. "
+                         "codex를 설치하고 `codex login`(ChatGPT)한 셸에서 다시 돌리거나 RADAR_CODEX_BIN=<절대 경로>를 준다")
+    return c
+
+
+def launch_env(claude=None, codex=None, codex_model=None):
+    """plist EnvironmentVariables. claude 폴더를 PATH 맨 앞에 — npm으로 깐 claude는 같은 폴더의 node를 찾는다.
+    codex를 주면(RADAR_AGENT=codex) 같은 방식으로 codex 폴더 · RADAR_CODEX_BIN · RADAR_AGENT(· 모델)를 더한다. 안 주면 예전 그대로."""
+    heads = [posixpath.dirname(x) for x in (codex, claude) if x]
+    dirs = [h for h in heads if h] + list(BASE_PATH)               # 빈 칸은 PATH에서 「현재 폴더」라 넣지 않는다
     env = {"PYTHONIOENCODING": "utf-8", "PATH": ":".join(dict.fromkeys(dirs))}
     if claude:
         env["RADAR_CLAUDE_BIN"] = claude
+    if codex:
+        env.update({"RADAR_AGENT": "codex", "RADAR_CODEX_BIN": codex})
+        if codex_model:
+            env["RADAR_CODEX_MODEL"] = codex_model
     return env
 
 
-def build(repo, kind, day, at, claude=None):
+def build(repo, kind, day, at, claude=None, codex=None, codex_model=None):
     """plist 사전 하나. kind = weekly | aws."""
     repo = Path(repo)
     py = str(repo / ".venv" / "bin" / "python")
@@ -86,22 +114,22 @@ def build(repo, kind, day, at, claude=None):
         "Label": LABELS[kind],
         "ProgramArguments": args,
         "WorkingDirectory": str(repo),
-        "EnvironmentVariables": launch_env(claude),
+        "EnvironmentVariables": launch_env(claude, codex, codex_model),
         "StartCalendarInterval": {"Weekday": parse_day(day), "Hour": h, "Minute": m},
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }
 
 
-def plists(a, repo=REPO, claude=None):
-    return {"weekly": build(repo, "weekly", a.weekly_day, a.weekly_time, claude),
-            "aws": build(repo, "aws", a.aws_day, a.aws_time, claude)}
+def plists(a, repo=REPO, claude=None, codex=None, codex_model=None):
+    return {"weekly": build(repo, "weekly", a.weekly_day, a.weekly_time, claude, codex, codex_model),
+            "aws": build(repo, "aws", a.aws_day, a.aws_time, claude, codex, codex_model)}
 
 
-def check_env(claude=None, base=None):
+def check_env(claude=None, base=None, codex=None, codex_model=None):
     """예약 실행과 같은 환경 — launchd가 주는 최소 변수 + plist의 EnvironmentVariables. 셸의 API 키 · RADAR_* 는 없다."""
     base = os.environ if base is None else base
-    return {**{k: base[k] for k in LAUNCHD_KEEP if k in base}, **launch_env(claude)}
+    return {**{k: base[k] for k in LAUNCHD_KEEP if k in base}, **launch_env(claude, codex, codex_model)}
 
 
 def git_remotes(repo=REPO):
@@ -119,11 +147,14 @@ def missing_targets():
     return [t["repo"] for t in run.my_targets_missing() + run.collect_only_targets()[2]["missing"]]
 
 
-def check(repo=REPO, call=False, runner=subprocess.run, base=None):
-    """[(항목, 통과, 설명)] — 등록하지 않는다."""
-    claude = find_claude(base)
-    env = check_env(claude, base)
-    rows = [("claude 경로", bool(claude), claude or "못 찾음 — RADAR_CLAUDE_BIN=<절대 경로>")]
+def check(repo=REPO, call=False, runner=subprocess.run, base=None, agent_name=None):
+    """[(항목, 통과, 설명)] — 등록하지 않는다. agent_name: claude(기본 — base의 RADAR_AGENT) | codex (HYO-275)."""
+    agent_name = agent_name or radar_agent.current(base)
+    claude = find_claude(base) if agent_name == "claude" else None
+    codex = find_codex(base) if agent_name == "codex" else None
+    env = check_env(claude, base, codex)
+    rows = [("claude 경로", bool(claude), claude or "못 찾음 — RADAR_CLAUDE_BIN=<절대 경로>")] if agent_name == "claude" else \
+        [("codex 경로", bool(codex), codex or "못 찾음 — RADAR_CODEX_BIN=<절대 경로>")]
 
     def probe(argv, timeout=60):
         try:
@@ -145,6 +176,15 @@ def check(repo=REPO, call=False, runner=subprocess.run, base=None):
         if call:
             p, out = probe([claude, "-p", "--model", CHECK_MODEL, "ok라고만 답해"], timeout=180)
             rows.append((f"{CHECK_MODEL} 호출 (구독 세션 1)", p is not None and p.returncode == 0 and bool(out), out))
+    if codex:
+        p, out = probe([codex, "--version"])
+        rows.append(("codex --version", p is not None and p.returncode == 0, out))
+        p, out = probe([codex, "login", "status"])
+        text = ((p.stdout or "") + (p.stderr or "")) if p is not None else ""
+        rows.append(("구독 로그인", p is not None and p.returncode == 0 and CODEX_SUBSCRIPTION in text, out))   # API 키 로그인이면 구독이 아니다
+        if call:
+            p, out = probe([codex, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-s", "read-only", "ok라고만 답해"], timeout=180)
+            rows.append(("codex exec 호출 (구독 세션 1)", p is not None and p.returncode == 0 and bool(out), out))
     for name, root in git_remotes(repo).items():
         if not Path(root).is_dir():
             rows.append((f"git 원격: {name}", False, f"폴더 없음 {root}"))
@@ -170,10 +210,12 @@ def install(a, repo=REPO):
     (Path(repo) / "collector" / "out").mkdir(parents=True, exist_ok=True)
     if not (Path(repo) / ".venv" / "bin" / "python").exists():
         raise SystemExit(f".venv가 없다: {Path(repo) / '.venv' / 'bin' / 'python'}")
-    claude = require_claude()
+    codex = require_codex() if a.agent == "codex" else None
+    claude = None if codex else require_claude()
+    cmodel = radar_agent._get(radar_agent.CODEX_MODEL_ENV, None) if codex else None
     agents_dir().mkdir(parents=True, exist_ok=True)
     dom = f"gui/{os.getuid()}"
-    for kind, pl in plists(a, repo, claude).items():
+    for kind, pl in plists(a, repo, claude, codex, cmodel).items():
         f = agents_dir() / f"{pl['Label']}.plist"
         _launchctl("bootout", f"{dom}/{pl['Label']}")            # 이미 있으면 갱신 — 없으면 실패해도 된다
         f.write_bytes(plistlib.dumps(pl))
@@ -181,7 +223,10 @@ def install(a, repo=REPO):
         if p.returncode != 0:
             raise SystemExit(f"launchctl bootstrap 실패({kind}): {p.stderr.strip()}")
         print(f"registered: {pl['Label']} ({kind}) -> {f}")
-    print(f"claude: {claude} (plist RADAR_CLAUDE_BIN · PATH)")
+    if codex:
+        print(f"codex: {codex} (plist RADAR_CODEX_BIN · RADAR_AGENT=codex · PATH" + (f" · RADAR_CODEX_MODEL={cmodel}" if cmodel else "") + ")")
+    else:
+        print(f"claude: {claude} (plist RADAR_CLAUDE_BIN · PATH)")
 
 
 def remove():
@@ -202,11 +247,13 @@ def main(argv=None):
     g.add_argument("--install", action="store_true")
     g.add_argument("--remove", action="store_true")
     ap.add_argument("--call", action="store_true", help="--check와 함께: Haiku claude -p 한 번 (구독 세션 1개)")
+    ap.add_argument("--agent", choices=radar_agent.AGENTS, help="모델 단계가 부르는 구독 CLI (기본: env RADAR_AGENT · .env, 없으면 claude) — HYO-275")
     ap.add_argument("--weekly-day", default="Tuesday")
     ap.add_argument("--weekly-time", default="16:00")
     ap.add_argument("--aws-day", default="Thursday")
     ap.add_argument("--aws-time", default="16:00")
     a = ap.parse_args(argv)
+    a.agent = a.agent or radar_agent.current()
     if a.install:
         install(a)
     elif a.remove:
@@ -214,17 +261,20 @@ def main(argv=None):
     elif a.check:
         if sys.platform != "darwin":
             raise SystemExit("--check는 macOS에서만 뜻이 있다 — 다른 OS는 최소 환경이 달라(Windows는 SystemRoot 등) 틀린 실패가 난다")
-        rows = check(call=a.call)
+        rows = check(call=a.call, agent_name=a.agent)
         for name, ok, detail in rows:
             print(f"{'OK ' if ok else 'NG '} {name} — {detail}")
         bad = sum(1 for _, ok, _ in rows if not ok)
-        print(f"{len(rows) - bad}/{len(rows)} 통과" + ("" if a.call else " (claude -p 호출은 --call)"))
+        print(f"{len(rows) - bad}/{len(rows)} 통과" + ("" if a.call else f" ({'codex exec' if a.agent == 'codex' else 'claude -p'} 호출은 --call)"))
         return 1 if bad else 0
     else:
-        claude = find_claude()
-        if not claude:
+        codex = find_codex() if a.agent == "codex" else None
+        claude = None if a.agent == "codex" else find_claude()
+        if a.agent == "codex" and not codex:
+            print("<!-- codex를 못 찾았다 — --install은 거부된다 (RADAR_CODEX_BIN=<절대 경로>) -->")
+        elif a.agent == "claude" and not claude:
             print("<!-- claude를 못 찾았다 — --install은 거부된다 (RADAR_CLAUDE_BIN=<절대 경로>) -->")
-        for kind, pl in plists(a, claude=claude).items():
+        for kind, pl in plists(a, claude=claude, codex=codex, codex_model=radar_agent._get(radar_agent.CODEX_MODEL_ENV, None) if codex else None).items():
             print(f"<!-- {kind} -->\n{plistlib.dumps(pl).decode('utf-8')}")
     return 0
 

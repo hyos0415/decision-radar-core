@@ -12,7 +12,7 @@
 2단계 판정 — 구독 `claude -p`로 관심사마다 한 세션 돌린다. 등급 0~2는 eval 정답과 같은 규칙이다.
   2 = 이 관심사의 특정한 새 도구·모델·기법·논문·벤치마크, 1 = 주제만 맞음, 0 = 주제 아님.
 
-  python -m pipeline.interest run --snapshot <주차 폴더> --profile <radar-profile.yaml> --out <run 폴더> [--engine claude|stub] [--reuse]
+  python -m pipeline.interest run --snapshot <주차 폴더> --profile <radar-profile.yaml> --out <run 폴더> [--engine claude|codex|stub] [--reuse]
   → <out>/interest.json (관심사마다 등급 2 · 1, 검색 순위대로) · interest-raw.json (모델 원답)
 
 목록 · detect에 잇는 것은 이 파일 밖이다 — 판정 결과의 양을 한 주 보고 정한다 (query-topk.md 변경 줄).
@@ -30,7 +30,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from . import lanes
+from . import agent, lanes
 from .interest_profile import load_profile
 from .profile_filter import read_items, write_json
 
@@ -246,6 +246,22 @@ def judge_claude(user, model=DEFAULT_MODEL, effort="medium", timeout=900):
     return res["structured_output"], res
 
 
+def _codex_model(model):
+    """claude 모델 id(기본값 · RADAR_INTEREST_MODEL)는 codex에 넘기지 않는다 — RADAR_CODEX_MODEL(없으면 codex 기본)."""
+    return agent.codex_model() if (model or "").startswith("claude") or not model else model
+
+
+def judge_codex(user, model=None, effort="medium", timeout=900):
+    """구독 `codex exec` 한 번 (HYO-275) — judge_claude와 같은 문구 · 스키마 · 격리 (importance/codex_backend.build_cmd). → structured_output, 원본"""
+    from .importance import codex_backend
+    from .importance.cli_backend import CliError
+    try:
+        return codex_backend.run_structured(JUDGE_SYSTEM, user, JUDGE_SCHEMA, model=_codex_model(model), effort=effort, timeout=timeout,
+                                            tmp_prefix="radar-interest-codex-")
+    except CliError as e:
+        raise InterestError(f"codex 실패: {e}") from e
+
+
 def judge_stub(user, n):
     """테스트 · 배관용 — 글 번호를 3으로 나눈 나머지 1 → 2, 2 → 1, 0 → 0. 모델 판단이 아니다."""
     return {"labels": [{"n": k, "grade": {1: 2, 2: 1, 0: 0}[k % 3], "why": "stub"} for k in range(1, n + 1)]}, {}
@@ -258,7 +274,8 @@ def judge_interest(interest, ids, items, excludes, engine, model):
         listing = "\n\n".join(f"[{i}]\n{doc_brief(items[d])}" for i, d in enumerate(part, 1))
         user = f"{interest_card(interest, excludes)}\n\n글 {len(part)}개:\n\n{listing}"
         for attempt in (1, 2):
-            so, res = judge_stub(user, len(part)) if engine == "stub" else judge_claude(user, model)
+            so, res = (judge_stub(user, len(part)) if engine == "stub" else judge_codex(user, model) if engine == "codex"
+                       else judge_claude(user, model))
             got, problems = check_labels(so, len(part))
             if not problems:
                 break
@@ -358,6 +375,17 @@ def pick_claude(cands, profile, model, n=PICK_N, timeout=900):
     return res["structured_output"], res
 
 
+def pick_codex(cands, profile, model, n=PICK_N, timeout=900):
+    """pick_claude의 codex판 (HYO-275) — 같은 문구 · 스키마."""
+    from .importance import codex_backend
+    from .importance.cli_backend import CliError
+    try:
+        return codex_backend.run_structured(PICK_SYSTEM.format(n=n), pick_prompt(cands, profile), PICK_SCHEMA, model=_codex_model(model),
+                                            timeout=timeout, tmp_prefix="radar-interest-pick-codex-")
+    except CliError as e:
+        raise InterestError(f"codex 실패: {e}") from e
+
+
 def choose_week(per, profile, engine, model, old=None, n=PICK_N):
     """주 n건 → (to_detect, 기록). 모델이 실패하거나 하나도 못 고르면 코드 규칙(pick_fallback)으로."""
     cands = pick_candidates(per)
@@ -371,13 +399,13 @@ def choose_week(per, profile, engine, model, old=None, n=PICK_N):
         return picks, {**info, "engine": "stub", "dropped": dropped}
     for attempt in (1, 2):
         try:
-            so, res = pick_claude(cands, profile, model, n)
+            so, res = pick_codex(cands, profile, model, n) if engine == "codex" else pick_claude(cands, profile, model, n)
         except (InterestError, subprocess.TimeoutExpired) as e:
             err = str(e)[:300]
             continue
         picks, dropped = check_picks(so, cands, n)
         if picks:
-            return picks, {**info, "engine": "claude", "model": model, "dropped": dropped, "attempts": attempt,
+            return picks, {**info, "engine": engine, "model": model if engine == "claude" else _codex_model(model), "dropped": dropped, "attempts": attempt,
                            "usage": res.get("usage"), "cost_usd_equiv": res.get("total_cost_usd")}
         err = f"고른 것이 없다 (버림 {dropped})"
     return pick_fallback(cands, profile, n), {**info, "engine": "fallback", "error": err}
@@ -420,11 +448,11 @@ def run(items, profile, engine="claude", model=DEFAULT_MODEL, out=None, reuse=Fa
     if raw_path:
         raw["_pick"] = {"ids": [c["id"] for c in pick_candidates(per)], "to_detect": to_detect, "info": pick_info}
         write_json(raw_path, raw)
-    return {"engine": engine, "model": model if engine == "claude" else None, "k": k, "lane_b": len(lane_b),
+    return {"engine": engine, "model": model if engine == "claude" else _codex_model(model) if engine == "codex" else None, "k": k, "lane_b": len(lane_b),
             "interests": per, "failed": failed, "to_detect": to_detect, "pick": pick_info,
             "counts": {"picks": sum(len(v["picks"]) for v in per.values()), "topical": sum(len(v["topical"]) for v in per.values()),
                        "to_detect": len(to_detect),
-                       "sessions": sum(len(v["raw"]) for k_, v in raw.items() if k_ != "_pick") + (1 if pick_info.get("engine") == "claude" and not pick_info.get("reused") else 0)}}
+                       "sessions": sum(len(v["raw"]) for k_, v in raw.items() if k_ != "_pick") + (1 if pick_info.get("engine") in ("claude", "codex") and not pick_info.get("reused") else 0)}}
 
 
 def summary_line(res):
@@ -445,7 +473,8 @@ def main(argv=None):
     r.add_argument("--profile", default=os.environ.get("RADAR_PROFILE"), required=not os.environ.get("RADAR_PROFILE"),
                    help="radar-profile.yaml (기본: RADAR_PROFILE)")
     r.add_argument("--out", required=True, help="결과 폴더 — profile_filter run과 같은 폴더")
-    r.add_argument("--engine", default=os.environ.get("RADAR_INTEREST_ENGINE", "claude"), choices=["claude", "stub"])
+    r.add_argument("--engine", default=agent.engine_default("RADAR_INTEREST_ENGINE"), choices=["claude", "codex", "stub"],
+                   help="기본: env RADAR_INTEREST_ENGINE, 없으면 RADAR_AGENT(기본 claude). codex(구독 codex exec)는 HYO-275")
     r.add_argument("--model", default=DEFAULT_MODEL)
     r.add_argument("--k", type=int, default=TOPK)
     r.add_argument("--reuse", action="store_true", help="interest-raw.json에 같은 후보의 판정이 있으면 모델을 다시 부르지 않는다")
