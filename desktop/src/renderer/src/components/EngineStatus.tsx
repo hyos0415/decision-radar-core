@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Cpu, Loader2, XCircle } from 'lucide-react'
-import { api } from '@renderer/lib/api'
+import { api, setBaseUrl } from '@renderer/lib/api'
 import type { EngineInfo, LoginResult } from '@renderer/lib/api'
+import type { BackendStatus } from '../../../shared'
 import { cn } from '@renderer/lib/utils'
 import { Button } from '@renderer/components/ui/button'
 import { COPY } from '../../../copy'
@@ -40,16 +41,27 @@ export function EngineStatus(): React.JSX.Element {
 
   useEffect(() => {
     alive.current = true
-    api
-      .engine()
-      .then((i) => {
-        if (alive.current) setInfo(i)
-      })
-      .catch((e: unknown) => {
-        if (alive.current) setError(e instanceof Error ? e.message : COPY.engine.loadFailed)
-      })
+    // 사이드바는 백엔드보다 먼저 뜬다 — 마운트 때 한 번만 물으면 준비 전 실패(「백엔드에 연결하지 못했어요」)가 그대로 남는다 (HYO-279).
+    // 백엔드 상태를 지켜보다가 준비되면(재시작 뒤 다시 준비돼도) 그때 묻는다. App이 render 중에 주소를 맞추기 전일 수 있어 여기서도 맞춘다
+    const load = (b: BackendStatus): void => {
+      if (!(b.status === 'ready' && b.baseUrl)) return
+      setBaseUrl(b.baseUrl)
+      api
+        .engine()
+        .then((i) => {
+          if (!alive.current) return
+          setInfo(i)
+          setError(null)
+        })
+        .catch((e: unknown) => {
+          if (alive.current) setError(e instanceof Error ? e.message : COPY.engine.loadFailed)
+        })
+    }
+    void window.radar.getBackend().then(load)
+    const off = window.radar.onBackendStatus(load)
     return () => {
       alive.current = false
+      off()
       stopPolling()
     }
   }, [])
