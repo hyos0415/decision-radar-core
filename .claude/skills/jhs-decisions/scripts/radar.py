@@ -245,6 +245,17 @@ def norm(s):
     return re.sub(r"\s+", " ", (s or "").strip().lower())
 
 
+_TECH_SEP = re.compile(r"[-_.\s]+")
+
+
+def norm_tech(s):
+    """기술 이름 → 비교 키 (R14 · R7, HYO-284). 데이터 등록부와 같은 규칙: 앞뒤 공백을 떼고 [-_.\\s]+ → "-", 소문자
+    (registry/lookup.normalize, docs/design/data-registry.md §5-5 — 이 스크립트는 ADR repo로 따로 배포돼 registry를 import하지 못해
+    옮겨 둔다. test_radar가 두 규칙을 대조한다). 실측 12/07: `EmbeddingGemma 2`와 기존 ADR의 `embeddinggemma-2`를 다른 기술로 봐
+    같은 결정의 초안이 또 나왔다. 이름 자체가 다른 같은 기술(제품 이름 ↔ 패키지 이름)은 규칙이 아니라 등록부의 별칭 몫이다."""
+    return _TECH_SEP.sub("-", (s or "").strip()).lower()
+
+
 def cmd_match(a):
     """R7(F-CAPTURE) / R14(F-DETECT) 동일성 판정.
 
@@ -260,7 +271,7 @@ def cmd_match(a):
     release = norm_release(a.release)
     for x in load_all(a.adr_dir):
         fm = x["fm"] or {}
-        same_tech = norm(fm.get("technology")) == norm(a.technology)
+        same_tech = norm_tech(fm.get("technology")) == norm_tech(a.technology)
         comps = {(norm(e.get("repo")), norm(e.get("component"))) for e in fm.get("affected") or []}
         same_comp = (norm(a.repo), norm(a.component)) in comps
         if same_tech and same_comp:

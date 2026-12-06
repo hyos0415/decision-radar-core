@@ -307,6 +307,25 @@ def _(t):
     assert m["overlap"] == [] and m["related"] == []                    # JHS-011
 
 
+@case("match: 기술 이름 표기 차이를 같은 기술로 — 등록부 정규화 규칙과 같다 (HYO-284: EmbeddingGemma 2 ↔ embeddinggemma-2)")
+def _(t):
+    a = os.path.join(t, "adr")
+    for name in ("bedrock-guardrails", "BEDROCK_GUARDRAILS", " Bedrock.Guardrails "):
+        m = run("match", a, "--technology", name, "--repo", "medical-mate", "--component", "pii-guard")
+        assert m["overlap"] == ["0003"], (name, m)
+    m = run("match", a, "--technology", "BedrockGuardrails", "--repo", "medical-mate", "--component", "pii-guard")
+    assert m["overlap"] == [], m                                        # 띄어쓰기를 지운 것은 다른 이름 — 규칙이 아니라 별칭 몫
+    # 스크립트 규칙 = 등록부 규칙 (radar.py는 registry를 import하지 못해 옮겨 두었다 — 어긋나면 여기서 잡는다)
+    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "..", "..")))
+    from registry import lookup
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("radar_mod", JHS)
+    radar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(radar)
+    for s in ("EmbeddingGemma 2", "embeddinggemma-2", "llama.cpp", "Amazon Bedrock", " a__b..c - d ", "FastAPI", "", None):
+        assert radar.norm_tech(s) == lookup.normalize(s), (s, radar.norm_tech(s), lookup.normalize(s))
+
+
 RESPONSE_ADR = """---
 status: adopted
 technology: vLLM
