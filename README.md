@@ -61,7 +61,8 @@ open "dist/mac-arm64/Decision Radar.app"                   # macOS Apple Silicon
 
 - Python 3.12, Node 22, git
 - `claude` CLI를 설치하고 Claude 구독 계정으로 로그인해 둔 것 (`claude auth login`). 기본 엔진이 이 CLI를 `claude -p`로 부릅니다. API 키로 돌리려면 `.env`의 `ANTHROPIC_API_KEY`와 `--engine api`
-- `GITHUB_TOKEN`: GitHub API로 릴리스 · 저장소 소식을 받을 때 씁니다 (`.env` 또는 환경 변수)
+- `GITHUB_TOKEN`: GitHub API로 릴리스 · 저장소 소식을 받을 때 씁니다 (`.env` 또는 환경 변수). **없으면 `gh auth token`으로 내 `gh` 로그인의 토큰을 빌립니다** — 그럴 때는 수집이 한 줄로 알리고, 수집 기록 `run.json`의 `github.auth`에 `env` · `gh` · `none`으로 남습니다. 내 `gh` 로그인을 쓰지 못하게 하려면 `RADAR_GH_TOKEN_FALLBACK=0`
+- 수집기가 보내는 User-Agent는 `decision-radar-collector/0.1`로 개인 정보가 없습니다. 연락처를 요구하는 출처에 쓰려면 `RADAR_USER_AGENT`로 바꿉니다
 - `gh` CLI(선택): 결정 초안을 ADR repo의 검토 PR로 올릴 때 씁니다. 없으면 앱 Inbox에서만 검토합니다 (`RADAR_REVIEW=app`)
 
 **2. 받아서 스텁 앱까지**

@@ -37,6 +37,10 @@ python collector/tests/test_weekly.py                     # 오프라인 — 가
 
 출력: `items.jsonl`(항목 한 줄에 하나) + `run.json`(출처별 요청 수·실패·건수·벤더 규칙 결과·200이 아닌 응답).
 
+**GitHub 토큰 (HYO-271)** — `GITHUB_TOKEN`(`.env` 또는 환경 변수)을 먼저 보고, 없으면 `gh auth token`으로 `gh` 로그인의 토큰을 빌린다 (`sources/github.py` `token_with_source` — 벤더의 GitHub 릴리스 · `pipeline/union.py`도 같은 함수). 빌릴 때는 stderr에 한 줄 알리고, 어떤 토큰을 썼는지 `run.json`의 `github.auth`(`env` · `gh` · `none` · GitHub를 안 불렀으면 `unused`)와 GitHub 출처 보고의 `auth`에 남긴다. 내 `gh` 로그인을 쓰지 못하게 하려면 `RADAR_GH_TOKEN_FALLBACK=0`(`off` · `false`도 된다) — 이때 `GITHUB_TOKEN`이 없으면 비인증(`none`)으로 돈다. 맥 예약(launchd)처럼 `.env`에 토큰을 두지 않고 `gh` 로그인에 기대는 기기는 `run.json`이 `gh`로 찍힌다.
+
+**User-Agent** — 수집기는 `decision-radar-collector/0.1`로 요청한다(개인 정보 없음). 연락처를 요구하는 출처가 생기면 `RADAR_USER_AGENT`로 통째로 바꾼다 (예: `my-radar/1 (me@example.org)`).
+
 ## 주간 스냅숏 (HYO-72)
 
 weekly 예약 실행은 수집이 끝나면 `collector.snapshot freeze --push`로 한 주를 **`corpus@<ISO 주차>`**로 얼려 private data repo `hyos0415/radar-snapshots`(로컬 `../radar-snapshots`, 환경 변수 `RADAR_SNAPSHOT_REPO`)에 push한다. 폴더 형식은 그 repo의 README.

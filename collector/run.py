@@ -228,6 +228,7 @@ def main(argv=None):
             f.write(json.dumps(it.to_dict(), ensure_ascii=False) + "\n")
     run["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     run["items"] = len(all_items)
+    run["github"] = {"auth": github.auth_source()}   # env(GITHUB_TOKEN) · gh(gh auth token 대체) · none · unused(GitHub를 안 불렀다) — HYO-271
     run["http"] = {"requests": len(fetcher.log),
                    "non_200": [{"url": u, "status": s, "attempts": n} for u, s, n in fetcher.log if s != 200],
                    "redirects": [{"url": u, "final": f} for u, f in dict(fetcher.redirects).items()]}

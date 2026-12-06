@@ -81,6 +81,7 @@ META_FILE = "app-meta.json"
 EVENTS_FILE = "events.jsonl"
 RUNS_FILE = "runs.jsonl"
 EXPERIMENTS_FILE = "experiments.jsonl"  # 실험해 보기 결과 한 줄씩 (HYO-116)
+REAL_DEFAULTS_FILE = "real-defaults.json"  # 실사용 첫 시작의 기본값 선택 (HYO-271) — 이력 없는 새 폴더에서만 만든다
 SHADOW_FILE = "shadow.jsonl"  # API 그림자 기록 (HYO-99 3단계) — 화면에 안 띄운다
 SKILL_SHADOW_DIR = "shadow-skill"  # 스킬 그림자 (HYO-166, 비교 프로토콜 §7 「같은 순간 짝」) — <data>/shadow-skill/<주>/. 11/22까지 봉인
 SKILL_SHADOW_INDEX = "index.jsonl"  # 주마다 한 줄 — 성공 · 실패 · 이유만 (내용은 주 폴더에)
@@ -290,13 +291,66 @@ class RadarService:
         if not os.environ.get("RADAR_TOPICS_DIR"):
             self.topics_dir = os.path.join(snapshot_repo, TOPICS_DIR_REAL)
         # API 그림자 (사용자 10/26): 주 엔진이 구독 CLI면 같은 입력을 API로도 돌려 기록만 — 4주 뒤 엔진 비교. RADAR_SHADOW=off로 끈다
-        self.shadow = engine == "claude-cli" and os.environ.get("RADAR_SHADOW", "on") != "off"
+        # 첫 실사용 시작(이력 없는 새 데이터 폴더)이면 기본이 꺼짐이다 (HYO-271) — 환경 변수를 직접 준 칸은 그 값이 이긴다
+        self.real_defaults = self._real_defaults()
+        shadow_on = os.environ.get("RADAR_SHADOW", "on" if self.real_defaults["shadow"] else "off") != "off"
+        self.shadow = engine == "claude-cli" and shadow_on
         # 스킬 그림자 (HYO-166, 사용자 11/3): 정기 detect 뒤 같은 기기에서 스킬 detect를 구독 CLI로 — 기록만, 봉인. RADAR_SKILL_SHADOW=off로 끈다
-        self.skill_shadow = engine == "claude-cli" and os.environ.get("RADAR_SKILL_SHADOW", "on") != "off"
+        # API 그림자와 같은 기본값을 따른다 (둘 다 사용량을 쓴다)
+        skill_on = os.environ.get("RADAR_SKILL_SHADOW", "on" if self.real_defaults["shadow"] else "off") != "off"
+        self.skill_shadow = engine == "claude-cli" and skill_on
         # 검토 PR (HYO-158, 사용자 11/2): detect 초안을 ADR repo PR로 — merge = 채택 · close = 기각. RADAR_REVIEW=app이면 앱 Inbox에서만
         self.review_pr = os.environ.get("RADAR_REVIEW", "pr") != "app"
         self.real_info = {"adr_repo": adr_root, "snapshot_repo": snapshot_repo, "claude_bin": claude_bin, "shadow": self.shadow,
                           "skill_shadow": self.skill_shadow, "review": "pr" if self.review_pr else "app"}
+
+    def _real_defaults(self):
+        """실사용 첫 시작의 기본값 (HYO-271). 정기 실행 · API 그림자는 사용량을 쓰므로, 이력이 없는 새 데이터 폴더의 첫 시작은 꺼진 채 연다.
+        - `<data>/real-defaults.json`이 있으면 그 값 (한 번 정한 선택은 재시작해도 같다 — 지우면 다시 정한다)
+        - 없고 `runs.jsonl`이 있으면 이력이 있는 폴더 — 예전 기본(켜짐), 파일은 만들지 않는다
+        - 둘 다 없으면 첫 시작 — 꺼짐으로 정하고 파일에 남긴다
+        환경 변수(RADAR_SCHEDULE · RADAR_SHADOW)를 직접 준 칸은 이 값보다 항상 우선한다 (소비하는 쪽에서)."""
+        path = os.path.join(self.data_dir, REAL_DEFAULTS_FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            return {"schedule": bool(d.get("schedule")), "shadow": bool(d.get("shadow")), "first_start": bool(d.get("first_start", True))}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            return {"schedule": False, "shadow": False, "first_start": True}  # 읽을 수 없는 파일 — 안전한 쪽(꺼짐)
+        if os.path.exists(self.runs_path):
+            return {"schedule": True, "shadow": True, "first_start": False}
+        rec = {"schedule": False, "shadow": False, "first_start": True, "decided": dt.date.today().isoformat(),
+               "note": "새 데이터 폴더의 첫 실사용 시작 — 정기 실행 · API 그림자를 꺼 둔다. 켜려면 RADAR_SCHEDULE=on · RADAR_SHADOW=on, 또는 이 파일의 값을 true로 고친다"}
+        try:
+            os.makedirs(self.data_dir, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(rec, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+        return {"schedule": False, "shadow": False, "first_start": True}
+
+    def schedule_default_on(self):
+        """정기 실행을 켤지 — RADAR_SCHEDULE이 있으면 그 값, 없으면 실사용은 첫 시작 기본값 (이력 있는 폴더는 켜짐), 그 밖의 모드는 꺼짐."""
+        env = os.environ.get("RADAR_SCHEDULE")
+        if env is not None:
+            return env == "on"
+        return self.mode == "real" and bool(self.real_defaults["schedule"])
+
+    def real_defaults_notice(self):
+        """첫 시작이라 기본을 꺼 둔 칸이 있으면 알림 한 줄 (없으면 None) — 서버 시작 로그가 찍는다."""
+        if self.mode != "real" or not self.real_defaults["first_start"]:
+            return None
+        off = []
+        if os.environ.get("RADAR_SCHEDULE") is None and not self.real_defaults["schedule"]:
+            off.append("정기 실행")
+        if os.environ.get("RADAR_SHADOW") is None and not self.real_defaults["shadow"]:
+            off.append("API 그림자")
+        if not off:
+            return None
+        return (f"첫 실사용 시작이라 {' · '.join(off)}은(는) 꺼 둔다 (사용량 보호). 켜려면 RADAR_SCHEDULE=on RADAR_SHADOW=on으로 다시 시작하거나 "
+                f"{os.path.join(self.data_dir, REAL_DEFAULTS_FILE)}의 값을 true로 고친다")
 
     def _api_key(self):
         return bool(load_dotenv().get("ANTHROPIC_API_KEY"))

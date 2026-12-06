@@ -5,7 +5,15 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "decision-radar-collector/0.1 (personal research; github.com/hyos0415)"
+import os
+
+DEFAULT_UA = "decision-radar-collector/0.1"   # 개인 식별 정보 없는 일반 이름 (HYO-271)
+UA = DEFAULT_UA
+
+
+def user_agent():
+    """RADAR_USER_AGENT가 있으면 그 값 — 연락처를 요구하는 출처에 쓴다. 없으면 일반 이름."""
+    return (os.environ.get("RADAR_USER_AGENT") or "").strip() or UA
 
 
 class Fetcher:
@@ -37,7 +45,7 @@ class Fetcher:
         while True:
             attempt += 1
             self._wait(host)
-            req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, **(headers or {})})
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": user_agent(), **(headers or {})})
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     body = r.read()

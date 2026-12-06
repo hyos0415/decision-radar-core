@@ -1061,6 +1061,128 @@ def test_fetcher_post_json():
     assert f.log == [("https://api.osv.dev/v1/querybatch", 200, 1)]
 
 
+class _EnvPatch:
+    """환경 변수 몇 칸을 바꿨다가 되돌린다 (None = 지움)."""
+    def __init__(self, **kv):
+        self.kv = kv
+        self.saved = {}
+
+    def __enter__(self):
+        import os
+        for k, v in self.kv.items():
+            self.saved[k] = os.environ.get(k)
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        return self
+
+    def __exit__(self, *a):
+        import os
+        for k, v in self.saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def _fake_gh(token, calls):
+    """subprocess.run 대역 — `gh auth token`이면 token을 돌려주고 호출을 센다."""
+    import subprocess
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0 if token else 1, stdout=(token + "\n") if token else "", stderr="")
+    return run
+
+
+def _auth_with(env, gh_token):
+    """토큰 정하기를 한 번 돌린다 → (토큰, 출처, gh 호출 수, stderr 글)."""
+    import contextlib
+    import io
+    calls, err = [], io.StringIO()
+    orig = github.subprocess.run
+    github.subprocess.run = _fake_gh(gh_token, calls)
+    github._AUTH["source"] = None
+    try:
+        with _EnvPatch(**env), contextlib.redirect_stderr(err):
+            tok, src = github.token_with_source()
+    finally:
+        github.subprocess.run = orig
+    return tok, src, len(calls), err.getvalue()
+
+
+def test_github_auth_env_wins_without_calling_gh():
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": "env-tok", "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok")
+    assert (tok, src, n, err) == ("env-tok", "env", 0, ""), (tok, src, n, err)
+    assert github.auth_source() == "env"
+
+
+def test_github_auth_gh_fallback_is_announced_and_recorded():
+    # 예약 수집(맥 launchd)이 지금 쓰는 길 — GITHUB_TOKEN 없이 gh 로그인으로 동작해야 한다
+    tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "gh-tok")
+    assert (tok, src, n) == ("gh-tok", "gh", 1), (tok, src, n)
+    assert "gh auth token" in err and "RADAR_GH_TOKEN_FALLBACK=0" in err and "gh-tok" not in err   # 알리되 토큰은 찍지 않는다
+    assert github.auth_source() == "gh"
+
+
+def test_github_auth_optout_never_calls_gh():
+    for val in ("0", "off", "false"):
+        tok, src, n, err = _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": val}, "gh-tok")
+        assert (tok, src, n, err) == (None, "none", 0, ""), (val, tok, src, n, err)
+    tok, src, _, _ = _auth_with({"GITHUB_TOKEN": "env-tok", "RADAR_GH_TOKEN_FALLBACK": "0"}, "gh-tok")
+    assert (tok, src) == ("env-tok", "env")                 # 끄는 것은 gh 대체 경로뿐 — 환경 변수 토큰은 그대로
+
+
+def test_github_auth_none_when_gh_missing_or_logged_out():
+    assert _auth_with({"GITHUB_TOKEN": None, "RADAR_GH_TOKEN_FALLBACK": None}, "")[:2] == (None, "none")
+
+
+def test_github_api_headers_follow_auth_source():
+    orig = github.subprocess.run
+    github.subprocess.run = _fake_gh("gh-tok", [])
+    try:
+        with _EnvPatch(GITHUB_TOKEN=None, RADAR_GH_TOKEN_FALLBACK=None):
+            headers, auth = github.api_headers_with_auth()
+        assert auth == "gh" and headers["Authorization"] == "Bearer gh-tok"
+        with _EnvPatch(GITHUB_TOKEN=None, RADAR_GH_TOKEN_FALLBACK="0"):
+            headers, auth = github.api_headers_with_auth()
+        assert auth == "none" and "Authorization" not in headers
+    finally:
+        github.subprocess.run = orig
+
+
+def test_user_agent_is_generic_and_overridable():
+    with _EnvPatch(RADAR_USER_AGENT=None):
+        assert fetch.user_agent() == "decision-radar-collector/0.1"
+        assert "hyos0415" not in fetch.user_agent() and "github.com" not in fetch.user_agent()
+    with _EnvPatch(RADAR_USER_AGENT="my-radar/2 (me@example.org)"):
+        assert fetch.user_agent() == "my-radar/2 (me@example.org)"
+    with _EnvPatch(RADAR_USER_AGENT="  "):
+        assert fetch.user_agent() == fetch.DEFAULT_UA          # 빈 값은 기본으로
+
+
+def test_user_agent_goes_out_on_the_request():
+    import io
+    import urllib.request
+    seen = []
+
+    class Resp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(req, timeout=60):
+        seen.append(req.get_header("User-agent"))
+        return Resp(b"ok")
+
+    orig = urllib.request.urlopen
+    urllib.request.urlopen = fake_urlopen
+    try:
+        f = fetch.Fetcher(sleep=lambda s: None)
+        with _EnvPatch(RADAR_USER_AGENT=None):
+            f.get("https://example.org/a")
+        with _EnvPatch(RADAR_USER_AGENT="x/1 (a@b.c)"):
+            f.get("https://example.org/b")
+    finally:
+        urllib.request.urlopen = orig
+    assert seen == ["decision-radar-collector/0.1", "x/1 (a@b.c)"], seen
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

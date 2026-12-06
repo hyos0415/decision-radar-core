@@ -1,12 +1,13 @@
 """GitHub (doc-pipeline §4-3). 신규 repo 두 통로 + 오래됐는데 지금 뜨는 것(통로 ③ 스타 급증) + 스택 의존성의 릴리스(조회).
 
 repo 자체가 1차 출처라 2단계 검증이 거의 공짜다. topic·언어·키워드로 미리 자르지 않는다.
-토큰: GITHUB_TOKEN 환경 변수, 없으면 `gh auth token`.
+토큰: GITHUB_TOKEN 환경 변수, 없으면 `gh auth token`(쓰면 한 줄 알리고 run.json에 남긴다 — RADAR_GH_TOKEN_FALLBACK=0으로 금지, HYO-271).
 """
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.parse
 from pathlib import Path
@@ -18,15 +19,43 @@ API = "https://api.github.com"
 _GH_REPO = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 
 
-def token():
+_AUTH = {"source": None}   # 마지막으로 토큰을 정한 방법 — "env" | "gh" | "none". run.json의 github.auth가 읽는다 (HYO-271)
+
+
+def gh_fallback_allowed():
+    """`gh auth token`(내 gh 로그인)을 빌려 써도 되나 — RADAR_GH_TOKEN_FALLBACK=0 · off · false · no면 금지."""
+    return os.environ.get("RADAR_GH_TOKEN_FALLBACK", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def token_with_source():
+    """(토큰, 출처). 출처: env(GITHUB_TOKEN) · gh(gh auth token 대체 경로) · none. gh를 쓰면 한 줄 알린다 — 조용히 내 로그인을 쓰지 않는다."""
     t = os.environ.get("GITHUB_TOKEN")
     if t:
-        return t
-    try:
-        p = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
-        return p.stdout.strip() or None
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+        _AUTH["source"] = "env"
+        return t, "env"
+    if gh_fallback_allowed():
+        try:
+            p = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
+            t = p.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            t = ""
+        if t:
+            if _AUTH["source"] != "gh":
+                print("알림: GITHUB_TOKEN이 없어 gh 로그인(`gh auth token`)의 토큰으로 GitHub API를 부른다 — "
+                      "막으려면 RADAR_GH_TOKEN_FALLBACK=0, 전용 토큰은 GITHUB_TOKEN", file=sys.stderr, flush=True)
+            _AUTH["source"] = "gh"
+            return t, "gh"
+    _AUTH["source"] = "none"
+    return None, "none"
+
+
+def token():
+    return token_with_source()[0]
+
+
+def auth_source():
+    """이번 실행에서 토큰을 정한 방법 — 아직 아무도 토큰을 찾지 않았으면 "unused"."""
+    return _AUTH["source"] or "unused"
 
 
 def day(now, days_ago):
@@ -406,6 +435,11 @@ def api_headers():
     return {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}, bool(tok)
 
 
+def api_headers_with_auth():
+    tok, src = token_with_source()
+    return {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}, src
+
+
 def _ts(iso):
     try:
         return time.mktime(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone
@@ -417,8 +451,8 @@ def collect(cfg, fetcher, now=None, claude_md_texts=None, target_roots=None, tar
     now = now or time.time()
     fetcher.min_interval.setdefault("api.github.com", cfg.get("min_interval_s", 2.1))
     fetcher.min_interval.setdefault("registry.npmjs.org", cfg.get("npm_min_interval_s", 0.5))
-    headers, authed = api_headers()
-    items, report = [], {"requests": 0, "failed": [], "authenticated": authed}
+    headers, auth = api_headers_with_auth()
+    items, report = [], {"requests": 0, "failed": [], "authenticated": auth != "none", "auth": auth}
     for channel, q in queries(cfg, now):
         items += search(cfg, fetcher, q, channel, report, headers)
     if cfg.get("star_surge"):
