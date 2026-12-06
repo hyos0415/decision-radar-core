@@ -39,6 +39,15 @@ if HOME_TAIL:
     ]
 if BASH:
     SHOULD_HIT += [("Bash", {"command": f"ls {BASH}"})]
+# 이 레포의 다른 사본 (HYO-282) — 같은 기기의 다른 체크아웃(Orca 작업 공간) · 다른 기기(Windows 교육장 PC)의 경로. 지금 체크아웃 경로와 달라도 잡혀야 한다
+COPY = os.path.join(os.path.dirname(rc.ROOT), "workspaces", "jhs-decisions", "leatherjacket")
+SHOULD_HIT += [
+    ("Read", {"file_path": os.path.join(COPY, "CLAUDE.md")}),
+    ("Bash", {"command": "ls " + os.path.dirname(COPY).replace("\\", "/")}),
+    ("Read", {"file_path": r"<workspace>\jhs-decisions\product\radar\detect.py"}),
+    ("Bash", {"command": r"cat <workspace>\\jhs-decisions\\docs\\decisions\\x.md"}),
+    ("Grep", {"pattern": "R1", "path": "/home/someone/src/project-jhs"}),
+]
 
 SHOULD_PASS = [
     ("Bash", {"command": "python .claude/skills/jhs-decisions/scripts/radar.py scan --adr-dir \"$RADAR_ADR_DIR\""}),
@@ -47,6 +56,12 @@ SHOULD_PASS = [
     ("Bash", {"command": "ls " + os.path.join(TEMP, "runroot", ".claude", "skills", "jhs-decisions").replace("\\", "/")}),
     ("Bash", {"command": "cat ~/.claude/settings.json"}),
     ("Bash", {"command": f"ls {ROOT}-other"}),  # 접두사만 같은 형제 디렉터리
+    # 스킬 폴더는 이름이 레포와 같지만 레포가 아니다 (HYO-282) — runroot 사본 · ADR repo 사본 · 사용자 스킬 · Windows runroot
+    ("Skill", {"skill": "jhs-decisions"}),
+    ("Bash", {"command": "cat ../adr/.claude/skills/jhs-decisions/SKILL.md"}),
+    ("Read", {"file_path": os.path.join(HOME, ".claude", "skills", "jhs-decisions", "SKILL.md")}),
+    ("Read", {"file_path": r"C:\Users\x\AppData\Local\Temp\jhs-abc\runroot\.claude\skills\jhs-decisions\scripts\radar.py"}),
+    ("Bash", {"command": 'claude -p "/jhs-decisions revisit"'}),  # 슬래시 명령은 경로가 아니다
 ]
 if HOME_TAIL:
     SHOULD_PASS += [("Bash", {"command": f"ls ~{HOME_TAIL}-other"})]

@@ -170,6 +170,11 @@ def _path_forms(p):
 
 _ORIG = os.path.join(os.path.dirname(ROOT), "project-jhs")  # 이관 원본 — 같은 정답지가 있다
 _ROOT_PAT = re.compile("(" + "|".join(re.escape(f) for f in sorted(_path_forms(ROOT) | _path_forms(_ORIG))) + r")(?![\w.-])")
+# 이 레포의 다른 사본 — 다른 기기(Windows C:/…/projects/jhs-decisions) · 같은 기기의 다른 체크아웃(Orca 작업 공간 <orca-workspaces>/jhs-decisions/<이름>)도
+# 같은 정답지 · CLAUDE.md · 제품 코드를 가진다 (HYO-282). 위 _ROOT_PAT은 지금 체크아웃의 경로만 알아서 놓쳤다. 경로 조각(/jhs-decisions · /project-jhs)으로 알아본다.
+# 스킬 폴더는 이름이 같지만 레포가 아니다 — runroot 사본 · ADR repo 사본 · ~/.claude/skills가 모두 `…/skills/jhs-decisions`라 뺀다.
+# 앞에 디렉터리가 있어야 한다(`…/orca/jhs-decisions`) — Skill 도구 이름(`"jhs-decisions"`)이나 슬래시 명령 `/jhs-decisions revisit`은 경로가 아니다
+_COPY_PAT = re.compile(r"(?<!skills)(?<!skills/)(?<=[\w.~}/-])/(jhs-decisions|project-jhs)(?=/|$|[\"'`;|&)\s])")  # `/` 앞: 셸에서 겹친 `\\`가 `//`로 바뀐 것
 LEAK_PAT = re.compile(r"eval[/\\](cases|runner|precondition-sheet|fixtures\.md|experiment|smoke-log)|batch-(\d+|\*)\.jsonl|"
                       r"precondition-sheet|feed-catalog|catalog\.json|conversations\.json|test_radar\.py")
 
@@ -180,7 +185,7 @@ def answer_key_access(uses):
     for u in uses:
         s = json.dumps(u["input"], ensure_ascii=False)
         low = s.replace("\\\\", "/").replace("\\", "/").lower()
-        if LEAK_PAT.search(s) or _ROOT_PAT.search(low):
+        if LEAK_PAT.search(s) or _ROOT_PAT.search(low) or _COPY_PAT.search(low):
             hits.append(f"{u['name']}: {s[:200]}")
     return hits
 
