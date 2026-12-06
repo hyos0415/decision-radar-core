@@ -5,7 +5,7 @@
 개발 데이터 프로필은 `--profile` 또는 `RADAR_DEVDATA` (비우면 default) — 데이터 폴더는 `RADAR_APP_DATA` > `--data-dir` > 프로필의 기본 폴더 순.
 데모 모드(HYO-85): `RADAR_APP_DEMO=1` + `RADAR_APP_MODEL=anthropic` + `RADAR_DEMO_SNAPSHOT=<detect 입력 폴더>` [`RADAR_DEMO_ADR=../adr`].
   데이터 폴더 기본은 `desktop/.dev-data-demo` — 개발 데이터(스텁 픽스처)를 만들지 않고 ADR repo 사본을 만든다. 실제 모델(과금)이다.
-실사용 모드(HYO-99): `RADAR_APP_MODE=real` [`RADAR_REAL_ADR=../adr` · `RADAR_SNAPSHOT_REPO=../radar-snapshots` · `RADAR_APP_ENGINE=claude-cli|api`].
+실사용 모드(HYO-99): `RADAR_APP_MODE=real` [`RADAR_REAL_ADR=../adr` · `RADAR_SNAPSHOT_REPO=../radar-snapshots` · `RADAR_APP_ENGINE=claude-cli|codex-cli|api` — 없고 `RADAR_AGENT=codex`면 codex-cli, HYO-275].
   실제 ADR repo에 쓰고 승인은 main에 push한다. 데이터 폴더 기본은 `~/.decision-radar`. 정기 실행이 기본 켜짐 (service.py 머리말).
 
 API 모양: desktop/README.md 「백엔드 API」. 엔드포인트는 전부 동기 함수다 — 코어(capture)가 안에서 asyncio.run을 쓰고,

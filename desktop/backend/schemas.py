@@ -53,6 +53,7 @@ class RealInfo(BaseModel):
     snapshot: Optional[str] = Field(description="지금 detect 입력 폴더 (radar-snapshots/detect/<주차>). 아직 없으면 null")
     week: Optional[str] = Field(description="detect 입력 주차 (예 2026-W44)")
     claude_bin: Optional[str] = Field(description="구독 CLI 바이너리 (엔진이 claude-cli일 때)")
+    codex_bin: Optional[str] = Field(default=None, description="구독 CLI 바이너리 (엔진이 codex-cli일 때, HYO-275 — RADAR_CODEX_BIN 또는 PATH)")
     api_key: bool = Field(description=".env에 ANTHROPIC_API_KEY가 있나 — capture는 API로 돈다. 값은 보이지 않는다")
     funnel: Optional[str] = Field(description="건수 한 줄: 수집 → 레인 A → 관문 남김 → detect 입력")
     shadow: bool = Field(default=False, description="API 그림자 — 주 엔진이 claude-cli면 같은 입력을 API로도 돌려 <data>/shadow.jsonl에 기록만 (화면에 안 띄운다, RADAR_SHADOW=off로 끔)")
@@ -65,7 +66,7 @@ class Health(BaseModel):
     profile: str = Field(description="개발 데이터 프로필 (default · andbread)")
     model: str = Field(description="stub 또는 실제 모델 이름")
     flows: list[Flow] = Field(description="이 모드에서 돌릴 수 있는 흐름 — 데모는 detect만")
-    engine: Optional[Literal["claude-cli", "api"]] = Field(default=None, description="detect·revisit 실행 엔진 — 스텁은 null, 데모는 api, 실사용은 RADAR_APP_ENGINE")
+    engine: Optional[Literal["claude-cli", "codex-cli", "api"]] = Field(default=None, description="detect·revisit 실행 엔진 — 스텁은 null, 데모는 api, 실사용은 RADAR_APP_ENGINE")
     data_dir: str
     adr_dir: str
     demo: Optional[DemoInfo] = None
@@ -75,20 +76,20 @@ class Health(BaseModel):
 # ── 엔진 (HYO-99 3단계) ────────────────────────────────────────────
 
 class CliStatus(BaseModel):
-    """구독 CLI(`claude`) 상태 — `claude --version` · `claude auth status --json`을 읽기만 한다. 이메일·조직은 담지 않는다."""
+    """구독 CLI(`claude`, 엔진이 codex-cli면 `codex`) 상태 — `claude --version` · `claude auth status --json`(codex는 `codex --version` · `codex login status`)을 읽기만 한다. 이메일·조직은 담지 않는다."""
     installed: bool
-    path: Optional[str] = Field(description="바이너리 경로 (RADAR_CLAUDE_BIN 또는 PATH)")
+    path: Optional[str] = Field(description="바이너리 경로 (RADAR_CLAUDE_BIN · RADAR_CODEX_BIN 또는 PATH)")
     version: Optional[str]
     logged_in: bool
-    auth_method: Optional[str] = Field(description="claude.ai = 구독 로그인. 다른 값이면 `claude -p`가 API로 과금된다")
-    subscription_type: Optional[str] = Field(description="pro · max · team 등 (CLI가 알려 준 그대로)")
+    auth_method: Optional[str] = Field(description="claude.ai · chatgpt = 구독 로그인. 다른 값(api-key 등)이면 API로 과금된다")
+    subscription_type: Optional[str] = Field(description="pro · max · team 등 (CLI가 알려 준 그대로, codex는 알려 주지 않아 null)")
     error: Optional[str] = Field(description="못 찾음 · 실행 실패 · 상태를 못 읽음. 없으면 null")
 
 
 class EngineInfo(BaseModel):
     mode: Mode
-    engine: Optional[Literal["claude-cli", "api"]] = Field(description="detect·revisit 실행 엔진 — 스텁은 null")
-    ready: bool = Field(description="지금 detect·revisit을 돌릴 수 있나. claude-cli는 구독(claude.ai) 로그인일 때만")
+    engine: Optional[Literal["claude-cli", "codex-cli", "api"]] = Field(description="detect·revisit 실행 엔진 — 스텁은 null")
+    ready: bool = Field(description="지금 detect·revisit을 돌릴 수 있나. claude-cli는 구독(claude.ai) · codex-cli는 구독(ChatGPT) 로그인일 때만")
     reason: Optional[str] = Field(description="준비 안 됨의 이유 (사람 말)")
     cli: CliStatus = Field(description="스텁에서도 읽는다 (읽기만, 사용량 0)")
     api_key: bool = Field(description=".env에 ANTHROPIC_API_KEY가 있나 (스텁은 늘 false — 보지 않는다)")

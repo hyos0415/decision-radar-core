@@ -925,14 +925,14 @@ export interface components {
     }
     /**
      * CliStatus
-     * @description 구독 CLI(`claude`) 상태 — `claude --version` · `claude auth status --json`을 읽기만 한다. 이메일·조직은 담지 않는다.
+     * @description 구독 CLI(`claude`, 엔진이 codex-cli면 `codex`) 상태 — `claude --version` · `claude auth status --json`(codex는 `codex --version` · `codex login status`)을 읽기만 한다. 이메일·조직은 담지 않는다.
      */
     CliStatus: {
       /** Installed */
       installed: boolean
       /**
        * Path
-       * @description 바이너리 경로 (RADAR_CLAUDE_BIN 또는 PATH)
+       * @description 바이너리 경로 (RADAR_CLAUDE_BIN · RADAR_CODEX_BIN 또는 PATH)
        */
       path: string | null
       /** Version */
@@ -941,12 +941,12 @@ export interface components {
       logged_in: boolean
       /**
        * Auth Method
-       * @description claude.ai = 구독 로그인. 다른 값이면 `claude -p`가 API로 과금된다
+       * @description claude.ai · chatgpt = 구독 로그인. 다른 값(api-key 등)이면 API로 과금된다
        */
       auth_method: string | null
       /**
        * Subscription Type
-       * @description pro · max · team 등 (CLI가 알려 준 그대로)
+       * @description pro · max · team 등 (CLI가 알려 준 그대로, codex는 알려 주지 않아 null)
        */
       subscription_type: string | null
       /**
@@ -1073,10 +1073,10 @@ export interface components {
        * Engine
        * @description detect·revisit 실행 엔진 — 스텁은 null
        */
-      engine: ('claude-cli' | 'api') | null
+      engine: ('claude-cli' | 'codex-cli' | 'api') | null
       /**
        * Ready
-       * @description 지금 detect·revisit을 돌릴 수 있나. claude-cli는 구독(claude.ai) 로그인일 때만
+       * @description 지금 detect·revisit을 돌릴 수 있나. claude-cli는 구독(claude.ai) · codex-cli는 구독(ChatGPT) 로그인일 때만
        */
       ready: boolean
       /**
@@ -1263,7 +1263,7 @@ export interface components {
        * Engine
        * @description detect·revisit 실행 엔진 — 스텁은 null, 데모는 api, 실사용은 RADAR_APP_ENGINE
        */
-      engine?: ('claude-cli' | 'api') | null
+      engine?: ('claude-cli' | 'codex-cli' | 'api') | null
       /** Data Dir */
       data_dir: string
       /** Adr Dir */
@@ -1822,6 +1822,11 @@ export interface components {
        * @description 구독 CLI 바이너리 (엔진이 claude-cli일 때)
        */
       claude_bin: string | null
+      /**
+       * Codex Bin
+       * @description 구독 CLI 바이너리 (엔진이 codex-cli일 때, HYO-275 — RADAR_CODEX_BIN 또는 PATH)
+       */
+      codex_bin?: string | null
       /**
        * Api Key
        * @description .env에 ANTHROPIC_API_KEY가 있나 — capture는 API로 돈다. 값은 보이지 않는다
