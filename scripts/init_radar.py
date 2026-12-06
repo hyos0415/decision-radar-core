@@ -74,7 +74,7 @@ revisit_when:                # 기각 · 보류한 결정은 「언제 다시 �
 링크 없는 주장 · 커뮤니티 출처 · 모델이 한 말. 근거가 아닙니다.
 ```
 
-- `status`는 사람만 바꿉니다. 도구가 만든 초안은 `proposed`로 시작하고, 검토 PR을 merge하면 채택, close하면 기각입니다.
+- `status`는 사람만 바꿉니다. 도구가 만든 초안은 `proposed`로 시작합니다. 앱에서 초안을 승인하거나 검토 PR을 merge하면 결정 기록이 `status: proposed`로 생길 뿐이고, 승인한 뒤에도 `proposed`로 남는 것이 정상입니다(검토 PR을 close하면 기각으로 기록합니다). 채택 · 기각 · 보류는 별도의 사람 결정입니다. 앱의 Decisions 「제안」에서 status PR로 바꾸거나 이 파일의 `status`를 직접 고칩니다.
 - 자세한 필드 규칙은 Decision Radar 레포의 `.claude/skills/jhs-decisions/references/schema.md`.
 - 이 폴더가 비어 있어도 앱과 주간 사슬은 돕니다. 결정이 쌓일수록 「이미 정한 것」을 걸러 낼 수 있습니다.
 """

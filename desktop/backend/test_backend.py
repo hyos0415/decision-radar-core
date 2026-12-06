@@ -201,6 +201,7 @@ def main():
         scenario_hyo217(tmp)
         scenario_hyo247(tmp)
         scenario_hyo262(tmp)
+        scenario_hyo278_login(tmp)
         scenario_hyo263(tmp)
         scenario_hyo271(tmp)
     finally:
@@ -2798,6 +2799,42 @@ def scenario_hyo262(tmp):
         for e in errs), rec)
     check("실패한 조건마다 한 줄", len({(e.get("adr"), e.get("condition_id")) for e in errs}) == len(errs) >= 2, errs)
     check("API 응답 · 목록에는 새 칸이 안 나간다 (계약 그대로)", "model_errors" not in r and all("model_errors" not in x for x in c.get("/runs").json()["items"]))
+
+
+def scenario_hyo278_login(tmp):
+    """HYO-278 — 로그인 안 된 claude(-p가 Not logged in)로 돈 detect·revisit은 실패로 기록되고 「새 소식 없음」으로 읽히지 않는다. 정기 실행도 같다."""
+    print("\n— HYO-278: 로그인 안 된 CLI 실행 —")
+    from radar import engines
+
+    class LoggedOut:  # ClaudeCliRunner가 결과 JSON 없이 로그인 안내만 받았을 때의 EngineError
+        def attach_log(self, ctx, flow, model_name):
+            return engines.CliLog(ctx, flow)
+
+        async def run(self, **kw):
+            raise engines.EngineError("engine_error: 결과 JSON 아님 (exit 1) Not logged in \u00b7 Please run /login")
+
+    class Fails(LoggedOut):  # 대조 — 로그인과 무관한 모델 실패
+        async def run(self, **kw):
+            raise engines.EngineError("engine_error: 턴 20 > 14 (condition-judge)")
+
+    data = os.path.join(tmp, "data278")
+    devdata.seed(data)
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc))
+    svc.chat = lambda flow, script=None: Fails()
+    r = c.post("/runs/revisit", json={}).json()
+    check("대조: 로그인과 무관한 모델 실패는 지금처럼 ok", r["ok"] and r["error"] is None, r)
+    svc.chat = lambda flow, script=None: LoggedOut()
+    for flow in ("detect", "revisit"):
+        for trigger in ("manual", "schedule"):
+            r = svc.run(flow, trigger=trigger)
+            line = " ".join(r["summary"])
+            check(f"{flow}/{trigger}: 로그인 안 됨 → ok false · 오류 login_required", r["ok"] is False and (r["error"] or "").startswith("login_required"), r)
+            check(f"{flow}/{trigger}: 요약이 로그인 방법을 말하고 「새 초안 없음」으로 안 읽힌다",
+                  "claude auth login" in line and "RADAR_APP_ENGINE=api" in line and "새 초안 없음" not in line and "후보 0건" not in line, r["summary"])
+    rec = svc.runs(limit=1)[0]
+    check("실행 기록(runs.jsonl · GET /runs)에도 실패로 남는다", rec["ok"] is False and rec["error"].startswith("login_required")
+          and c.get("/runs").json()["items"][0]["ok"] is False, rec)
 
 
 def _adr247(title, tech, use, repo, comp, *, status="proposed", date="2026-11-20", evidence="release_note", extra=""):

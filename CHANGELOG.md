@@ -17,7 +17,9 @@
 - 대상 repo에 `CLAUDE.md`의 「의존성 → component」 표가 없으면 PyPI 릴리스 조회 대상을 `requirements*.txt` · `pyproject.toml`에서 읽습니다. 표가 있으면 예전처럼 표만 씁니다
 - 매니페스트에 없는 기술은 ADR repo의 `radar-stack-extra.json`(또는 `RADAR_STACK_EXTRA`)에 적습니다. 공개 사본의 기본 스택 추가분은 이 판부터 비어 있습니다(지난 이력은 그대로)
 - 관문의 security 정의를 넓혔습니다 — 글이 보안 때문이라고 밝힌 실행 의존성 올림은 CVE 번호가 없어도, 이름 붙은 취약점 종류(SSRF · XSS · 인젝션 등) 수정은 「security」 낱말이 없어도 security입니다. 같은 조건 짝 비교(Haiku, 실행 8번)에서 안전 놓침 합계가 22에서 4로 줄었습니다(`RADAR_GATE_PROMPT_ROUND=0`이면 이전 문구)
+- 앱: `claude`가 설치돼 있지만 로그인하지 않은 기기에서 detect · revisit(정기 실행 포함)이 돌면, 예전에는 「후보 0건 · 새 초안 없음 · 오류 1건」처럼 조용히 끝났습니다. 이제 실패(ok 아님)로 기록하고 「claude에 로그인되어 있지 않다 — `claude auth login --claudeai` 또는 `RADAR_APP_ENGINE=api`」라고 알립니다. API 응답의 칸은 그대로입니다
 - 앱 버전을 0.4.0으로 맞췄습니다
+- 확인 범위: 빈 macOS 기기에서 스텁 · 가짜 모델로 clone → init → 스텁 사슬 → 앱 detect · 승인까지 확인했습니다. 확인하지 못한 것: 빈 기기에서의 실제 모델 실행, Windows, `gh`가 없는데 GitHub 원격은 닿는 경우
 
 ## v0.3.1 — 2026-12-01
 

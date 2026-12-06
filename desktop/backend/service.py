@@ -54,7 +54,7 @@ sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한
 import devprofiles  # noqa: E402
 import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
-from radar import corpus, detect_ops, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
+from radar import corpus, detect_ops, engines, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
 from radar.adr_copy import copy_adr  # noqa: E402
 from radar.export import ExportRefused, GhPr  # noqa: E402
 from radar import script as stub_scripts  # noqa: E402
@@ -115,6 +115,9 @@ SNAPSHOT_REPO_DEFAULT = os.path.join(os.path.dirname(REPO), "radar-snapshots")
 DETECT_FEEDS = "detect"  # radar-snapshots/detect/<주차>/ — 수집 PC가 관문 → detect 입력까지 만들어 push한다
 TOPICS_DIR_REAL = "topics"  # radar-snapshots/topics/<주차>.json — 수집 PC의 주간 사슬 topics 단계 (collector/weekly.py TOPICS_DIR, #399)
 REVISIT_FEEDS = "revisit"  # radar-snapshots/revisit/<주차>/ — 같은 주 ADR source_hint 문서 + detect 입력 (HYO-159)
+LOGIN_REQUIRED_ERROR = "login_required: claude에 로그인되어 있지 않다"
+LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — claude에 로그인되어 있지 않다. 터미널에서 `claude auth login --claudeai`로 로그인하거나 "
+                          "RADAR_APP_ENGINE=api(.env 키)로 바꾼 뒤 다시 돌린다. 「새 소식 없음」이 아니다")
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
 
@@ -2051,6 +2054,10 @@ class RadarService:
                         res["summary"] += [x for x in [self._export_record(rep)] if x]
                 if diag.get("p3_errors"):
                     res["summary"].append(f"오류 {len(diag['p3_errors'])}건: " + "; ".join(e.get("kind", "?") for e in diag["p3_errors"]))
+                if failed and any(engines.is_login_error(e.get("message")) for e in failed):
+                    # 로그인이 안 된 CLI — 판정이 전부 model_error로 끝나 「후보 0건 · 새 초안 없음」처럼 보인다. 새 소식이 없었던 게 아니라
+                    # 돌지 못한 것이다: 실패로 기록하고 요약을 바꿔 사용자가 로그인하게 한다 (정기 실행도 같은 길, HYO-278)
+                    res.update(ok=False, error=LOGIN_REQUIRED_ERROR, summary=notes + [LOGIN_REQUIRED_SUMMARY])
             except Exception as e:  # 실행이 죽어도 앱은 산다 — 기록에 남기고 보인다
                 res.update(ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)

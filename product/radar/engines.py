@@ -51,6 +51,17 @@ class EngineError(RuntimeError):
     """CLI 엔진 실패 — 로그인 안 됨 · 구독 한도 · 시간 초과 · 결과 모양 이상. 흐름 단계가 model_error로 센다 (안전 실패)."""
 
 
+LOGIN_MARKERS = ("not logged in", "/login", "please run claude auth", "invalid authentication", "authentication_error",
+                 "authentication failed", "oauth token has expired", "invalid api key")
+
+
+def is_login_error(text):
+    """CLI 실패 문구가 「로그인이 안 됐다」인가 — 앱이 이 실패를 「새 소식 없음」으로 읽지 않게 가린다 (HYO-278).
+    `claude -p`는 로그아웃 상태에서 `Not logged in · Please run /login`을 내고 exit 1로 끝난다 (결과 JSON일 때도, 글자만일 때도 있다)."""
+    t = str(text or "").lower()
+    return any(m in t for m in LOGIN_MARKERS)
+
+
 class CliLog:
     """llm_log.CallLog와 같은 모양의 호출 기록 — CLI 실행 한 번 = llm_call 한 줄 (그 안의 여러 턴을 합친 사용량)."""
 
@@ -206,7 +217,8 @@ class ClaudeCliRunner:
         try:
             res = json.loads(out.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
-            raise EngineError(f"engine_error: 결과 JSON 아님 (exit {proc.returncode}) {err.decode('utf-8', 'replace')[-300:]}")
+            tail = (err.decode("utf-8", "replace").strip() or out.decode("utf-8", "replace").strip())[-300:]  # 로그인 안내(「Not logged in」)는 stdout으로 나온다
+            raise EngineError(f"engine_error: 결과 JSON 아님 (exit {proc.returncode}) {tail}")
         self._record(name, res, wall, len(tool_lines))
         info.update(subtype=res.get("subtype"), is_error=res.get("is_error"), num_turns=res.get("num_turns"), max_turns=max_turns,
                     tool_calls=len(tool_lines), wall_s=wall, structured_output=res.get("structured_output"))

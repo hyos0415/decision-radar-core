@@ -27,7 +27,7 @@ flowchart LR
 
 ## 실행하기
 
-이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다(만드는 법은 아래 「처음 설정」). Python 3.12, Node 22.
+이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다(만드는 법은 아래 「처음 설정」). Python 3.12, Node 22. 시스템 `python`이 3.12가 아니면(더 새롭거나 오래됐으면) 3.12를 따로 설치해 그 인터프리터로 가상환경을 만듭니다(`python3.12 -m venv .venv`, 또는 uv · pyenv).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -53,7 +53,7 @@ curl http://127.0.0.1:8765/health
 
 실사용 모드도 같은 방법으로 띄울 수 있습니다: `RADAR_APP_MODE=real python desktop/backend/server.py --port 8765` (데이터 폴더는 `RADAR_APP_DATA`, 아래 「처음 설정」 5).
 
-설치본은 이 레포의 백엔드를 띄웁니다. 묶을 때 레포 위치를 적어 두므로 레포를 옮기면 다시 묶습니다. 설치본 파일은 릴리스에 올리지 않습니다. 묶은 기기의 경로가 들어가고 서명이 ad-hoc이라 다른 기기에서는 돌지 않기 때문입니다. 화면을 고치면서 볼 때는 `npm run dev`를 씁니다. Windows 설치본(`dist\win-unpacked`)은 확인하지 않았습니다.
+설치본은 이 레포의 백엔드를 띄웁니다. 묶을 때 레포 위치를 적어 두므로 레포를 옮기면 다시 묶습니다. **`npm run app:pack`은 `RADAR_*` 환경 변수가 없는 셸에서 돌립니다.** 묶을 때 셸에 있던 `RADAR_*`(`RADAR_APP_MODE=real` 등)가 설치본에 그대로 적혀 들어가기 때문입니다(`desktop/scripts/pack.mjs` — 묶기가 끝나면 적힌 환경을 한 줄로 보여 주고, 없으면 「없음 — 스텁 모드」라고 나옵니다). 스텁 설치본을 원하면 이 줄이 「없음」인지 확인합니다. 설치본 파일은 릴리스에 올리지 않습니다. 묶은 기기의 경로가 들어가고 서명이 ad-hoc이라 다른 기기에서는 돌지 않기 때문입니다. 화면을 고치면서 볼 때는 `npm run dev`를 씁니다. Windows 설치본(`dist\win-unpacked`)은 확인하지 않았습니다.
 
 ### 실제 모델로 돌릴 때
 
@@ -132,9 +132,11 @@ python -m pipeline.profile_filter run --snapshot collector/out/try --profile ../
 python -m pipeline.detect_feed --run collector/out/try-gate --out collector/out/try-feed
 ```
 
-마지막 줄이 앱의 detect가 읽는 입력(`feed.json` · `funnel.json` 등)을 만듭니다. 스텁 경로에서는 `feed.json`이 비어 있어도(`[]`) 정상입니다 — HN · Hugging Face 소식은 내 스택의 릴리스가 아니고, 스텁 관문은 판단하지 않습니다.
+마지막 줄이 detect 입력(`feed.json` · `funnel.json` 등)을 `collector/out/`에 만듭니다. **앱의 detect는 이 폴더를 읽지 않습니다.** 앱이 읽는 것은 `radar-snapshots/detect/<주차>/`뿐이고, 이는 주간 사슬의 게시 단계가 만들어 push한 것을 앱이 받아 옵니다. 그러니 위 스텁 결과는 배관 확인용이고, 앱에서 처음 볼 수 있는 주는 실제 사슬을 손으로 한 번 돌리거나(`python -m collector.weekly`, 위 어림처럼 구독 세션을 씁니다) 예약이 도는 첫 화요일을 기다려야 생깁니다. 스텁 경로에서는 `feed.json`이 비어 있어도(`[]`) 정상입니다 — HN · Hugging Face 소식은 내 스택의 릴리스가 아니고, 스텁 관문은 판단하지 않습니다.
 
 위 수집은 GitHub를 부르지 않습니다. 토큰 · 의존성 읽기를 확인하려면 `--sources github`로 수집합니다(토큰이 없으면 몇 분 걸리고 대부분 한도에 막힙니다). 그 기록 `run.json`에서 어떤 토큰을 썼는지는 맨 위 `github.auth`에, 조회한 의존성은 `sources.github.dependencies`에 있습니다(`pypi_from_manifests`는 `CLAUDE.md` 표가 없어 매니페스트에서 PyPI 의존성을 읽은 대상 목록).
+
+**승인한 초안은 `proposed`로 남습니다.** 앱에서 초안을 승인하거나(Inbox) 그 검토 PR을 merge하면 결정 기록이 `status: proposed`로 ADR repo에 생깁니다. 채택 · 기각 · 보류는 별도의 사람 결정입니다. 앱의 Decisions 「제안」에서 status를 골라 status PR을 올려 merge하거나, 파일의 `status`를 직접 고칩니다. 그러니 방금 승인한 결정이 `proposed`로 보이는 것은 정상입니다.
 
 **7. 예약**
 
