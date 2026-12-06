@@ -16,6 +16,8 @@ class Verdict(BaseModel):
     reason: str | None
     observed_value: float | None
     evidence: list[Evidence]
+    # met의 근거가 된 변화(릴리스 · 공지 · 문서 갱신)의 날짜 YYYY-MM-DD — 결정 날짜보다 앞서면 radar.py가 not_met으로 돌린다 (R19, HYO-283)
+    change_date: str | None = None
 
 
 class Affected(BaseModel):

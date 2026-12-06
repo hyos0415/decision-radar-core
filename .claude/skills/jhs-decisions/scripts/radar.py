@@ -46,6 +46,18 @@ OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b,
 FM = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\Z", re.S)
 
 
+def iso_day(v):
+    """날짜 값 → 'YYYY-MM-DD' 또는 None. YAML이 읽은 date · datetime, ISO 문자열(시각이 붙어도) 모두. 못 읽으면 None — 규칙을 걸지 않는다."""
+    if isinstance(v, (dt.date, dt.datetime)):
+        return v.isoformat()[:10]
+    if isinstance(v, str):
+        try:
+            return dt.date.fromisoformat(v.strip()[:10]).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
 def out(obj):
     sys.stdout.reconfigure(encoding="utf-8")
     print(json.dumps(obj, ensure_ascii=False, indent=2))
@@ -107,6 +119,7 @@ def cmd_list(a):
             continue
         rows.append({"id": x["id"], "file": x["file"], "status": fm.get("status"),
                      "technology": fm.get("technology"), "use": fm.get("use"),
+                     "date": iso_day(fm.get("date")),  # 결정 날짜 — 판정이 「결정 뒤의 변화」를 가르는 기준 (R19, HYO-283)
                      "affected": fm.get("affected") or [],
                      "revisit_when": conds,
                      "revisit_last_checked": fm.get("revisit_last_checked") or []})
@@ -284,7 +297,7 @@ def cmd_decide(a):
     """이번 실행의 판정 결과 → 기록·알림 결정. 모델의 판정을 규칙으로 걸러낸다.
 
     results.json: [{"adr","condition_id","result","reason","evidence":[{url,source_type}],
-                    "observed_value": <numeric일 때>}]
+                    "observed_value": <numeric일 때>, "change_date": <met 근거 변화의 날짜, 선택 — R19>}]
     """
     now = a.now or dt.datetime.now().astimezone().isoformat(timespec="seconds")
     # 결과는 stdin("-")으로 받는 것을 기본으로 한다 — 고정 임시 파일은 병렬 실행끼리 덮어쓴다 (스모크 실측)
@@ -344,6 +357,13 @@ def cmd_decide(a):
         if res == "met" and not any(e.get("source_type") in SOURCE_TYPES - {"community"} for e in ev):  # R2
             overrides.append({"adr": r["adr"], "condition_id": cond["id"], "rule": "R2", "from": "met"})
             res, reason = "undetermined", "non-community evidence missing"
+        # R19 (HYO-283): 충족 근거가 된 변화가 결정 날짜보다 앞서면 결정 때 이미 있던 변화다 — 새 사건이 아니다.
+        # 실측 2026-12-07: ADR 0002(결정 2026-09-28) c1이 2025-11-19 AWS 공지로 met → 알림. 날짜를 안 준 판정(스킬 · 예전 기록)은 그대로 둔다
+        decided_on, changed_on = iso_day(fm.get("date")), iso_day(r.get("change_date"))
+        if res == "met" and cond.get("check_type") != "numeric" and decided_on and changed_on and changed_on < decided_on:
+            overrides.append({"adr": r["adr"], "condition_id": cond["id"], "rule": "R19", "from": "met", "to": "not_met",
+                              "change_date": changed_on, "decided": decided_on})
+            res = "not_met"
         if res not in RESULTS:
             overrides.append({"adr": r["adr"], "condition_id": cond["id"], "rule": "R1", "from": res})
             res, reason = "undetermined", reason or "invalid result"
