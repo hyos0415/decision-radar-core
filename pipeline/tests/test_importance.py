@@ -806,7 +806,7 @@ def test_cli_backend_breaking_basis():
             rec = be.log.calls[-1]
             assert rec["flow"] == "breaking-basis" and rec["item"] == "n1" and rec["billing"] == "subscription", rec
             assert be.run_info()["basis_round"] == prompts_cli.BASIS_ROUND and be.run_info()["prompt_round"] == prompts_cli.ROUND
-            assert "quotes" in prompts_cli.BASIS_SCHEMA["required"] and prompts_cli.CLI_CHANGE_INSTRUCTIONS == prompts.CHANGE_INSTRUCTIONS   # 분류 문구는 그대로
+            assert "quotes" in prompts_cli.BASIS_SCHEMA["required"] and prompts_cli.CLI_CHANGE_INSTRUCTIONS == prompts_cli.ROUND_TEXTS[prompts_cli.ROUND] and prompts_cli.ROUND_TEXTS[0] == prompts.CHANGE_INSTRUCTIONS   # 0판 문구는 그대로 (HYO-273: 1판은 security 줄만 다르다)
     finally:
         if saved is None:
             os.environ.pop("RADAR_FAKE_CLI", None)
@@ -2540,6 +2540,39 @@ def test_cli_backend_batch_shuffles_by_seed_maps_numbers_and_fails_safe():
             assert "소식마다 따로" in prompts_cli.batch_instructions() and prompts_cli.batch_instructions().startswith(prompts_cli.CLI_CHANGE_INSTRUCTIONS.rstrip())
     finally:
         os.environ.pop("RADAR_FAKE_CLI", None) if saved is None else os.environ.__setitem__("RADAR_FAKE_CLI", saved)
+
+
+def test_cli_prompt_rounds_differ_only_in_security_row():
+    """HYO-273: 0판 = prompts.CHANGE_INSTRUCTIONS 글자 그대로 · 1판은 security 줄만 다르다 · 환경변수로 고른다 · 모르는 값은 거부."""
+    r0, r1 = prompts_cli.ROUND_TEXTS[0], prompts_cli.ROUND_TEXTS[1]
+    assert r0 == prompts.CHANGE_INSTRUCTIONS and r0 != r1
+    l0, l1 = r0.splitlines(), r1.splitlines()
+    assert len(l0) == len(l1)
+    diff = [(a, b) for a, b in zip(l0, l1) if a != b]
+    assert len(diff) == 1 and diff[0][0].startswith("| security |") and diff[0][1].startswith("| security |"), diff
+    for word in ("SSRF", "path traversal", "RCE", "CVE 번호가 없어도"):
+        assert word in diff[0][1] and word not in diff[0][0], word
+    assert "개발 의존성·CI 스캔 설정은 아니다" in diff[0][0] and "개발 의존성·CI 스캔 설정은 아니다" in diff[0][1]      # 개발 의존성 · CI 스캔 제외는 두 판에 다 있다
+    assert prompts_cli.selected_round({}) == 1 and prompts_cli.selected_round({"RADAR_GATE_PROMPT_ROUND": ""}) == 1
+    assert prompts_cli.selected_round({"RADAR_GATE_PROMPT_ROUND": "0"}) == 0 and prompts_cli.selected_round({"RADAR_GATE_PROMPT_ROUND": " 1 "}) == 1
+    for bad in ("2", "x", "-1"):
+        try:
+            prompts_cli.selected_round({"RADAR_GATE_PROMPT_ROUND": bad})
+            raise AssertionError(f"모르는 판 {bad}를 받았다")
+        except ValueError:
+            pass
+    import importlib
+    saved = os.environ.get("RADAR_GATE_PROMPT_ROUND")
+    try:
+        os.environ["RADAR_GATE_PROMPT_ROUND"] = "0"
+        m = importlib.reload(prompts_cli)
+        assert m.ROUND == 0 and m.CLI_CHANGE_INSTRUCTIONS == prompts.CHANGE_INSTRUCTIONS and m.batch_instructions().startswith(prompts.CHANGE_INSTRUCTIONS.rstrip())
+        os.environ["RADAR_GATE_PROMPT_ROUND"] = "1"
+        m = importlib.reload(prompts_cli)
+        assert m.ROUND == 1 and m.CLI_CHANGE_INSTRUCTIONS == r1
+    finally:
+        os.environ.pop("RADAR_GATE_PROMPT_ROUND", None) if saved is None else os.environ.__setitem__("RADAR_GATE_PROMPT_ROUND", saved)
+        importlib.reload(prompts_cli)
 
 
 def _batch_answer(changes, n=10):
