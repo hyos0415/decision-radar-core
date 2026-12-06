@@ -177,4 +177,33 @@ Jev는 종류마다 따로 묻는 형식이라 security 질문 하나에 정의 
 
 - v3(2026-12-06 사용자가 fastapi 0.126.0의 정답을 security → breaking으로, vLLM v0.13.0에 security를 더한 뒤 — 첫 계산은 fastapi 고치기 전 C1 놓침 1건(그 항목)이었다)에서 C1 놓침은 없다. R에서 놓친 3건은 claude-code v2.1.295 · Anthropic API 릴리스 노트 W42(둘 다 정답 breaking인데 `breaking` 낱말이 없다) · fastapi 0.126.0(정답 breaking — Pydantic v1 지원 중단, 낱말 없음)
 - 낱말 찾기만으로 C1 놓침이 0건이다 — 이 test에서 모델이 모두 놓친 항목(openai-python v3.28.0 · langchain-core 1.6.8 · vLLM v0.16.0 등)은 낱말이 창 안에 있어 걸린다. 대신 C2가 기준(15%)을 넘는다 — 낱말이 보이면 남기니 소음이 많다. 안전 낱말 + 소음의 맞바꿈이 모델의 값어치가 있는 자리다
-- **정의 규칙 스캔 (v3 정답, 호출 0 — 고치지 않음)**: 1판의 D1로 읽으면 정답이 바뀔 수 있는 항목. 낱말은 있는데 정답에 security가 없는 것(vLLM v0.13.0은 v3에서 security를 더해 이 목록을 벗어났다): transformers v5.10.1(`Fix path traversal when saving Bark voice preset embeddings`, 창 밖) · transformers v5.5.0(`Remove remote code execution support from LightGlue`, 이름 붙은 취약점 종류의 「제거」인지 불분명) · vLLM v0.13.0(`### Security * Additional protection for CVE-2025-62164` — 정답 breaking만, 가장 분명한 후보) · pytorch v2.10.0 · v2.11.0 · v2.12.0 · v2.14.0(목차의 `[Security]` 링크뿐 — 절 내용이 창 밖이면 확인 필요). 반대로 정답에 security가 있는데 본문에 보안 낱말이 없던 fastapi 0.126.0은 정답을 breaking으로 고쳤다(v3). vLLM v0.13.0은 사용자 결정(2026-12-06)으로 정답에 security를 더했다(`### Security` — CVE-2025-62164). 줄은 본문 5천자대지만 `window_text`가 위험 절을 앞으로 옮겨 실제 모델 창 맨 앞(42자째)에 있다 — 처음의 「창 밖이라 그대로 둔다」는 이유는 오케스트레이터의 착오였고 철회했다
+- **정의 규칙 스캔 (v3 정답, 호출 0 — 고치지 않음)**: 1판의 D1로 읽으면 정답이 바뀔 수 있는 항목. 낱말은 있는데 정답에 security가 없는 것(vLLM v0.13.0은 v3에서 security를 더해 이 목록을 벗어났다): transformers v5.10.1(`Fix path traversal when saving Bark voice preset embeddings`, 창 밖) · transformers v5.5.0(`Remove remote code execution support from LightGlue`, 이름 붙은 취약점 종류의 「제거」인지 불분명) · pytorch v2.10.0 · v2.11.0 · v2.12.0 · v2.14.0(목차의 `[Security]` 링크뿐 — 절 내용이 창 밖이면 확인 필요). 반대로 정답에 security가 있는데 본문에 보안 낱말이 없던 fastapi 0.126.0은 정답을 breaking으로 고쳤다(v3). vLLM v0.13.0은 사용자 결정(2026-12-06)으로 정답에 security를 더했다(`### Security` — CVE-2025-62164). 줄은 본문 5천자대지만 `window_text`가 위험 절을 앞으로 옮겨 실제 모델 창 맨 앞(42자째)에 있다 — 처음의 「창 밖이라 그대로 둔다」는 이유는 오케스트레이터의 착오였고 철회했다
+
+## 8. HYO-273 판정 — 0판 대 1판 (Haiku 5.5, 같은 조건 짝 비교)
+
+2026-12-06 13:01\~13:51 · 등록 importance-policy §8 변경 2026-12-06(커밋 `0da6b18` · 정답지 v3 sha256 `fbf5d330…`, 커밋 `3ae2c87`) · `claude-cli/claude-haiku-5-5` · effort medium · CLI 2.1.334 · 묶음 10 · 시드 0 · `--k 8`(실행마다 118건 전부 — 안전만 묶는 실행 없음) · 고정 등급 `eval/runs/hyo131/tiers-fixed.json`(`90d26014…`) · 원자료(gitignore) `eval/runs/hyo273/round{0,1}/` · 세션 96 + 96, 오류 0
+
+| | C1 놓침 (실행 8번) | 합계 | C2 소음 | C3 일치 | R (25건) 평균 |
+|---|---|---|---|---|---|
+| 0판 (운영, 대조군) | 4 · 2 · 3 · 2 · 4 · 2 · 2 · 3 | **22** | 0 \~ 5.1% (평균 1.3%) | 93.2 \~ 96.6% (평균 94.9%) | 89.0% (84 \~ 92) |
+| 1판 | 1 · 1 · 0 · 0 · 0 · 1 · 1 · 0 | **4** | 0% (8번 모두) | 96.6 \~ 99.2% (평균 97.7%) | 91.0% (88 \~ 96) |
+
+채택 규칙(결과 전 등록):
+- (a) C1 놓침 합계 1판 ≤ 0판 — 4 ≤ 22 → **충족**
+- (b) R 평균 1판 ≥ 0판 − 4.0%p — 91.0% ≥ 85.0% → **충족** (오히려 +2.0%p)
+- (c) 모든 실행에서 C2 ≤ 15% · C3 ≥ 80% · R ≥ 80% — 1판 최솟값 C2 0% · C3 96.6% · R 88% → **충족**
+
+→ **1판 채택 규칙 충족.** 운영 전환은 사용자 확인 뒤(등록대로). 절대 기준(실행 8번 모두 C1 0건)은 1판도 넘지 못한다 — 참고로만 적는다.
+
+놓친 안전 항목 (8번 중 몇 번):
+
+| 소식 | 0판 | 1판 |
+|---|---|---|
+| langchain-core 1.6.8 (IPv6 SSRF — 취약점 종류) | 8 | **0** |
+| openai-python v3.28.0 (PyJWT 「security constraint」) | 8 | 4 |
+| uv 0.11.7 (번들 OpenSSL 보안 올림) | 3 | **0** |
+| litellm v1.82.2-dynamoai.dev (`fix(security)` tar · tornado) | 3 | 1 |
+
+한계:
+- 1판 문구는 이 test의 항목들(openai-python · litellm 예시 문장 · SSRF)을 보고 썼다 — 이 항목들의 개선은 맞춰 쓴 것과 구분되지 않는다. 예시 문장을 그대로 넣은 openai-python도 8번 중 4번은 여전히 놓친다. 실제 효과는 W50 이후 주간 운영에서 따로 본다
+- 정답지 v3는 결과를 본 뒤 고친 정답이다(5건). 0판 · 1판에 같은 정답지를 썼으므로 짝 비교는 공정하지만, v2 숫자(§5)와 직접 견주지 않는다
