@@ -489,6 +489,8 @@ class RunResult(BaseModel):
     alerts: list[RunAlert]
     excluded: list[RunExcluded] = Field(default=[], description="detect가 버린 소식과 이유 — 초안 0건이어도 무엇을 보고 왜 버렸는지 남는다. revisit은 빈 목록")
     usage: Optional[Usage] = Field(default=None, description="이 실행의 모델 사용량. 실행이 죽어도 그때까지 부른 만큼 남는다")
+    engine: Optional[Literal["claude-cli", "codex-cli", "api"]] = Field(
+        default=None, description="이 실행을 돌린 엔진 (HYO-280). 스텁 모드와 이 칸이 생기기 전(12/06)의 기록은 null — 모델 이름 · 호출 수는 usage")
     hold: Optional[Literal["engine", "missed", "login"]] = Field(
         default=None, description="정기 실행 칸을 쓰지 않는 실패 (HYO-281) — engine: 실행 앞 엔진 검사에 막힘(로그아웃 · API 키 로그인, 모델 0번) · "
         "missed: 앱이 꺼져 있어 detect 입력이 낡음 · login: 판정이 로그인 오류로 끝남(쓴 기록은 되돌림). 로그인하거나 새 입력이 오면 정기 실행이 다시 돈다")

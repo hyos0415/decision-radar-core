@@ -535,6 +535,7 @@ def _scenario_real(tmp, stub_scripts, StubChat):
     # detect — pull로 새 주차를 받고, 초안은 작업 사본에만 (원격 무변경)
     r = c.post("/runs/detect", json={}).json()
     check("실사용 detect: pull한 입력 주차 · 초안", r["ok"] and r["mode"] == "real" and "입력 2026-W44" in r["summary"] and r["drafts"], r)
+    check("실행 기록의 엔진: api (HYO-280)", r.get("engine") == "api" and svc.runs(limit=1)[0].get("engine") == "api", r.get("engine"))
     check("실사용 detect: 원격은 그대로 (승인 전 push 0)", _git(adr_remote, "rev-parse", "main") == base)
     untracked = _git(adr, "status", "--porcelain")
     check("실사용 detect: 초안은 작업 사본에 미추적으로", all(line.startswith("??") for line in untracked.splitlines()) and "docs/adr/" in untracked, untracked)
@@ -656,6 +657,7 @@ def _scenario_shadow(root, kw, fake, adr_remote):
         n_drafts = len(r["drafts"])
         check("그림자: Inbox에는 주 실행 초안만", len(c.get("/inbox").json()["items"]) == inbox0 + n_drafts, (inbox0, n_drafts))
         check("그림자: 실행 기록(runs)에 안 들어감", len(svc.runs()) == 1)
+        check("실행 기록의 엔진: claude-cli (HYO-280) · API 응답에도", svc.runs()[0].get("engine") == "claude-cli" and r.get("engine") == "claude-cli", r.get("engine"))
         check("그림자: ADR 사본은 끝나면 지운다", not [x for x in os.listdir(os.path.join(sd, "shadow")) if x] if os.path.isdir(os.path.join(sd, "shadow")) else True)
         untracked = [x for x in (_git(adr, "status", "--porcelain") or "").splitlines() if x.startswith("??") and x.endswith(".md")]
         check("그림자: 실제 ADR repo에는 주 실행 초안만", len(untracked) == n_drafts, untracked)
@@ -2893,6 +2895,7 @@ def scenario_hyo281_retry(tmp):
     rec = svc.runs(limit=1)[0]
     check("초안 하나가 모델 오류로 실패 → 실행은 ok · 실패한 소식이 기록에 · 요약이 다시 돈다고 말한다 · 아직 알리지 않는다",
           r["ok"] and len(rec.get("failed_urls") or []) >= 1 and any("그 소식만 다시 돈다" in x for x in r["summary"]) and "notify" not in rec, r["summary"])
+    check("실행 기록의 엔진: 스텁 모드는 null (HYO-280)", "engine" in rec and rec["engine"] is None, rec.get("engine"))
     now = dt.datetime.now().astimezone()
     check("다시 돌기 차례: RETRY_AFTER 전엔 없음 · 지나면 그 기록",
           scheduling.retry_due(now, svc.runs()) is None and (scheduling.retry_due(now + scheduling.RETRY_AFTER, svc.runs()) or {}).get("id") == rec["id"])
@@ -3117,7 +3120,8 @@ def scenario_hyo275_codex(tmp):
               and any(i["kind"] == "revisit" for i in c.get("/inbox").json()["items"]), rv["summary"])
         check("revisit(codex-cli): 판정마다 codex exec · 스키마 Verdict · 가드 달린 MCP 서버(--guard) · 읽은 도구가 기록된다", rc and all(x["schema_title"] == "Verdict" and "--guard" in json.loads(
               next(a for a in x["argv"] if a.startswith("mcp_servers.radar.args=")).split("=", 1)[1]) and x["strict_problems"] == [] for x in rc) and any(x["calls"] for x in rc), rc[:1])
-        check("revisit(codex-cli): 사용량 · 실행 기록의 엔진", (rv.get("usage") or {}).get("billing") == "subscription" and svc.runs(limit=1)[0]["ok"], rv.get("usage"))
+        check("revisit(codex-cli): 사용량 · 실행 기록의 엔진 (HYO-280)", (rv.get("usage") or {}).get("billing") == "subscription" and svc.runs(limit=1)[0]["ok"]
+              and svc.runs(limit=1)[0].get("engine") == "codex-cli" and rv.get("engine") == "codex-cli", (rv.get("usage"), rv.get("engine")))
 
         # 로그인 안 됨 — 모든 판정이 model_error로 끝나도 「새 소식 없음」으로 읽히지 않는다 (HYO-278의 codex 판)
         os.environ.pop("RADAR_FAKE_CODEX_FLOW")

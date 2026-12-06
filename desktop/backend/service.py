@@ -2083,7 +2083,8 @@ class RadarService:
                 fn, script = detect, stub_scripts.detect_script()
             else:  # JHS-001 대본 — 스냅숏 S02(Jev v0.9.0 릴리스)에서 0001 c1이 충족된다
                 fn, script = revisit, stub_scripts.revisit_script(stub_scripts.SCRIPT["cases"]["JHS-001"])
-            res = {"id": f"{ctx.now}-{flow}", "flow": flow, "at": ctx.now, "mode": self.mode, "trigger": trigger, "ok": True, "error": None,
+            res = {"id": f"{ctx.now}-{flow}", "flow": flow, "at": ctx.now, "mode": self.mode, "engine": self.engine,  # 엔진 — 지난 실행이 어디서 돌았나 (HYO-280)
+                   "trigger": trigger, "ok": True, "error": None,
                    "summary": [], "drafts": [], "alerts": [], "excluded": []}
             if retry_of is not None:
                 res.update(retry_of=retry_of["id"], attempt=(retry_of.get("attempt") or 0) + 1)

@@ -216,7 +216,15 @@ export const COPY = {
     empty: '아직 실행 기록이 없어요',
     failed: '실패',
     drafts: '초안',
-    alerts: '재검토 알림'
+    alerts: '재검토 알림',
+    // 줄마다 엔진 · 모델 · 세션 (HYO-280) — 「Codex · 기본 모델 · 세션 2」
+    engine: { 'claude-cli': 'Claude', 'codex-cli': 'Codex', api: 'API' },
+    codexDefault: '기본 모델',
+    sessions: (n: number) => `세션 ${n}`,
+    calls: (n: number) => `호출 ${n}`,
+    // 정기 칸을 쓰지 않은 실패 · 실패 소식만 다시 돈 실행 (HYO-281)
+    retry: '다시 돌기',
+    hold: { engine: '엔진 막힘', missed: '놓침', login: '로그인 필요' }
   },
 
   // 화제 탭 (components/TopicsView.tsx, HYO-133·152)

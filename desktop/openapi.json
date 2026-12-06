@@ -6460,6 +6460,23 @@
             ],
             "description": "이 실행의 모델 사용량. 실행이 죽어도 그때까지 부른 만큼 남는다"
           },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "claude-cli",
+                  "codex-cli",
+                  "api"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine",
+            "description": "이 실행을 돌린 엔진 (HYO-280). 스텁 모드와 이 칸이 생기기 전(12/06)의 기록은 null — 모델 이름 · 호출 수는 usage"
+          },
           "hold": {
             "anyOf": [
               {
