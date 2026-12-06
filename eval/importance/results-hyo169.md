@@ -172,9 +172,9 @@ Jev는 종류마다 따로 묻는 형식이라 security 질문 하나에 정의 
 
 | 정답지 | 건수 (남김 · 안전 · 안전 밖) | C1 놓침 | C2 소음 | C3 일치 | R 안전 밖 남김 재현율 |
 |---|---|---|---|---|---|
-| test v3 | 118 (43 · 18 · 25) | 1 / 18 | 18.4% (9/49) | 89.8% | 23/25 = 92.0% |
+| test v3 | 118 (43 · 17 · 26) | 0 / 17 | 18.4% (9/49) | 89.8% | 23/26 = 88.5% |
 | test v2 | 118 (40 · 17 · 23) | 1 / 17 | 24.5% (12/49) | 87.3% | 21/23 = 91.3% |
 
-- v3에서 놓친 안전 항목 1건은 fastapi 0.126.0 — 정답이 security인데 본문에 보안 낱말이 하나도 없다(정답 의심 후보, 아래 기록). R에서 놓친 2건은 claude-code v2.1.295 · Anthropic API 릴리스 노트 W42(둘 다 정답 breaking인데 `breaking` 낱말이 없다)
-- 낱말 찾기만으로 C1 놓침이 1건이다 — 이 test에서 모델이 모두 놓친 항목(openai-python v3.28.0 · langchain-core 1.6.8 · vLLM v0.16.0 등)은 낱말이 창 안에 있어 걸린다. 대신 C2가 기준(15%)을 넘는다 — 낱말이 보이면 남기니 소음이 많다. 안전 낱말 + 소음의 맞바꿈이 모델의 값어치가 있는 자리다
-- **정의 규칙 스캔 (v3 정답, 호출 0 — 고치지 않음)**: 1판의 D1로 읽으면 정답이 바뀔 수 있는 항목. 낱말은 있는데 정답에 security가 없는 것: transformers v5.10.1(`Fix path traversal when saving Bark voice preset embeddings`, 창 밖) · transformers v5.5.0(`Remove remote code execution support from LightGlue`, 이름 붙은 취약점 종류의 「제거」인지 불분명) · vLLM v0.13.0(`### Security * Additional protection for CVE-2025-62164` — 정답 breaking만, 가장 분명한 후보) · pytorch v2.10.0 · v2.11.0 · v2.12.0 · v2.14.0(목차의 `[Security]` 링크뿐 — 절 내용이 창 밖이면 확인 필요). 반대로 정답에 security가 있는데 본문에 보안 낱말이 없는 것: fastapi 0.126.0
+- v3(2026-12-06 사용자가 fastapi 0.126.0의 정답을 security → breaking으로 고친 뒤 — 첫 계산은 안전 18 · 안전 밖 25에서 C1 놓침 1건(그 항목)이었다)에서 C1 놓침은 없다. R에서 놓친 3건은 claude-code v2.1.295 · Anthropic API 릴리스 노트 W42(둘 다 정답 breaking인데 `breaking` 낱말이 없다) · fastapi 0.126.0(정답 breaking — Pydantic v1 지원 중단, 낱말 없음)
+- 낱말 찾기만으로 C1 놓침이 0건이다 — 이 test에서 모델이 모두 놓친 항목(openai-python v3.28.0 · langchain-core 1.6.8 · vLLM v0.16.0 등)은 낱말이 창 안에 있어 걸린다. 대신 C2가 기준(15%)을 넘는다 — 낱말이 보이면 남기니 소음이 많다. 안전 낱말 + 소음의 맞바꿈이 모델의 값어치가 있는 자리다
+- **정의 규칙 스캔 (v3 정답, 호출 0 — 고치지 않음)**: 1판의 D1로 읽으면 정답이 바뀔 수 있는 항목. 낱말은 있는데 정답에 security가 없는 것: transformers v5.10.1(`Fix path traversal when saving Bark voice preset embeddings`, 창 밖) · transformers v5.5.0(`Remove remote code execution support from LightGlue`, 이름 붙은 취약점 종류의 「제거」인지 불분명) · vLLM v0.13.0(`### Security * Additional protection for CVE-2025-62164` — 정답 breaking만, 가장 분명한 후보) · pytorch v2.10.0 · v2.11.0 · v2.12.0 · v2.14.0(목차의 `[Security]` 링크뿐 — 절 내용이 창 밖이면 확인 필요). 반대로 정답에 security가 있는데 본문에 보안 낱말이 없던 fastapi 0.126.0은 정답을 breaking으로 고쳤다(v3). vLLM v0.13.0은 사용자 결정(2026-12-06)으로 정답을 그대로 둔다 — 정의상 security(`### Security` — CVE-2025-62164)지만 줄이 본문 5천자대라 창 밖이라는 이유다. 참고(호출 0 확인): `window_text`가 위험 절을 앞으로 옮겨 이 줄은 실제 모델 창 맨 앞(42자째)에 있다 — 창 밖이 아니므로, 모델이 이 항목에서 security를 짚으면 정답과 어긋난다
