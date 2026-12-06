@@ -36,6 +36,7 @@
 import asyncio
 import copy
 import datetime as dt
+import glob
 import json
 import os
 import re
@@ -55,6 +56,7 @@ sys.path.insert(1, REPO)  # pipeline.detect_feed — 실행 요약의 건수 한
 import devprofiles  # noqa: E402
 import proposals  # noqa: E402  — 제안 정리 규칙 · 글 고치기 (HYO-247)
 import engine_status  # noqa: E402
+import scheduling  # noqa: E402  — 칸 계산 · 다시 돌기 상한 (HYO-281)
 import usage_status  # noqa: E402
 from radar import corpus, detect_ops, engines, hitl  # noqa: E402  — radar/__init__이 spike/common을 경로에 올린다 · corpus = revisit 코퍼스 검색 (HYO-263)
 from radar.adr_copy import copy_adr  # noqa: E402
@@ -125,12 +127,15 @@ CODEX_LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — codex에 로그인�
                                 "「새 소식 없음」이 아니다")
 
 
-class _EngineNotReady(Exception):
-    """실행 앞 엔진 검사에서 멈춘 실행 — run()이 실패 기록(error · 요약 한 줄)으로 바꾼다."""
+class _NotRun(Exception):
+    """모델을 부르기 전에 멈춘 실행 — run()이 칸을 쓰지 않는 실패 기록(error · 요약 한 줄 · hold)으로 바꾼다 (HYO-281, scheduling 머리말).
+    hold: engine = 실행 앞 엔진 검사(로그아웃 · API 키 로그인) · missed = 앱이 꺼져 있어 detect 입력이 낡음."""
 
-    def __init__(self, error, summary):
+    def __init__(self, error, summary, hold):
         super().__init__(error)
-        self.error, self.summary = error, summary
+        self.error, self.summary, self.hold = error, summary, hold
+
+
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
 
@@ -455,8 +460,8 @@ class RadarService:
         """실사용 · 구독 CLI 엔진의 실행 앞 검사 → (막음, 요약에 남길 줄). 막음 = (error, 요약 한 줄) 또는 None.
         엔진 상태는 화면에만 보이고 실행을 막지 않았다 — API 키로 로그인된 CLI는 env의 키를 지워도 API로 과금된다 (HYO-275).
         상태를 끝까지 읽은 확실한 경우(로그아웃 · 구독이 아닌 로그인)만 막는다. 못 읽었으면(없음 · --version 실패 · 시간 초과 · 모르는 출력)
-        막지 않고 한 줄만 남긴다 — 정기 실행은 실패 기록도 「이번 칸 돌았음」으로 세서(scheduling.due) 잠깐의 실패로 그 주를 통째로 잃는다.
-        로그인 문제면 실행 뒤 HYO-278 검사가 잡는다. CLI 상태는 engine_info의 캐시(ENGINE_TTL)를 쓴다 — 사이드바가 늘 새로 읽어 둔다"""
+        막지 않고 한 줄만 남긴다 — 확실하지 않은 걸로 막으면 정기 실행이 5분마다 막힌 채 그 주를 보낸다. 로그인 문제면 실행 뒤 HYO-278 검사가 잡는다.
+        막힌 기록은 칸을 쓰지 않는다(hold engine, HYO-281). CLI 상태는 engine_info의 캐시(ENGINE_TTL)를 쓴다 — 사이드바가 늘 새로 읽어 둔다"""
         if self.mode != "real" or self.engine not in ("claude-cli", "codex-cli"):
             return None, None
         info = self.engine_info()
@@ -1468,12 +1473,18 @@ class RadarService:
 
     def _week_detect(self, week):
         """그 주 입력으로 끝까지 돈 마지막 detect — (실행 요약, {url: 판정}). 없으면 (None, {}).
-        url별 판정을 남기기 전(11/5)의 실행은 버린 소식만 안다 — recorded: false로 알린다."""
+        url별 판정을 남기기 전(11/5)의 실행은 버린 소식만 안다 — recorded: false로 알린다.
+        그 뒤 초안 실패 후보만 다시 돈 실행(trigger retry, HYO-281)은 소식 몇 건만 봤다 — 기준 실행이 아니라 그 소식의 판정만 새것으로 덮는다."""
+        newer = {}
         for r in self.runs(limit=500):  # 새 것 먼저
             if r.get("flow") == "detect" and r.get("ok") and r.get("input") == week:
+                if r.get("trigger") == "retry":
+                    for u, v in (r.get("verdicts") or {}).items():
+                        newer.setdefault(u, v)
+                    continue
                 recorded = "verdicts" in r
                 verdicts = r["verdicts"] if recorded else _detect_verdicts({"excluded": r.get("excluded")})
-                return {"id": r["id"], "at": r["at"], "trigger": r.get("trigger") or "", "recorded": recorded}, verdicts
+                return {"id": r["id"], "at": r["at"], "trigger": r.get("trigger") or "", "recorded": recorded}, {**verdicts, **newer}
         return None, {}
 
     def topics(self, week=None, limit=None):
@@ -2054,9 +2065,12 @@ class RadarService:
         why = r.get("reason") + (f": {r['detail']}" if r.get("detail") else "")
         return f"재검토 기록 커밋 막힘 ({why}) — 파일은 ADR repo 작업 사본에 남았다"
 
-    def run(self, flow, trigger="manual"):
+    def run(self, flow, trigger="manual", retry_of=None):
         """흐름 하나를 한 번 돌린다 (스텁 대본, 데모·실사용이면 실제 모델). 코어 그래프를 그대로 부르고 보고서만 요약한다.
-        스냅숏 모드 + dry-run (check_scope) — 실사용 모드도 그래프는 dry-run ctx로 돌고, 내보내기는 답과 기록 커밋만 한다."""
+        스냅숏 모드 + dry-run (check_scope) — 실사용 모드도 그래프는 dry-run ctx로 돌고, 내보내기는 답과 기록 커밋만 한다.
+        trigger: manual · job · schedule · retry(detect 초안 실패 후보만 다시 — retry_of = 그 후보를 남긴 실행 기록, HYO-281).
+        실패를 다루는 규칙(HYO-281): 모델을 부르기 전에 멈춘 실행(엔진 검사 · 낡은 입력)과 로그인 오류로 끝난 실행은 칸을 쓰지 않는 기록(hold)이고,
+        로그인 오류로 끝나면 알림 · 기록 커밋보다 먼저 판정해 쓴 기록을 되돌린다. 정기 · 다시 돌기 실행이 사람에게 알릴 일이 있으면 notify 한 줄."""
         self.check_flow(flow)
         with self.lock:
             ctx = self.ctx(export=False)
@@ -2071,11 +2085,13 @@ class RadarService:
                 fn, script = revisit, stub_scripts.revisit_script(stub_scripts.SCRIPT["cases"]["JHS-001"])
             res = {"id": f"{ctx.now}-{flow}", "flow": flow, "at": ctx.now, "mode": self.mode, "trigger": trigger, "ok": True, "error": None,
                    "summary": [], "drafts": [], "alerts": [], "excluded": []}
-            shadow = main_view = skill_sh = None
+            if retry_of is not None:
+                res.update(retry_of=retry_of["id"], attempt=(retry_of.get("attempt") or 0) + 1)
+            shadow = main_view = skill_sh = retry_dir = adr_before = why = None  # why = 칸을 쓰지 않는 실패의 이유 한 줄 (알림)
             try:
                 block, gate_note = self._engine_gate()
                 if block:
-                    raise _EngineNotReady(*block)
+                    raise _NotRun(block[0], [block[1]], "engine")
                 notes = [gate_note] if gate_note else []
                 if self.mode == "real":
                     notes += self._prepare_real(flow)
@@ -2084,6 +2100,9 @@ class RadarService:
                         notes.append(self._revisit_corpus(ctx.env))
                     if flow == "detect":
                         res["input"] = os.path.basename(self.snapshot_dir)
+                        if retry_of is not None and res["input"] != retry_of.get("input"):
+                            # 새 주 입력이 왔다 — 지난 입력의 실패 후보는 버린다 (그 주는 새 입력으로 돈다). 기록하지 않는다
+                            return {**res, "skipped": "retry_stale", "summary": notes + [f"입력이 {retry_of.get('input')} → {res['input']}로 바뀌어 지난 실패 후보는 다시 돌지 않는다"]}
                         if trigger == "schedule" and self._ran_input(res["input"]):
                             # 수집 PC의 주간 사슬이 늦거나 실패했다 — 지난 입력을 다시 돌리지 않는다 (HYO-142). 실행 기록에 안 남겨서
                             # 정기 실행이 다음 확인(5분)에 다시 본다 — 새 입력이 push되면 그때 돈다. 손 실행은 막지 않는다
@@ -2091,17 +2110,27 @@ class RadarService:
                                     "summary": notes + [f"입력 {res['input']}은 이미 돌렸다 — 새 주 입력을 기다린다"]}
                         age = self._input_age_hours()
                         if trigger == "schedule" and age is not None and age > FEED_MAX_AGE_H:
-                            # 놓친 칸을 늦게 따라 돌 때 — 관문이 판정한 지 오래된 입력이다 (11/2: 6일 묵은 W44, HYO-162). 위와 같이 기록 없이
-                            # 다음 확인에 다시 본다 — 새 주 입력이 오면 그때 돈다. 손 실행은 막지 않는다
-                            return {**res, "skipped": "stale_input",
-                                    "summary": notes + [f"입력 {res['input']}은 만든 지 {age:.0f}시간 — {FEED_MAX_AGE_H}시간이 넘어 정기 실행은 건너뛴다. 새 주 입력을 기다린다"]}
+                            # 놓친 칸을 늦게 따라 돌 때 — 관문이 판정한 지 오래된 입력이다 (11/2: 6일 묵은 W44, HYO-162). 정기 실행은 돌지 않고
+                            # 새 주 입력을 기다린다. 손 실행은 막지 않는다. 그 주가 조용히 사라지지 않게 입력마다 한 번 「놓침」으로 남기고 알린다 —
+                            # 칸은 쓰지 않는다(hold missed): 같은 주에 새 입력이 늦게 와도 그 칸에 돈다 (HYO-281)
+                            line = (f"입력 {res['input']}은 만든 지 {age:.0f}시간 — {FEED_MAX_AGE_H}시간이 넘어 정기 실행은 건너뛴다(앱이 꺼져 있었다). "
+                                    f"손으로 돌리면 이 입력으로 돈다 · 새 주 입력은 다음 칸에 돈다")
+                            if self._missed_logged(res["input"]):
+                                return {**res, "skipped": "stale_input", "summary": notes + [line]}
+                            raise _NotRun(f"missed: 입력 {res['input']}을 정기 실행으로 돌리지 못했다 ({age:.0f}시간)", notes + [line], "missed")
                         notes += self._basis_now()
                         if self.basis_now:  # ctx는 실행 앞머리에 떴다 — 방금 만든 지금 기준을 넣는다
                             ctx.env["RADAR_BASIS_NOW"] = self.basis_now
-                    if self.shadow:  # 주 실행이 ADR을 바꾸기 전에 떠 둔다 — 그림자도 같은 입력(코퍼스 포함)을 본다
+                    if self.shadow and retry_of is None:  # 주 실행이 ADR을 바꾸기 전에 떠 둔다 — 그림자도 같은 입력(코퍼스 포함)을 본다
                         shadow = self._shadow_prepare(res["id"], ctx.env["RADAR_SNAPSHOT_DIR"], ctx.env.get("RADAR_CORPUS") if flow == "revisit" else None)
                     if flow == "detect" and trigger == "schedule" and self._skill_shadow_on():  # 정기 실행만 (§7) — 같은 ADR 사본을 먼저 떠 둔다
                         skill_sh = self._skill_shadow_prepare(res["input"])
+                if retry_of is not None:  # 실패 후보의 소식만 남긴 입력 사본 — 거르기 · 겹침(R14) · 초안은 보통 detect 그대로
+                    retry_dir = self._retry_input(ctx.env.get("RADAR_SNAPSHOT_DIR") or self.snapshot_dir, retry_of.get("failed_urls") or [])
+                    ctx.env["RADAR_SNAPSHOT_DIR"] = retry_dir
+                    notes.append(f"초안 실패 후보만 다시 돈다 ({res['attempt']}/{scheduling.RETRY_MAX}) — 소식 {len(retry_of.get('failed_urls') or [])}건 · {retry_of['id']}")
+                if flow == "revisit":
+                    adr_before = self._adr_texts()  # 로그인 오류로 끝나면 decide가 쓴 기록 칸을 되돌린다
                 queued = {q["item"] for q in hitl.review_queue(ctx)} if flow == "detect" else None
                 rep, diag = asyncio.run(fn(ctx, self.chat(flow, script), ctx.now, self.model_name))
                 # 모델 호출 실패의 원문(type · message · adr · condition_id 등)을 runs.jsonl에 남긴다 — 요약 줄에는 종류만 있다 (HYO-262).
@@ -2109,31 +2138,52 @@ class RadarService:
                 failed = [e for e in diag.get("p3_errors") or [] if e.get("kind") == "model_error"]
                 if failed:
                     res["model_errors"] = failed
+                # 로그인이 안 된 CLI — 판정이 전부 model_error로 끝나 「후보 0건 · 새 초안 없음」처럼 보인다. 새 소식이 없었던 게 아니라 돌지 못한 것이다 (HYO-278).
+                # 알림 · 기록 커밋보다 먼저 판정한다 — 실패로 바꾸기 전에 「확인함(undetermined)」을 커밋 · push하던 반쯤 커밋을 막는다 (HYO-281)
+                login_fail = any(engines.is_login_error(e.get("message")) for e in failed)
                 if queued is not None:  # 새 detect 초안 = 실행 뒤 검토 대기에 새로 생긴 항목 — 후보 대비 검토율의 분모 (HYO-56, 비교 프로토콜 §7)
                     for q in hitl.review_queue(ctx):
                         if q["item"] not in queued and q["kind"] == "detect":
                             self.log("item_created", q["item"], kind="detect", adr=q["adr"], run=res["id"])
-                res.update(self._summarize_detect(rep) if flow == "detect" else self._summarize_revisit(rep))
+                res.update(self._summarize_detect(rep, feed_dir=retry_dir) if flow == "detect" else self._summarize_revisit(rep))
+                if flow == "detect":  # 초안을 못 쓴 후보 — 정기 실행이 RETRY_AFTER 뒤 그 소식만 다시 돈다 (scheduling.retry_due)
+                    furls = sorted({u for f in rep.get("draft_failed") or [] for u in f.get("source_urls") or []})
+                    if furls and not login_fail:
+                        res["failed_urls"] = furls
                 if flow == "detect" and self.review_pr:
                     res["summary"] += self._open_prs()
                 main_view = self._compare_view(flow, rep, res)
                 res["summary"] = notes + res["summary"]
-                if flow == "revisit":
-                    self._record_alerts(res["alerts"], ctx.now)  # 충족 알림은 Inbox로 (화면 설계 ③)
-                    if self.mode == "real":
-                        res["summary"] += [x for x in [self._export_record(rep)] if x]
-                if diag.get("p3_errors"):
-                    res["summary"].append(f"오류 {len(diag['p3_errors'])}건: " + "; ".join(e.get("kind", "?") for e in diag["p3_errors"]))
-                if failed and any(engines.is_login_error(e.get("message")) for e in failed):
-                    # 로그인이 안 된 CLI — 판정이 전부 model_error로 끝나 「후보 0건 · 새 초안 없음」처럼 보인다. 새 소식이 없었던 게 아니라
-                    # 돌지 못한 것이다: 실패로 기록하고 요약을 바꿔 사용자가 로그인하게 한다 (정기 실행도 같은 길, HYO-278)
-                    codex = self.engine == "codex-cli"
-                    res.update(ok=False, error=CODEX_LOGIN_REQUIRED_ERROR if codex else LOGIN_REQUIRED_ERROR,
-                               summary=notes + [CODEX_LOGIN_REQUIRED_SUMMARY if codex else LOGIN_REQUIRED_SUMMARY])
-            except _EngineNotReady as e:  # 모델을 한 번도 부르지 않았다 — 입력 pull · 그림자 준비도 하지 않는다
-                res.update(ok=False, error=e.error, summary=[e.summary])
+                if login_fail:
+                    back = self._restore_adr(adr_before, rep)
+                    why = CODEX_LOGIN_REQUIRED_SUMMARY if self.engine == "codex-cli" else LOGIN_REQUIRED_SUMMARY
+                    res.update(ok=False, error=CODEX_LOGIN_REQUIRED_ERROR if self.engine == "codex-cli" else LOGIN_REQUIRED_ERROR, hold="login", alerts=[],
+                               summary=notes + [why] + ([f"이번 실행이 쓴 재검토 기록(ADR {back}개)은 되돌렸다 — 커밋 · 알림 없음"] if back else []))
+                else:
+                    if flow == "revisit":
+                        self._record_alerts(res["alerts"], ctx.now)  # 충족 알림은 Inbox로 (화면 설계 ③)
+                        if self.mode == "real":
+                            res["summary"] += [x for x in [self._export_record(rep)] if x]
+                    if diag.get("p3_errors"):
+                        res["summary"].append(f"오류 {len(diag['p3_errors'])}건: " + "; ".join(e.get("kind", "?") for e in diag["p3_errors"]))
+                    if res.get("failed_urls"):
+                        n = len(res["failed_urls"])
+                        res["summary"].append(f"초안을 끝내 못 쓴 소식 {n}건 — 손으로 detect를 다시 돌린다" if (res.get("attempt") or 0) >= scheduling.RETRY_MAX
+                                              else f"초안을 못 쓴 소식 {n}건 — 정기 실행이 {scheduling.RETRY_AFTER.seconds // 3600}시간 뒤 그 소식만 다시 돈다")
+            except _NotRun as e:  # 모델을 한 번도 부르지 않았다 — 엔진 검사면 입력 pull · 그림자 준비도 하지 않았다
+                res.update(ok=False, error=e.error, summary=e.summary, hold=e.hold)
+                why = e.summary[-1]
+                if e.hold == "engine" and (trigger == "retry" or (trigger == "schedule" and self._held_this_slot(flow))):
+                    return {**res, "skipped": "engine_hold"}  # 칸마다 한 번만 남기고 알린다 — 다음 확인(5분)에 다시 본다
             except Exception as e:  # 실행이 죽어도 앱은 산다 — 기록에 남기고 보인다
                 res.update(ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
+            finally:
+                if retry_dir:
+                    shutil.rmtree(retry_dir, ignore_errors=True)
+            if trigger in ("schedule", "retry"):
+                note = self._notify_line(res, why)
+                if note:
+                    res["notify"] = note
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)
             with open(self.runs_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(res, ensure_ascii=False) + "\n")
@@ -2324,6 +2374,64 @@ class RadarService:
             return [basis.summary_line(b) + " · 입력에 관문 기준이 없어(예전 입력) 대조하지 않는다"]
         return [basis.summary_line(b)]
 
+    # ── 실패 처리 (HYO-281) — 칸을 쓰지 않는 기록 · 반쯤 커밋 되돌리기 · 초안 실패 다시 돌기 · 알림 한 줄 ──────────
+
+    def retry_drafts(self, rec):
+        """정기 실행(scheduling.retry_due)이 부른다 — rec이 남긴 초안 실패 후보의 소식만 detect로 다시 돈다."""
+        return self.run("detect", trigger="retry", retry_of=rec)
+
+    def _held_this_slot(self, flow):
+        """이번 칸에 이미 엔진 검사로 막힌 기록을 남겼나 — 5분마다 같은 실패 기록 · 알림을 쌓지 않는다."""
+        since = scheduling.last_slot(flow, dt.datetime.now().astimezone())
+        for r in self.runs(limit=200):
+            at = scheduling.run_at(r)
+            if r.get("flow") == flow and r.get("hold") == "engine" and at is not None and at >= since:
+                return True
+        return False
+
+    def _missed_logged(self, week):
+        return any(r.get("flow") == "detect" and r.get("hold") == "missed" and r.get("input") == week for r in self.runs(limit=500))
+
+    def _retry_input(self, src, urls):
+        """detect 입력 폴더 사본 — feed.json에 실패 후보의 소식만 남긴다 (관문 기준 · gate.json 등 나머지는 그대로)."""
+        d = os.path.join(self.tmp, f"retry-{uuid.uuid4().hex[:8]}")
+        shutil.copytree(src, d)
+        p = os.path.join(d, "feed.json")
+        keep = set(urls)
+        feed = json.load(open(p, encoding="utf-8"))
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump([x for x in feed if isinstance(x, dict) and x.get("url") in keep], f, ensure_ascii=False, indent=1)
+        return d
+
+    def _adr_texts(self):
+        out = {}
+        for p in glob.glob(os.path.join(self.adr_dir, "*.md")):
+            try:
+                out[os.path.abspath(p)] = open(p, encoding="utf-8").read()
+            except OSError:
+                pass
+        return out
+
+    def _restore_adr(self, before, rep):
+        """revisit이 로그인 오류로 끝났을 때 — decide --apply가 쓴 ADR 파일(기록 칸)을 실행 전 글로 되돌린다 → 되돌린 개수."""
+        n = 0
+        for f in rep.get("files_written") or []:
+            text = (before or {}).get(os.path.abspath(f))
+            if text is not None:
+                with open(f, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                n += 1
+        return n
+
+    def _notify_line(self, res, why=None):
+        """정기 · 다시 돌기 실행이 사람에게 알릴 한 줄 (앱이 OS 알림으로 띄운다) — 없으면 None. why = 칸을 쓰지 않는 실패의 이유 줄.
+        실패 · 막힘 · 놓침은 늘, 초안 실패는 다시 돌기를 다 쓴 뒤에만(그 전에는 앱이 알아서 다시 돈다)."""
+        if not res["ok"]:
+            return (why or f"실행이 멈췄다 — {str(res.get('error') or '?')[:240]}")[:300]
+        if res.get("failed_urls") and (res.get("attempt") or 0) >= scheduling.RETRY_MAX:
+            return f"초안을 끝내 못 쓴 소식 {len(res['failed_urls'])}건 — 실행 기록에서 보고 손으로 detect를 다시 돌린다"
+        return None
+
     def _ran_input(self, week):
         """이 detect 입력(주차)으로 끝까지 돈 detect가 있나 — 예전 기록은 요약 첫 줄의 「입력 <주차>」로 본다."""
         return any(r.get("flow") == "detect" and r.get("ok") and (r.get("input") == week or f"입력 {week}" in (r.get("summary") or []))
@@ -2336,9 +2444,10 @@ class RadarService:
             return []
         return [json.loads(x) for x in reversed(lines[-limit:]) if x.strip()]
 
-    def _summarize_detect(self, rep, adr_dir=None):
+    def _summarize_detect(self, rep, adr_dir=None, feed_dir=None):
+        """feed_dir: 이번 실행이 본 입력이 따로 있으면(초안 실패 다시 돌기 — 소식 몇 건만 남긴 사본) 그 건수로 센다 · 깔때기 줄은 뺀다."""
         try:
-            feed = json.load(open(os.path.join(self.snapshot_dir, "feed.json"), encoding="utf-8"))
+            feed = json.load(open(os.path.join(feed_dir or self.snapshot_dir, "feed.json"), encoding="utf-8"))
             n_feed = len(feed)
         except (OSError, ValueError):
             feed, n_feed = [], None
@@ -2358,7 +2467,7 @@ class RadarService:
             drafts.append({"adr": c["adr"], "title": m.group(1).strip() if m else c["technology"], "technology": c["technology"],
                            "validate_errors": c.get("validate_errors") or []})
         head = f"소식 {n_feed}건 → " if n_feed is not None else ""
-        summary = [x for x in [self._funnel_line()] if x]  # 수집 스냅숏에서 만든 입력이면(pipeline.detect_feed) 깔때기 건수 한 줄 (HYO-84)
+        summary = [x for x in [None if feed_dir else self._funnel_line()] if x]  # 수집 스냅숏에서 만든 입력이면(pipeline.detect_feed) 깔때기 건수 한 줄 (HYO-84)
         summary += [f"{head}후보 {len(cands)}건 · 이미 있는 결정이라 건너뜀 {len(skipped)}건 · 제외 {len(excluded)}건"]
         summary += detect_ops.affected_lines(rep.get("triage"))  # 코드가 고친 affected(자리 설정 · R16 매핑) · 폴더가 없는 대상 repo (HYO-219 · HYO-246) — 숨기지 않는다
         if drafts:

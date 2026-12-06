@@ -445,6 +445,8 @@ export const COPY = {
     captureFailed: `${term.capture} (단축키 없음)`,
     run: (flow: string) => flow,
     runFailedTitle: (flow: string) => `${flow} 실행에 실패했어요`,
+    // 정기 · 다시 돌기 실행이 남긴 알림 한 줄(RunResult.notify, HYO-281) — 막힘 · 놓침 · 실패 · 초안을 끝내 못 씀
+    runNoticeTitle: (flow: string) => `${flow} 정기 실행 — 확인이 필요해요`,
     openAtLogin: '로그인할 때 열기',
     quit: '종료'
   },

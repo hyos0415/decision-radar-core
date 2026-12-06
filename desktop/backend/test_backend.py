@@ -202,6 +202,7 @@ def main():
         scenario_hyo247(tmp)
         scenario_hyo262(tmp)
         scenario_hyo278_login(tmp)
+        scenario_hyo281_retry(tmp)
         scenario_hyo263(tmp)
         scenario_hyo271(tmp)
         scenario_hyo275_codex(tmp)
@@ -563,10 +564,19 @@ def _scenario_real(tmp, stub_scripts, StubChat):
     try:
         svc._ran_input, service.FEED_MAX_AGE_H = (lambda week: False), -1
         st = svc.run("detect", trigger="schedule")
+        st2 = svc.run("detect", trigger="schedule")
     finally:
         svc._ran_input, service.FEED_MAX_AGE_H = ran, cap
-    check("실사용 정기 detect: 오래된 입력이면 건너뜀 · 실행 기록 안 남김", st.get("skipped") == "stale_input" and len(svc.runs(limit=500)) == n_runs
-          and "정기 실행은 건너뛴다" in st["summary"][-1], st)
+    import scheduling
+    miss = svc.runs(limit=1)[0]
+    # HYO-281 — 그 주가 조용히 사라지지 않게: 입력마다 한 번 「놓침」 기록 + 알림 한 줄, 칸은 쓰지 않는다
+    check("실사용 정기 detect: 오래된 입력이면 돌지 않고 「놓침」 기록 한 번 (hold missed · 알림 · 손 실행 안내)",
+          st["ok"] is False and st.get("hold") == "missed" and (st["error"] or "").startswith("missed:") and "정기 실행은 건너뛴다" in st["summary"][-1]
+          and "손으로 돌리면" in (st.get("notify") or "") and len(svc.runs(limit=500)) == n_runs + 1 and miss["hold"] == "missed", st)
+    check("같은 입력의 두 번째 확인은 기록 · 알림 없이 건너뜀", st2.get("skipped") == "stale_input" and len(svc.runs(limit=500)) == n_runs + 1, st2)
+    check("「놓침」 기록은 정기 칸을 쓰지 않는다 — 새 입력이 늦게 와도 그 칸에 돈다",
+          scheduling.due("detect", dt.datetime.fromisoformat(miss["at"]) + dt.timedelta(minutes=5), [miss]))
+    n_runs += 1
     again = c.post("/runs/detect", json={}).json()
     check("실사용 손 detect: 거부한 소식은 다시 안 올림 (실사용은 늘 켜짐)", again["ok"] and rows[1]["technology"] not in {d["technology"] for d in again["drafts"]}
           and any("이전에 거부한 소식" in e["reason"] for e in again["excluded"]), again)
@@ -970,6 +980,15 @@ def scenario_m2(data):
     check("칸 경계: 정각은 그 칸", scheduling.last_slot("revisit", dt.datetime(2026, 10, 5, 9, 0, tzinfo=kst)).day == 5)
     old = [{"flow": "revisit", "at": "2026-10-04T12:00:00+09:00"}, {"flow": "detect", "at": "2026-09-30T08:00:00+09:00"}]
     check("차례: 칸 뒤 실행 없으면 due", scheduling.due("revisit", tue, old) and not scheduling.due("detect", tue, old))
+    # HYO-281 — 칸을 쓰지 않는 기록: 엔진 검사에 막힘 · 놓침 · 다시 돌기. 로그인 오류는 LOGIN_RETRY_MAX번째부터 쓴다. 그냥 실패는 예전처럼 쓴다
+    wed = dt.datetime(2026, 10, 7, 9, 0, tzinfo=kst)
+    at = "2026-10-06T18:05:00+09:00"
+    rec = lambda **k: {"flow": "detect", "at": at, "ok": False, **k}
+    check("칸을 쓰지 않는 기록: engine · missed · retry는 세지 않는다",
+          all(scheduling.due("detect", wed, [x]) for x in (rec(hold="engine"), rec(hold="missed"), rec(ok=True, trigger="retry"))))
+    check("로그인 오류 기록: 한 번은 세지 않고 LOGIN_RETRY_MAX번째부터 센다 · 그냥 실패는 바로 센다",
+          scheduling.due("detect", wed, [rec(hold="login")]) and not scheduling.due("detect", wed, [rec(hold="login")] * scheduling.LOGIN_RETRY_MAX)
+          and not scheduling.due("detect", wed, [rec(error="RuntimeError: x")]))
     sched_data = os.path.join(os.path.dirname(data), "data3")
     devdata.seed(sched_data)
     s3 = RadarService(sched_data)
@@ -2839,6 +2858,85 @@ def scenario_hyo278_login(tmp):
           and c.get("/runs").json()["items"][0]["ok"] is False, rec)
 
 
+def scenario_hyo281_retry(tmp):
+    """HYO-281 — detect 후보 하나의 초안이 모델 오류로 실패하면 그 주 입력으로 다시 돌지 않아 사라지던 것: 정기 실행이 RETRY_AFTER 뒤
+    실패한 소식만 다시 돈다(상한 RETRY_MAX) · 다 쓰면 알린다 · 다시 돈 기록은 칸을 쓰지 않고 그 주 목록의 기준 실행을 가리지 않는다."""
+    print("\n— HYO-281: detect 초안 실패 다시 돌기 —")
+    import scheduling
+    from radar import engines
+    fails = {"n": 0}
+
+    class Flaky:  # 초안 단계만 fails["n"]번 모델 오류
+        def __init__(self, inner):
+            self.inner = engines.as_runner(inner)
+
+        def attach_log(self, *a):
+            return self.inner.attach_log(*a)
+
+        async def run(self, **kw):
+            if kw["name"] == "detect-draft" and fails["n"] > 0:
+                fails["n"] -= 1
+                raise engines.EngineError("engine_error: 시간 초과 (detect-draft)")
+            return await self.inner.run(**kw)
+
+    def flaky_svc(name):
+        data = os.path.join(tmp, name)
+        devdata.seed(data)
+        s = RadarService(data)
+        orig = s.chat
+        s.chat = lambda flow, script=None: Flaky(orig(flow, script))
+        return s
+
+    svc = flaky_svc("data281")
+    fails["n"] = 1
+    r = svc.run("detect")
+    rec = svc.runs(limit=1)[0]
+    check("초안 하나가 모델 오류로 실패 → 실행은 ok · 실패한 소식이 기록에 · 요약이 다시 돈다고 말한다 · 아직 알리지 않는다",
+          r["ok"] and len(rec.get("failed_urls") or []) >= 1 and any("그 소식만 다시 돈다" in x for x in r["summary"]) and "notify" not in rec, r["summary"])
+    now = dt.datetime.now().astimezone()
+    check("다시 돌기 차례: RETRY_AFTER 전엔 없음 · 지나면 그 기록",
+          scheduling.retry_due(now, svc.runs()) is None and (scheduling.retry_due(now + scheduling.RETRY_AFTER, svc.runs()) or {}).get("id") == rec["id"])
+    n_first = len(r["drafts"])
+    rr = svc.retry_drafts(rec)
+    check("다시 돌기: 실패한 소식만 입력으로 · 초안이 나온다 · trigger retry · attempt 1 · 남은 실패 없음",
+          rr["ok"] and rr["trigger"] == "retry" and rr["attempt"] == 1 and rr["retry_of"] == rec["id"] and len(rr["drafts"]) >= 1
+          and not rr.get("failed_urls") and any(x.startswith("초안 실패 후보만 다시 돈다") for x in rr["summary"]), rr)
+    check("다시 돈 초안은 첫 실행 초안과 겹치지 않는다", not ({d["adr"] for d in rr["drafts"]} & {d["adr"] for d in r["drafts"]}) and n_first >= 1)
+    later = now + 3 * scheduling.RETRY_AFTER
+    check("성공한 뒤에는 다시 돌 차례가 없다", scheduling.retry_due(later, svc.runs()) is None)
+    check("다시 돈 기록은 정기 칸을 쓰지 않는다", scheduling.due("detect", now, svc.runs(limit=1)))
+
+    # 계속 실패 — 상한까지 돌고, 다 쓰면 알린다 (두 번째는 정기 실행 tick이 부른다)
+    svc2 = flaky_svc("data281b")
+    fails["n"] = 999
+    r = svc2.run("detect")
+    rec = svc2.runs(limit=1)[0]
+    r1 = svc2.retry_drafts(rec)
+    check("다시 돌기 1번째도 실패: attempt 1 · 실패 소식 그대로 · 아직 알리지 않는다", r1["attempt"] == 1 and r1.get("failed_urls") == rec["failed_urls"] and "notify" not in r1, r1)
+    sch = scheduling.Scheduler(svc2)
+    orig_due = scheduling.due
+    scheduling.due = lambda flow, now_, runs: False
+    try:
+        done = sch.tick(later)
+    finally:
+        scheduling.due = orig_due
+    r2 = svc2.runs(limit=1)[0]
+    check("정기 실행 tick이 다시 돌기를 부른다 → attempt 2 · 다 썼으니 알림 한 줄",
+          done == ["detect:retry"] and r2["trigger"] == "retry" and r2["attempt"] == scheduling.RETRY_MAX and "끝내 못 쓴" in (r2.get("notify") or ""), (done, r2))
+    check("상한을 다 쓰면 더는 다시 돌지 않는다", scheduling.retry_due(later + scheduling.RETRY_AFTER, svc2.runs()) is None)
+    fails["n"] = 0
+
+    # 그 주 목록(GET /lists)의 detect 판정 — 다시 돈 실행은 기준 실행이 아니라 그 소식만 덮는다
+    s3 = RadarService(os.path.join(tmp, "data281"))
+    with open(s3.runs_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"id": "base", "flow": "detect", "at": "2026-12-01T18:00:00+09:00", "trigger": "schedule", "ok": True, "input": "2026-W49",
+                            "verdicts": {"u1": {"verdict": "excluded", "reason": "x", "adr": None}, "u2": {"verdict": "failed", "reason": "t", "adr": None}}}) + "\n")
+        f.write(json.dumps({"id": "re", "flow": "detect", "at": "2026-12-01T21:00:00+09:00", "trigger": "retry", "ok": True, "input": "2026-W49",
+                            "verdicts": {"u2": {"verdict": "draft", "reason": None, "adr": "0099"}}}) + "\n")
+    run_, v = s3._week_detect("2026-W49")
+    check("그 주 목록: 기준 실행은 정기 실행 그대로 · 다시 돈 소식만 새 판정", run_["id"] == "base" and v["u1"]["verdict"] == "excluded" and v["u2"]["verdict"] == "draft", (run_, v))
+
+
 FAKE_CODEX = os.path.join(os.path.dirname(os.path.dirname(HERE)), "product", "radar", "fake_codex_app.py")   # HYO-275 — 가짜 codex (실제 codex · 모델 호출 없음)
 
 
@@ -2953,6 +3051,23 @@ def scenario_hyo275_codex(tmp):
                 check(f"실행 앞 엔진 검사(codex-cli): {name} — 실패 기록 · codex exec 0번 · 판정 폴더 없음",
                       r["ok"] is False and (sg.runs(limit=1)[0].get("error") or "").startswith(want_err) and any(needle in x and "새 소식 없음" in x for x in r["summary"])
                       and n_calls() == before and not os.path.exists(os.path.join(d, "cli-runs")) and "sk-" not in json.dumps(r), r)
+        # HYO-281 — 정기 실행이 막히면: 칸마다 기록 · 알림 한 번, 칸은 쓰지 않는다(로그인하면 다음 확인에 돈다)
+        import scheduling
+        with _Env(FAKE_CODEX_AUTH="out"):
+            sg = RadarService(os.path.join(root, "gate-sched"), **kw, engine="codex-cli")
+            sg._api_key = lambda: False
+            before = n_calls()
+            first = sg.run("detect", trigger="schedule")
+            again = sg.run("detect", trigger="schedule")
+            recs = sg.runs(limit=10)
+            now = dt.datetime.now().astimezone()
+            check("정기 실행이 엔진 검사에 막힘: 기록 한 번(hold engine) · 알림 한 줄 · codex 0번",
+                  first["ok"] is False and first.get("hold") == "engine" and "codex login" in (first.get("notify") or "") and n_calls() == before
+                  and len(recs) == 1 and recs[0]["hold"] == "engine", first)
+            check("같은 칸의 두 번째 확인은 기록 · 알림 없이 건너뜀", again.get("skipped") == "engine_hold" and len(sg.runs(limit=10)) == 1, again)
+            check("막힌 기록은 칸을 쓰지 않는다 — 정기 실행이 계속 차례로 본다", scheduling.due("detect", now, recs) and scheduling.due("revisit", now, recs))
+            man = sg.run("detect")
+            check("손 실행은 막힐 때마다 기록한다 (사람이 누른 것) · 알림 칸 없음", man.get("hold") == "engine" and "notify" not in man and len(sg.runs(limit=10)) == 2, man)
         with _Env(FAKE_CODEX_AUTH="garbage"):
             # 실제로 돌리면 같은 시험 ADR 사본에 초안이 생겨 아래 detect를 흔든다 — 판정만 본다
             block, note = RadarService(os.path.join(root, "gate-garbage"), **kw, engine="codex-cli")._engine_gate()
@@ -3010,16 +3125,31 @@ def scenario_hyo275_codex(tmp):
         with open(out, "w", encoding="utf-8") as f:
             json.dump({"stderr": "Not logged in. Please run `codex login`", "exit": 1}, f)
         lo = RadarService(os.path.join(root, "lo-data"), **kw, engine="codex-cli")
+        head0 = _git(adr_remote, "rev-parse", "main")
+        adr_md = lambda: {p: open(p, encoding="utf-8").read() for p in glob.glob(os.path.join(lo.adr_dir, "*.md"))}
         with _Env(RADAR_FAKE_CODEX_APP=out):
             for flow in ("detect", "revisit"):
                 for trigger in ("manual", "schedule"):
+                    md0 = adr_md()
                     r = lo.run(flow, trigger=trigger)
                     line = " ".join(r["summary"])
                     check(f"{flow}/{trigger}(codex-cli): 로그인 안 됨 → ok false · login_required · 요약이 `codex login`을 말한다 (claude 안내 아님)",
                           r["ok"] is False and (r["error"] or "").startswith("login_required: codex") and "`codex login`" in line and "claude" not in line
                           and "새 초안 없음" not in line and "후보 0건" not in line, (r["error"], r["summary"]))
+                    check(f"{flow}/{trigger}(codex-cli): 칸을 쓰지 않는 기록(hold login) · 알림은 정기 실행만",
+                          r.get("hold") == "login" and ("`codex login`" in (r.get("notify") or "")) == (trigger == "schedule"), r)
+                    if flow == "revisit":
+                        # HYO-281 — 예전에는 실패로 바꾸기 전에 「확인함(undetermined)」 기록을 커밋 · push했다 (반쯤 커밋)
+                        check(f"revisit/{trigger}(codex-cli): 로그인 오류로 끝나면 쓴 기록 칸을 되돌린다 — ADR 파일이 실행 전 글 그대로 · 알림 없음",
+                              adr_md() == md0 and r["alerts"] == [] and any("되돌렸다" in x for x in r["summary"]), r["summary"])
             rec = lo.runs(limit=1)[0]
             check("실행 기록에도 실패로 남는다 (codex)", rec["ok"] is False and rec["error"].startswith("login_required: codex"), rec)
+            check("로그인 오류로 끝난 revisit은 기록 커밋 · push가 없다 (원격 main 그대로)", _git(adr_remote, "rev-parse", "main") == head0)
+            import scheduling
+            now = dt.datetime.now().astimezone()
+            recs = lo.runs(limit=10)
+            check(f"로그인 오류 기록은 {scheduling.LOGIN_RETRY_MAX}번째부터 칸을 쓴 것으로 센다 (엔진 검사를 지나고도 계속 실패하면 5분마다 돌지 않게)",
+                  not scheduling.due("revisit", now, recs) and scheduling.due("revisit", now, recs[:1]), [(x["flow"], x["trigger"], x.get("hold")) for x in recs])
         # 대조: 로그인과 무관한 모델 실패는 그대로 ok (예전 규칙)
         fail = os.path.join(root, "codex-fail.json")
         with open(fail, "w", encoding="utf-8") as f:
