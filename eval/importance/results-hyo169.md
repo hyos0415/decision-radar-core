@@ -163,3 +163,18 @@ W41은 다듬기 금지(§8 2026-10-16 밤)이고 이 규칙은 결과를 본 �
 Jev는 종류마다 따로 묻는 형식이라 security 질문 하나에 정의 문장 전체(「대상 기술 자체 … 개발 의존성은 아니다」)가 바로 붙어 그 문장을 가장 강하게 따른다. eol도 따로 물어 넉넉히 붙인다(11, 정답 9 · 소음 5).
 
 **읽은 것**: 안전 놓침의 대부분은 모델이 약해서가 아니라 **정의가 가르지 못하는 두 회색 지대**(의존성 보안 올림 · 「보안」 낱말 없는 취약점 수정)에서 생기고, 모델마다 다른 쪽으로 기운다. 이 test에서 Haiku는 Sol보다 안전 놓침이 적고(2 대 4) 소음도 적다(3 대 5) — 「Claude가 떨어져서 Sol 유지」는 품질 근거가 아니다(판정은 등록대로 그대로 둔다)
+
+## 7. HYO-273 — 키워드 기준선 (0호출, 참고)
+
+> **참고용이다 — 1판 채택 규칙에 쓰지 않는다**(importance-policy §8 변경 2026-12-06). 모델 호출 0. 정답지 v3는 결과(§5)를 본 뒤 고친 정답이라 §5의 v2 숫자와 직접 견주지 않는다.
+
+`eval/importance/keyword_baseline.py` — 분류기가 읽는 글(제목 + `window_text` 창)에서 낱말만 찾는다: security = `security|CVE-\d|GHSA-|vulnerab|advisory` 또는 이름 붙은 취약점 종류(SSRF · XSS · CSRF · 인젝션 · RCE · path traversal · 역직렬화) · breaking = `breaking` · deprecation = `deprecat` · 그 밖 = minor_patch. 그 뒤는 모델 답과 같은 길(`Gate` 정리 코드 · 결정표 · 고정 등급 `eval/runs/hyo131/tiers-fixed.json`)을 지나 `evaluate.score_run`으로 채점한다. 결정적이라 실행 1번이 전부다.
+
+| 정답지 | 건수 (남김 · 안전 · 안전 밖) | C1 놓침 | C2 소음 | C3 일치 | R 안전 밖 남김 재현율 |
+|---|---|---|---|---|---|
+| test v3 | 118 (43 · 18 · 25) | 1 / 18 | 18.4% (9/49) | 89.8% | 23/25 = 92.0% |
+| test v2 | 118 (40 · 17 · 23) | 1 / 17 | 24.5% (12/49) | 87.3% | 21/23 = 91.3% |
+
+- v3에서 놓친 안전 항목 1건은 fastapi 0.126.0 — 정답이 security인데 본문에 보안 낱말이 하나도 없다(정답 의심 후보, 아래 기록). R에서 놓친 2건은 claude-code v2.1.295 · Anthropic API 릴리스 노트 W42(둘 다 정답 breaking인데 `breaking` 낱말이 없다)
+- 낱말 찾기만으로 C1 놓침이 1건이다 — 이 test에서 모델이 모두 놓친 항목(openai-python v3.28.0 · langchain-core 1.6.8 · vLLM v0.16.0 등)은 낱말이 창 안에 있어 걸린다. 대신 C2가 기준(15%)을 넘는다 — 낱말이 보이면 남기니 소음이 많다. 안전 낱말 + 소음의 맞바꿈이 모델의 값어치가 있는 자리다
+- **정의 규칙 스캔 (v3 정답, 호출 0 — 고치지 않음)**: 1판의 D1로 읽으면 정답이 바뀔 수 있는 항목. 낱말은 있는데 정답에 security가 없는 것: transformers v5.10.1(`Fix path traversal when saving Bark voice preset embeddings`, 창 밖) · transformers v5.5.0(`Remove remote code execution support from LightGlue`, 이름 붙은 취약점 종류의 「제거」인지 불분명) · vLLM v0.13.0(`### Security * Additional protection for CVE-2025-62164` — 정답 breaking만, 가장 분명한 후보) · pytorch v2.10.0 · v2.11.0 · v2.12.0 · v2.14.0(목차의 `[Security]` 링크뿐 — 절 내용이 창 밖이면 확인 필요). 반대로 정답에 security가 있는데 본문에 보안 낱말이 없는 것: fastapi 0.126.0
