@@ -16,7 +16,8 @@ function summary(info: EngineInfo): { ok: boolean; text: string } {
   if (info.engine === null) return { ok: true, text: c.stubNote }
   if (info.engine === 'api')
     return { ok: info.ready, text: info.ready ? c.apiReady : c.disconnected(info.reason) }
-  if (info.ready) return { ok: true, text: c.connected(info.cli.subscription_type ?? null) }
+  if (info.ready)
+    return { ok: true, text: c.connected(info.cli.subscription_type ?? null, info.engine) }
   return { ok: false, text: c.disconnected(info.reason) }
 }
 
@@ -124,7 +125,8 @@ export function EngineStatus(): React.JSX.Element {
 
   const c = COPY.engine
   const s = info ? summary(info) : null
-  const subscription = info?.engine === 'claude-cli'
+  const codex = info?.engine === 'codex-cli'
+  const subscription = info?.engine === 'claude-cli' || codex
   const installed = info?.cli.installed ?? true
   const polling = phase === 'polling'
 
@@ -162,16 +164,24 @@ export function EngineStatus(): React.JSX.Element {
           {info && subscription && info.cli.version && (
             <p className="engine-note mono">{info.cli.version}</p>
           )}
-          {info && subscription && info.cli.logged_in && info.cli.auth_method !== 'claude.ai' && (
-            <p className="engine-note">{c.notSubscription}</p>
-          )}
+          {info &&
+            subscription &&
+            info.cli.logged_in &&
+            info.cli.auth_method !== (codex ? 'chatgpt' : 'claude.ai') && (
+              <p className="engine-note">{codex ? c.notSubscriptionCodex : c.notSubscription}</p>
+            )}
           {error && <p className="engine-note tone-danger">{error}</p>}
           {!info && !error && <p className="engine-note">{c.checking}</p>}
 
           {info && subscription && !info.ready && !installed && (
             <>
-              <p className="engine-note">{c.notInstalled}</p>
-              <a className="engine-link" href={c.installUrl} target="_blank" rel="noreferrer">
+              <p className="engine-note">{codex ? c.notInstalledCodex : c.notInstalled}</p>
+              <a
+                className="engine-link"
+                href={codex ? c.installUrlCodex : c.installUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
                 {c.installGuide}
               </a>
             </>
@@ -181,7 +191,13 @@ export function EngineStatus(): React.JSX.Element {
             <>
               <Button size="sm" disabled={polling} onClick={() => void connect()}>
                 {polling && <Loader2 className="spin" size={12} />}
-                {phase === 'timeout' ? c.retry : polling ? c.checking : c.connect}
+                {phase === 'timeout'
+                  ? c.retry
+                  : polling
+                    ? c.checking
+                    : codex
+                      ? c.connectCodex
+                      : c.connect}
               </Button>
               {login && login.opened && polling && <p className="engine-note">{c.guide}</p>}
               {login && !login.opened && (

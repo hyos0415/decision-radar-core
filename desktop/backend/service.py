@@ -21,8 +21,9 @@
 
 실사용 모드 (`RADAR_APP_MODE=real`, HYO-99 3단계 — 레포 주인 결정 10/26): 실제 ADR repo(`RADAR_REAL_ADR`, 기본 `../adr`)에 쓰고 main에 push한다.
   - 시작 검사: ADR repo가 git 작업 사본의 맨 위 · main 브랜치 · origin 있음 · docs/adr와 radar-targets.json 있음 · 데이터 폴더와 안 겹침.
-    엔진이 claude-cli면 CLI 바이너리도. 하나라도 틀리면 시작을 거부한다 (데모·RADAR_APP_MODEL과 같이 주면 거부)
-  - 엔진: detect·revisit = `RADAR_APP_ENGINE`(기본 claude-cli — 구독 `claude -p`, engines.ClaudeCliRunner) 또는 api. capture는 늘 API(.env 키)
+    엔진이 claude-cli · codex-cli면 CLI 바이너리도. 하나라도 틀리면 시작을 거부한다 (데모·RADAR_APP_MODEL과 같이 주면 거부)
+  - 엔진: detect·revisit = `RADAR_APP_ENGINE`(기본 claude-cli — 구독 `claude -p`, engines.ClaudeCliRunner) · codex-cli(구독 `codex exec`,
+    engines.CodexCliRunner, HYO-275 — `RADAR_APP_ENGINE`이 없고 `RADAR_AGENT=codex`면 이쪽이 기본) · api. capture는 늘 API(.env 키)
   - ctx 둘: 그래프 실행(detect·revisit)은 dry-run + 로컬 내보내기 — 초안은 작업 사본에만 쓰고 검토 대기로 둔다 (check_scope).
     답·capture는 `RADAR_EXPORT=git`(dry-run 아님) — 승인 = 커밋 1개를 main에 push (hitl-state 결정 8)
   - revisit 직후 `revisit_last_checked`만 바뀐 파일은 승인 없이 커밋·push한다 (`hitl.export_record` — 기록용 칸 밖이 바뀌었으면 거부)
@@ -110,7 +111,7 @@ OK_OUTCOMES = ("written", "rejected", "discarded", "rejudge", "recovered")
 NUMBER_NOTE = "번호는 저장할 때 정해짐"
 DEMO_ADR_DEFAULT = os.path.join(os.path.dirname(REPO), "adr")
 APP_MODES = ("stub", "real")
-ENGINES = ("claude-cli", "api")
+ENGINES = ("claude-cli", "codex-cli", "api")
 SNAPSHOT_REPO_DEFAULT = os.path.join(os.path.dirname(REPO), "radar-snapshots")
 DETECT_FEEDS = "detect"  # radar-snapshots/detect/<주차>/ — 수집 PC가 관문 → detect 입력까지 만들어 push한다
 TOPICS_DIR_REAL = "topics"  # radar-snapshots/topics/<주차>.json — 수집 PC의 주간 사슬 topics 단계 (collector/weekly.py TOPICS_DIR, #399)
@@ -118,6 +119,9 @@ REVISIT_FEEDS = "revisit"  # radar-snapshots/revisit/<주차>/ — 같은 주 AD
 LOGIN_REQUIRED_ERROR = "login_required: claude에 로그인되어 있지 않다"
 LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — claude에 로그인되어 있지 않다. 터미널에서 `claude auth login --claudeai`로 로그인하거나 "
                           "RADAR_APP_ENGINE=api(.env 키)로 바꾼 뒤 다시 돌린다. 「새 소식 없음」이 아니다")
+CODEX_LOGIN_REQUIRED_ERROR = "login_required: codex에 로그인되어 있지 않다"   # HYO-275 — 엔진이 codex-cli일 때
+CODEX_LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — codex에 로그인되어 있지 않다. 터미널에서 `codex login`으로 ChatGPT에 로그인한 뒤 다시 돌린다. "
+                                "「새 소식 없음」이 아니다")
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
 
@@ -233,13 +237,30 @@ class RadarService:
         if self.mode == "real":
             self._setup_real(real_adr or os.environ.get("RADAR_REAL_ADR") or DEMO_ADR_DEFAULT,
                              snapshot_repo or os.environ.get("RADAR_SNAPSHOT_REPO") or SNAPSHOT_REPO_DEFAULT,
-                             engine or os.environ.get("RADAR_APP_ENGINE") or "claude-cli")
+                             engine or os.environ.get("RADAR_APP_ENGINE") or self._default_engine())
         os.makedirs(self.tmp, exist_ok=True)
         self.lock = threading.RLock()
         # 답 접수(HYO-217): 실사용은 답을 적어 두고 바로 돌려준 뒤 git·PR 일을 export 작업이 한다. 스텁·데모는 내보내기가 로컬이라 그대로 동기
         if async_answers is None:
             async_answers = {"1": True, "0": False}.get(os.environ.get("RADAR_APP_ANSWER_ASYNC"), self.mode == "real")
         self.async_answers = async_answers
+
+    @staticmethod
+    def _agent():
+        """주간 사슬 스위치(`RADAR_AGENT`, HYO-275) — claude(기본) · codex. 못 읽는 값이면 claude로 두고 알아서 멈추지 않는다 (엔진 이름은 따로 검사한다)."""
+        try:
+            from pipeline import agent
+            return agent.current()
+        except (SystemExit, ImportError):
+            return "claude"
+
+    def _default_engine(self):
+        """`RADAR_APP_ENGINE`이 없을 때의 실사용 엔진 — 스위치가 codex면 codex-cli, 아니면 예전과 같은 claude-cli."""
+        return "codex-cli" if self._agent() == "codex" else "claude-cli"
+
+    def _cli_kind(self):
+        """`GET /engine`이 읽을 CLI — codex-cli 엔진이면 codex. 스텁(엔진 없음)은 스위치가 codex일 때만 codex를 읽는다. 그 밖에는 예전과 같은 claude."""
+        return "codex" if self.engine == "codex-cli" or (self.engine is None and self._agent() == "codex") else "claude"
 
     def _setup_demo(self, adr_src, snapshot):
         """데모 모드 — ADR 사본(처음 한 번 복사, 있으면 이어 쓴다)과 detect 입력 폴더. 원본 ADR repo는 읽기만 한다."""
@@ -284,9 +305,17 @@ class RadarService:
             claude_bin = os.environ.get("RADAR_CLAUDE_BIN") or shutil.which("claude")
             if not claude_bin or not (os.path.exists(claude_bin) or shutil.which(claude_bin)):
                 errs.append(f"claude CLI를 못 찾았다 ({claude_bin}) — 설치하거나 RADAR_CLAUDE_BIN, 아니면 RADAR_APP_ENGINE=api")
+        codex_bin = None
+        if engine == "codex-cli":
+            codex_bin = os.environ.get("RADAR_CODEX_BIN") or shutil.which("codex")
+            if not codex_bin or not (os.path.exists(codex_bin) or shutil.which(codex_bin)):
+                errs.append(f"codex CLI를 못 찾았다 ({codex_bin}) — 설치하거나 RADAR_CODEX_BIN, 아니면 RADAR_APP_ENGINE=claude-cli · api")
         if errs:
             raise ServiceError(500, f"실사용 모드를 열지 않았다 — ADR repo {adr_root}: " + " · ".join(errs))
         self.engine, self.snapshot_repo = engine, snapshot_repo
+        if engine == "codex-cli":
+            from pipeline import agent
+            self.model_name = f"codex-cli/{agent.codex_model()}"   # 실행 기록 · health가 Claude 모델 이름을 말하지 않게
         self.adr_dir = os.path.join(adr_root, "docs", "adr")
         self.targets = os.path.join(adr_root, "radar-targets.json")
         self.snapshot_dir = _latest_feed(snapshot_repo) or os.path.join(snapshot_repo, DETECT_FEEDS)
@@ -304,7 +333,8 @@ class RadarService:
         self.skill_shadow = engine == "claude-cli" and skill_on
         # 검토 PR (HYO-158, 사용자 11/2): detect 초안을 ADR repo PR로 — merge = 채택 · close = 기각. RADAR_REVIEW=app이면 앱 Inbox에서만
         self.review_pr = os.environ.get("RADAR_REVIEW", "pr") != "app"
-        self.real_info = {"adr_repo": adr_root, "snapshot_repo": snapshot_repo, "claude_bin": claude_bin, "shadow": self.shadow,
+        # codex-cli(HYO-275)는 API 그림자 · 스킬 그림자를 쓰지 않는다 — 둘 다 Claude(API 키 · `claude -p`)로 도는 비교 장치라서 (켜 달라고 해도 꺼진 채)
+        self.real_info = {"adr_repo": adr_root, "snapshot_repo": snapshot_repo, "claude_bin": claude_bin, "codex_bin": codex_bin, "shadow": self.shadow,
                           "skill_shadow": self.skill_shadow, "review": "pr" if self.review_pr else "app"}
 
     def _real_defaults(self):
@@ -349,10 +379,11 @@ class RadarService:
         if os.environ.get("RADAR_SCHEDULE") is None and not self.real_defaults["schedule"]:
             off.append("정기 실행")
             how.append("RADAR_SCHEDULE=on")
-        if os.environ.get("RADAR_SHADOW") is None and not self.real_defaults["shadow"]:
+        claude_only = self.engine != "codex-cli"   # 그림자 둘은 Claude 엔진의 비교 장치 — codex-cli에서는 애초에 안 켜진다 (HYO-275)
+        if claude_only and os.environ.get("RADAR_SHADOW") is None and not self.real_defaults["shadow"]:
             off.append("API 그림자")
             how.append("RADAR_SHADOW=on")
-        if os.environ.get("RADAR_SKILL_SHADOW") is None and not self.real_defaults["shadow"]:
+        if claude_only and os.environ.get("RADAR_SKILL_SHADOW") is None and not self.real_defaults["shadow"]:
             off.append("스킬 그림자")
             how.append("RADAR_SKILL_SHADOW=on")
         if not off:
@@ -375,6 +406,9 @@ class RadarService:
         if self.mode == "real" and flow != "capture" and self.engine == "claude-cli":
             from radar.engines import ClaudeCliRunner
             return ClaudeCliRunner(model=REAL_MODEL, bin=self.real_info["claude_bin"])
+        if self.mode == "real" and flow != "capture" and self.engine == "codex-cli":
+            from radar.engines import CodexCliRunner
+            return CodexCliRunner(bin=self.real_info["codex_bin"])   # 모델은 RADAR_CODEX_MODEL (없으면 codex 기본)
         if not self._api_key():  # anthropic_key()는 SystemExit — 작업 일꾼을 죽이지 않게 먼저 본다
             raise ServiceError(409, f".env에 ANTHROPIC_API_KEY가 없다 — {flow}는 API로 돈다")
         from radar import models
@@ -396,25 +430,30 @@ class RadarService:
     def engine_info(self, refresh=False):
         """엔진 상태 (`GET /engine`) — 지금 detect·revisit을 돌릴 수 있나 · CLI 설치·버전·로그인. 스텁에서도 CLI는 읽는다(읽기만, 사용량 0).
         CLI 상태는 ENGINE_TTL초 동안 다시 쓴다 — refresh면 새로 읽는다 (로그인 창을 닫고 난 뒤)."""
-        now = time.time()
-        if refresh or self._engine_cache is None or now - self._engine_cache[0] > self.ENGINE_TTL:
-            self._engine_cache = (now, engine_status.cli_status(self._claude_bin()))
+        now, kind = time.time(), self._cli_kind()
+        if refresh or self._engine_cache is None or now - self._engine_cache[0] > self.ENGINE_TTL or self._engine_cache[2] != kind:
+            status = engine_status.codex_status(self._codex_bin()) if kind == "codex" else engine_status.cli_status(self._claude_bin())
+            self._engine_cache = (now, status, kind)
         cli = self._engine_cache[1]
         api_key = self.mode != "stub" and self._api_key()
         ready, reason = engine_status.readiness(self.engine, cli, api_key)
         return {"mode": self.mode, "engine": self.engine, "ready": ready, "reason": reason, "cli": cli,
                 "api_key": api_key, "capture_ready": self.mode == "stub" or api_key,
-                "login_command": engine_status.login_command(cli["path"])}
+                "login_command": engine_status.login_command(cli["path"], kind)}
 
     def engine_login(self):
-        """OS 터미널에 `claude auth login --claudeai`를 연다 (`POST /engine/login`). 로그인은 사람이 터미널에서 마친다 — 앱은 코드를 받지 않는다."""
+        """OS 터미널에 `claude auth login --claudeai`(codex-cli면 `codex login`)를 연다 (`POST /engine/login`). 로그인은 사람이 터미널에서 마친다 — 앱은 코드를 받지 않는다."""
         self._engine_cache = None
-        res = engine_status.open_login(self._claude_bin(), launcher=self.login_launcher)
+        kind = self._cli_kind()
+        res = engine_status.open_login(self._codex_bin() if kind == "codex" else self._claude_bin(), launcher=self.login_launcher, kind=kind)
         self.log("engine_login", None, opened=res["opened"])
         return res
 
     def _claude_bin(self):
         return (self.real_info or {}).get("claude_bin") or engine_status.find_bin()
+
+    def _codex_bin(self):
+        return (self.real_info or {}).get("codex_bin") or engine_status.find_codex_bin()
 
     def _funnel_line(self):
         try:
@@ -2057,7 +2096,9 @@ class RadarService:
                 if failed and any(engines.is_login_error(e.get("message")) for e in failed):
                     # 로그인이 안 된 CLI — 판정이 전부 model_error로 끝나 「후보 0건 · 새 초안 없음」처럼 보인다. 새 소식이 없었던 게 아니라
                     # 돌지 못한 것이다: 실패로 기록하고 요약을 바꿔 사용자가 로그인하게 한다 (정기 실행도 같은 길, HYO-278)
-                    res.update(ok=False, error=LOGIN_REQUIRED_ERROR, summary=notes + [LOGIN_REQUIRED_SUMMARY])
+                    codex = self.engine == "codex-cli"
+                    res.update(ok=False, error=CODEX_LOGIN_REQUIRED_ERROR if codex else LOGIN_REQUIRED_ERROR,
+                               summary=notes + [CODEX_LOGIN_REQUIRED_SUMMARY if codex else LOGIN_REQUIRED_SUMMARY])
             except Exception as e:  # 실행이 죽어도 앱은 산다 — 기록에 남기고 보인다
                 res.update(ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)

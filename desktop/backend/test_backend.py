@@ -204,6 +204,7 @@ def main():
         scenario_hyo278_login(tmp)
         scenario_hyo263(tmp)
         scenario_hyo271(tmp)
+        scenario_hyo275_codex(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
@@ -2835,6 +2836,164 @@ def scenario_hyo278_login(tmp):
     rec = svc.runs(limit=1)[0]
     check("실행 기록(runs.jsonl · GET /runs)에도 실패로 남는다", rec["ok"] is False and rec["error"].startswith("login_required")
           and c.get("/runs").json()["items"][0]["ok"] is False, rec)
+
+
+FAKE_CODEX = os.path.join(os.path.dirname(os.path.dirname(HERE)), "product", "radar", "fake_codex_app.py")   # HYO-275 — 가짜 codex (실제 codex · 모델 호출 없음)
+
+
+def scenario_hyo275_codex(tmp):
+    """HYO-275 2단계 — 앱 엔진 codex-cli: 선택(RADAR_APP_ENGINE · RADAR_AGENT) · 시작 검사 · GET /engine · 로그인 창 ·
+    detect → 승인 · revisit(가짜 codex가 MCP 읽기 도구를 실제로 부른다) · 로그인 안 됨 실패 · Claude 쪽 기본은 그대로."""
+    print("\n— HYO-275: 앱 엔진 codex-cli —")
+    import engine_status as es
+    keep = dict(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", RADAR_REVIEW="app", RADAR_SHADOW=None, RADAR_SKILL_SHADOW=None, RADAR_SCHEDULE=None,
+                RADAR_AGENT=None, RADAR_APP_ENGINE=None, RADAR_CODEX_MODEL=None, RADAR_ENV_FILE=os.path.join(tmp, "c275-empty.env"),
+                RADAR_FAKE_CODEX_APP=None, RADAR_FAKE_CODEX_FLOW=None, FAKE_CODEX_AUTH="chatgpt", OPENAI_API_KEY=None, ANTHROPIC_API_KEY=None)
+    open(keep["RADAR_ENV_FILE"], "w").close()   # 개발 기기의 .env가 스위치에 새지 않게
+    root = os.path.join(tmp, "real275")
+    os.makedirs(root)
+    clog = os.path.join(root, "codex-log.jsonl")
+    fake_claude = _fake_claude(os.path.join(root, "claude-bin"))
+    with _Env(**keep, RADAR_CODEX_BIN=FAKE_CODEX, RADAR_CLAUDE_BIN=fake_claude, RADAR_FAKE_CODEX_LOG=clog, FAKE_CLAUDE_AUTH="sub"):
+        adr_remote, adr, base, snaps = _real_repos(root)
+        kw = dict(app_mode="real", real_adr=adr, snapshot_repo=snaps)
+
+        # 선택 — 환경 변수가 없으면 예전과 같은 claude-cli, 스위치가 codex면 codex-cli, 엔진 지정이 이긴다
+        check("엔진 기본(스위치 없음): claude-cli — 예전과 같다", RadarService(os.path.join(root, "d0"), **kw).engine == "claude-cli")
+        with _Env(RADAR_AGENT="codex"):
+            s = RadarService(os.path.join(root, "d1"), **kw)
+            check("RADAR_AGENT=codex이고 RADAR_APP_ENGINE이 없으면 codex-cli", s.engine == "codex-cli" and s.real_info["codex_bin"] == FAKE_CODEX and s.real_info["claude_bin"] is None, s.real_info)
+            with _Env(RADAR_APP_ENGINE="claude-cli"):
+                check("RADAR_APP_ENGINE이 스위치보다 먼저다", RadarService(os.path.join(root, "d2"), **kw).engine == "claude-cli")
+            with _Env(RADAR_APP_ENGINE="api"):
+                check("RADAR_APP_ENGINE=api도 그대로 (스위치는 기본값만 바꾼다)", RadarService(os.path.join(root, "d3"), **kw).engine == "api")
+        with _Env(RADAR_AGENT="gemini"):
+            check("RADAR_AGENT가 이상한 값이면 앱은 claude로 두고 멈추지 않는다 (사슬 쪽은 멈춘다)", RadarService(os.path.join(root, "d4"), **kw).engine == "claude-cli")
+        check("RADAR_APP_ENGINE=codex-cli를 직접 줘도 된다", RadarService(os.path.join(root, "d5"), **kw, engine="codex-cli").engine == "codex-cli")
+        with _Env(RADAR_CODEX_BIN=os.path.join(root, "no-such-codex")):
+            try:
+                RadarService(os.path.join(root, "d6"), **kw, engine="codex-cli")
+                check("실사용 시작 거부: codex CLI 없음", False)
+            except ServiceError as e:
+                check("실사용 시작 거부: codex CLI 없음 (이유에 RADAR_CODEX_BIN)", "codex CLI" in e.message and "RADAR_CODEX_BIN" in e.message, e.message)
+        with _Env(RADAR_CODEX_BIN=os.path.join(root, "no-such-codex")):
+            check("대조: claude-cli 시작은 codex 바이너리가 없어도 된다", RadarService(os.path.join(root, "d7"), **kw, engine="claude-cli").engine == "claude-cli")
+
+        # 비교 장치(API 그림자 · 스킬 그림자)는 Claude 전용 — codex에서는 켜 달라고 해도 꺼진 채
+        with _Env(RADAR_SHADOW="on", RADAR_SKILL_SHADOW="on"):
+            cx = RadarService(os.path.join(root, "d8"), **kw, engine="codex-cli")
+            cl = RadarService(_seed_history(os.path.join(root, "d9")), **kw, engine="claude-cli")
+            check("codex-cli: API 그림자 · 스킬 그림자는 켜 달라고 해도 꺼짐 · claude-cli는 그대로 켜짐",
+                  cx.shadow is False and cx.skill_shadow is False and cl.shadow is True and cl.skill_shadow is True)
+        check("첫 시작 알림(codex-cli): 그림자 얘기 없이 정기 실행만", "API 그림자" not in (cx.real_defaults_notice() or "") and "정기 실행" in (cx.real_defaults_notice() or ""), cx.real_defaults_notice())
+
+        # GET /engine · 로그인 창
+        c = TestClient(server.create_app(cx))
+        cx._api_key = lambda: False
+        e = c.get("/engine").json()
+        cli = e["cli"]
+        check("GET /engine(codex-cli): 설치 · 버전 · ChatGPT 로그인 → 준비됨 (키 없어도 detect·revisit)", e["engine"] == "codex-cli" and e["ready"] and cli["installed"]
+              and cli["version"] == "codex-cli 0.0.0-fake-app" and cli["logged_in"] and cli["auth_method"] == "chatgpt" and cli["subscription_type"] is None
+              and cli["path"] == FAKE_CODEX and e["capture_ready"] is False and e["login_command"].endswith(" login"), e)
+        check("GET /health: 엔진 · codex 바이너리", c.get("/health").json()["engine"] == "codex-cli" and c.get("/health").json()["real"]["codex_bin"] == FAKE_CODEX)
+        os.environ["FAKE_CODEX_AUTH"] = "apikey"
+        e = c.get("/engine", params={"refresh": True}).json()
+        check("GET /engine: API 키 로그인은 구독이 아니라 준비 안 됨 (과금 방지) · 키 조각은 안 나간다", not e["ready"] and e["cli"]["auth_method"] == "api-key" and "ChatGPT" in e["reason"]
+              and "sk-" not in json.dumps(e), e)
+        os.environ["FAKE_CODEX_AUTH"] = "out"
+        e = c.get("/engine", params={"refresh": True}).json()
+        check("GET /engine: 로그아웃 → 준비 안 됨 · 이유에 `codex login`", not e["ready"] and e["cli"]["logged_in"] is False and "codex login" in e["reason"], e)
+        os.environ["FAKE_CODEX_AUTH"] = "garbage"
+        e = c.get("/engine", params={"refresh": True}).json()
+        check("GET /engine: 상태 문구를 못 읽으면 로그인으로 보지 않는다 (error)", not e["ready"] and e["cli"]["logged_in"] is False and "못 읽었다" in (e["cli"]["error"] or ""), e)
+        os.environ["FAKE_CODEX_AUTH"] = "chatgpt"
+        seen = {}
+        cx.login_launcher = lambda argv, **kw2: seen.update(argv=argv, env=kw2.get("env"))
+        os.environ["OPENAI_API_KEY"] = "sk-test-openai"
+        r = c.post("/engine/login").json()
+        os.environ.pop("OPENAI_API_KEY")
+        check("로그인 창(codex-cli): `codex login`을 터미널로 · 칠 명령도 돌려준다 · 터미널 env에 키 없음", r["opened"] and r["command"].endswith(" login") and "auth login" not in r["command"]
+              and seen.get("argv") and "OPENAI_API_KEY" not in seen["env"], (r, seen.get("argv")))
+        if sys.platform != "win32":
+            mac = es.launch_spec("darwin", FAKE_CODEX, root, kind="codex")
+            body = open(mac[0][-1], encoding="utf-8").read()
+            check("로그인 창(macOS): 별도 .command · OpenAI 키를 지우고 `login`", mac[0][-1].endswith("radar-codex-login.command") and "unset OPENAI_API_KEY" in body and body.splitlines()[-3].endswith(" login"), body)
+        ok = {"installed": True, "error": None, "logged_in": True, "auth_method": "chatgpt"}
+        for cli_, want, needle, name in ((ok, True, None, "ChatGPT 로그인 → 준비됨"), ({**ok, "logged_in": False}, False, "codex login", "로그아웃 → 안 됨"),
+                                         ({**ok, "auth_method": "api-key"}, False, "과금", "API 키 로그인 → 안 됨"), ({**ok, "installed": False, "error": "x 못 찾았다"}, False, "못 찾았다", "CLI 없음 → 안 됨")):
+            ready, reason = es.readiness("codex-cli", cli_, True)
+            check(f"준비됨 판정(codex-cli): {name}", ready is want and (needle is None or needle in (reason or "")), (ready, reason))
+        with _Env(RADAR_AGENT="codex"):
+            st = RadarService(os.path.join(root, "d10"))
+            e = st.engine_info()
+            check("스텁 모드 + RADAR_AGENT=codex: 엔진 null · 준비됨 · 사이드바가 codex CLI 상태를 보여 준다", e["engine"] is None and e["ready"] and e["cli"]["version"] == "codex-cli 0.0.0-fake-app", e)
+        check("스텁 모드(스위치 없음): 예전처럼 claude CLI 상태", RadarService(os.path.join(root, "d11")).engine_info()["cli"]["version"] == "9.9.9 (Claude Code)")
+
+        # detect — 가짜 codex가 스텁 정책으로 거르기 · 초안을 쓰고 MCP 도구를 실제로 부른다 → 승인
+        os.environ["RADAR_FAKE_CODEX_FLOW"] = "detect"
+        svc = RadarService(os.path.join(root, "app-data"), **kw, engine="codex-cli")
+        svc._api_key = lambda: False
+        c = TestClient(server.create_app(svc))
+        with _Env(ANTHROPIC_API_KEY="sk-ant-fake-key", OPENAI_API_KEY="sk-test-openai"):
+            r = c.post("/runs/detect", json={}).json()
+        rows = [i for i in c.get("/inbox").json()["items"] if i["kind"] == "detect"]
+        check("detect(codex-cli): 입력 주차 · 초안 · 오류 없음 (model_error 0)", r["ok"] and r["mode"] == "real" and "입력 2026-W44" in r["summary"] and len(r["drafts"]) >= 3
+              and not any(x.startswith("오류 ") for x in r["summary"]) and "model_errors" not in svc.runs(limit=1)[0], r)
+        check("detect(codex-cli): 원격은 그대로 (승인 전 push 0) · 초안은 작업 사본에 미추적", _git(adr_remote, "rev-parse", "main") == base and "docs/adr/" in _git(adr, "status", "--porcelain"))
+        u = r.get("usage") or {}
+        check("detect(codex-cli): 사용량 — billing subscription · 비용 없음 · 모델 이름은 codex", u.get("billing") == "subscription" and u.get("cost_usd") is None
+              and u.get("input_tokens", 0) >= 3000 and str(u.get("model", "")).startswith("codex/"), u)
+        calls = [json.loads(x) for x in open(clog, encoding="utf-8").read().splitlines()]
+        names = {x["schema_title"] for x in calls}
+        check("detect(codex-cli): 거르기 · 초안(· 되살리기) 단계가 모두 codex exec로 돌았다 · 모든 스키마 strict · 키 없음 · 빈 폴더 · read-only",
+              {"Triage", "DraftBody"} <= names and all(not x["strict_problems"] and x["sandbox"] == "read-only" and x["cwd_files"] == [] and not any(x["keys"].values()) for x in calls), names)
+        enabled = [set(x["mcp"]["enabled_tools"]) for x in calls if x["mcp"]]
+        check("detect(codex-cli): MCP 서버는 radar 하나 · 읽기 도구만 (쓰기 도구 없음)", enabled and all(t <= {"snapshot_fetch", "snapshot_search", "repo_grep", "corpus_grep", "read_repo_file"} for t in enabled)
+              and all(not any("mcp_servers.other" in a or "mcp_servers.codex" in a for a in x["argv"]) for x in calls), enabled)
+        runs_dir = os.path.join(svc.data_dir, "cli-runs")
+        check("detect(codex-cli): 판정 폴더(cli-runs)가 데이터 폴더에 남는다 — 판정마다 result.json · events.jsonl", os.path.isdir(runs_dir) and len(os.listdir(runs_dir)) >= 3
+              and all(os.path.exists(os.path.join(runs_dir, d, "result.json")) and os.path.exists(os.path.join(runs_dir, d, "events.jsonl")) for d in os.listdir(runs_dir)), os.listdir(runs_dir))
+        a = c.post(f"/inbox/{rows[0]['id']}/approve", json={}).json()
+        files = _git(adr_remote, "diff-tree", "--no-commit-id", "--name-status", "-r", "main")
+        check("detect → 승인(codex-cli): main에 커밋 1개 (새 ADR + 항목 파일, A만) — R9 · R8은 엔진과 무관", a["outcome"] == "written" and _git(adr_remote, "rev-list", "--count", f"{base}..main") == "1"
+              and "docs/adr/" in files and ".radar/items/" in files and all(line.startswith("A") for line in files.splitlines()), (a, files))
+        adr_text = open(os.path.join(adr, hitl.read_item(svc.ctx(), rows[0]["id"])["write_intent"]["path"]), encoding="utf-8").read()
+        check("승인된 ADR의 status는 코드가 박은 proposed 계열 (모델이 정한 값이 아니다)", adr_text.startswith("---\nstatus: proposed") or "status: proposed" in adr_text[:80], adr_text[:120])
+
+        # revisit — 가짜 codex가 revisit 가드가 걸린 MCP 도구(read_repo_file 등)를 실제로 부른다
+        os.environ["RADAR_FAKE_CODEX_FLOW"] = "revisit"
+        n_before = len(open(clog, encoding="utf-8").read().splitlines())
+        rv = c.post("/runs/revisit", json={}).json()
+        rc = [json.loads(x) for x in open(clog, encoding="utf-8").read().splitlines()][n_before:]
+        check("revisit(codex-cli): 실행 ok · 오류 없음 · 조건 충족이 Inbox로 (엔진이 달라도 판정 흐름은 같다)", rv["ok"] and not any(x.startswith("오류 ") for x in rv["summary"])
+              and any(i["kind"] == "revisit" for i in c.get("/inbox").json()["items"]), rv["summary"])
+        check("revisit(codex-cli): 판정마다 codex exec · 스키마 Verdict · 가드 달린 MCP 서버(--guard) · 읽은 도구가 기록된다", rc and all(x["schema_title"] == "Verdict" and "--guard" in json.loads(
+              next(a for a in x["argv"] if a.startswith("mcp_servers.radar.args=")).split("=", 1)[1]) and x["strict_problems"] == [] for x in rc) and any(x["calls"] for x in rc), rc[:1])
+        check("revisit(codex-cli): 사용량 · 실행 기록의 엔진", (rv.get("usage") or {}).get("billing") == "subscription" and svc.runs(limit=1)[0]["ok"], rv.get("usage"))
+
+        # 로그인 안 됨 — 모든 판정이 model_error로 끝나도 「새 소식 없음」으로 읽히지 않는다 (HYO-278의 codex 판)
+        os.environ.pop("RADAR_FAKE_CODEX_FLOW")
+        out = os.path.join(root, "codex-out.json")
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"stderr": "Not logged in. Please run `codex login`", "exit": 1}, f)
+        lo = RadarService(os.path.join(root, "lo-data"), **kw, engine="codex-cli")
+        with _Env(RADAR_FAKE_CODEX_APP=out):
+            for flow in ("detect", "revisit"):
+                for trigger in ("manual", "schedule"):
+                    r = lo.run(flow, trigger=trigger)
+                    line = " ".join(r["summary"])
+                    check(f"{flow}/{trigger}(codex-cli): 로그인 안 됨 → ok false · login_required · 요약이 `codex login`을 말한다 (claude 안내 아님)",
+                          r["ok"] is False and (r["error"] or "").startswith("login_required: codex") and "`codex login`" in line and "claude" not in line
+                          and "새 초안 없음" not in line and "후보 0건" not in line, (r["error"], r["summary"]))
+            rec = lo.runs(limit=1)[0]
+            check("실행 기록에도 실패로 남는다 (codex)", rec["ok"] is False and rec["error"].startswith("login_required: codex"), rec)
+        # 대조: 로그인과 무관한 모델 실패는 그대로 ok (예전 규칙)
+        fail = os.path.join(root, "codex-fail.json")
+        with open(fail, "w", encoding="utf-8") as f:
+            json.dump({"turn_failed": "context length exceeded"}, f)
+        with _Env(RADAR_FAKE_CODEX_APP=fail):
+            r = RadarService(os.path.join(root, "lo2-data"), **kw, engine="codex-cli").run("revisit")
+            check("대조(codex-cli): 로그인과 무관한 모델 실패는 지금처럼 ok · model_error로 센다", r["ok"] and r["error"] is None and any(x.startswith("오류 ") and "model_error" in x for x in r["summary"]), r["summary"])
 
 
 def _adr247(title, tech, use, repo, comp, *, status="proposed", date="2026-11-20", evidence="release_note", extra=""):

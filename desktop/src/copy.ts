@@ -354,13 +354,21 @@ export const COPY = {
   // 실행 엔진 · Claude 구독 연결 (EngineStatus.tsx, HYO-139)
   engine: {
     title: '실행 엔진',
-    name: { 'claude-cli': 'Claude 구독 CLI', api: 'Claude API', stub: '스텁 (모델 없음)' },
-    connected: (kind: string | null) =>
-      kind ? `Claude 구독 연결됨 (${kind})` : 'Claude 구독 연결됨',
+    name: {
+      'claude-cli': 'Claude 구독 CLI',
+      'codex-cli': 'Codex 구독 CLI',
+      api: 'Claude API',
+      stub: '스텁 (모델 없음)'
+    },
+    connected: (kind: string | null, engine: string | null = null) => {
+      const who = engine === 'codex-cli' ? 'Codex(ChatGPT) 구독' : 'Claude 구독'
+      return kind ? `${who} 연결됨 (${kind})` : `${who} 연결됨`
+    },
     disconnected: (reason: string | null) => (reason ? `연결 안 됨 — ${reason}` : '연결 안 됨'),
     apiReady: 'API 키로 연결됨',
     stubNote: '스텁 모드라 모델에 연결하지 않아요',
     connect: 'Claude 구독 연결',
+    connectCodex: 'Codex(ChatGPT) 구독 연결',
     retry: '다시 시도',
     checking: '연결 확인 중…',
     guide:
@@ -370,9 +378,13 @@ export const COPY = {
     copy: '복사',
     copied: '복사했어요',
     notInstalled: 'claude CLI가 설치돼 있지 않아요. 설치한 뒤 다시 확인해 주세요',
+    notInstalledCodex: 'codex CLI가 설치돼 있지 않아요. 설치한 뒤 다시 확인해 주세요',
     installGuide: '설치 안내 열기',
     installUrl: 'https://code.claude.com/docs/en/setup',
+    installUrlCodex: 'https://github.com/openai/codex',
     notSubscription: '구독 로그인이 아니라서 연결로 보지 않아요 (API 과금 방지)',
+    notSubscriptionCodex:
+      'ChatGPT 로그인이 아니라서 연결로 보지 않아요 (API 과금 방지) — 터미널에서 codex login',
     loadFailed: '엔진 상태를 읽지 못했어요'
   },
 

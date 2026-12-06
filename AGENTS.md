@@ -23,5 +23,6 @@
 - 주간 사슬의 모델 단계(관문 · 기술 등급 · 자리 질의 · 관심사 질의)를 구독 `codex exec`로 돌리려면 `.env` 또는 환경에 `RADAR_AGENT=codex`. 기본은 `claude`다.
 - 모델은 `RADAR_CODEX_MODEL`(없으면 `-m`을 빼고 codex 기본). 단계별 지정(`RADAR_GATE` · `weekly-tiers --model` · `RADAR_SLOTS_ENGINE` · `RADAR_INTEREST_ENGINE`)이 스위치보다 먼저다.
 - 스위치 구현은 `pipeline/agent.py`, `codex exec` 명령줄은 `pipeline/importance/codex_backend.py`의 `build_cmd`. 자세한 사용법은 `README.md` 「Codex로 쓰려면」.
+- 앱 엔진은 `RADAR_APP_ENGINE=codex-cli`(없고 `RADAR_AGENT=codex`면 기본) — `product/radar/engines.py`의 `CodexCliRunner`. 가짜 codex는 `product/radar/fake_codex_app.py`(MCP 도구를 실제로 부르고 `--json` 이벤트를 낸다), 회귀는 `product/radar/test_engines.py` · `desktop/backend/test_backend.py`.
 - 테스트에서 실제 `codex exec`를 부르지 않는다. 가짜 codex는 `pipeline/tests/fake_codex.py`(환경 변수 `RADAR_CODEX_BIN`에 꽂는다).
 - 데스크톱 앱의 detect · revisit 엔진은 아직 Claude 전용이다.

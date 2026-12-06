@@ -166,7 +166,8 @@ python -m collector.schedule_mac --install     # 확인이 통과하면 작업 �
 - 모델: `RADAR_CODEX_MODEL`. 없으면 `-m`을 빼고 codex가 내장 기본 모델을 고릅니다(사용자 `config.toml`은 읽지 않습니다). 구독에서 쓸 수 있는 모델 이름은 계정마다 다릅니다
 - 단계별로 따로 고르기: `RADAR_GATE`(예 `codex-cli/<모델>` · `claude-cli/claude-haiku-5-5`) · `python -m pipeline.importance weekly-tiers --model …` · `RADAR_SLOTS_ENGINE` · `RADAR_INTEREST_ENGINE`(`claude` · `codex` · `stub`)가 스위치보다 먼저입니다
 - 미리 보기: `RADAR_AGENT=codex python -m collector.weekly --dry-run`이 단계마다 돌릴 `codex exec` 명령줄을 보여 줍니다. 예약 환경 확인은 `RADAR_AGENT=codex python -m collector.schedule_mac --check`(`codex` 경로 · `codex login status`)
-- **아직 Codex가 아닌 것**: 데스크톱 앱의 detect · revisit 엔진(`RADAR_APP_ENGINE`)과 스킬 줄(`RADAR_UNION=on`)은 여전히 `claude -p`입니다. 앱 엔진은 다음 단계에서 붙입니다
+- **앱도 Codex로**: `RADAR_AGENT=codex`이고 `RADAR_APP_ENGINE`이 없으면 데스크톱 앱의 detect · revisit이 구독 `codex exec`로 돕니다(`RADAR_APP_ENGINE=codex-cli`로 직접 골라도 됩니다. 이 값이 스위치보다 먼저입니다). 실사용 모드(`RADAR_APP_MODE=real`)는 시작할 때 `codex` 바이너리(`RADAR_CODEX_BIN` 또는 PATH)가 있는지 봅니다. 사이드바의 「실행 엔진」이 `codex --version` · `codex login status`를 읽어 「Codex(ChatGPT) 구독 연결됨」인지 보여 주고, 로그인 안 된 기기에서 돌리면 「새 소식 없음」이 아니라 실패로 기록하며 `codex login`을 알립니다. `codex exec`는 빈 폴더에서 읽기 전용 · 내장 셸 · 웹 검색 끔으로 돌고, 도구는 우리 읽기 도구 서버(MCP) 하나뿐이며 쓰기 도구는 없습니다. 도구 호출이 턴 상한을 넘으면 그 자리에서 끊고 실패로 셉니다
+- **아직 Codex가 아닌 것**: 스킬 줄(`RADAR_UNION=on`) · 앱의 capture(`ANTHROPIC_API_KEY`, 사람 승인에서 멈추는 에이전트 루프) · API 그림자와 스킬 그림자(Claude 엔진의 비교 장치라 Codex 엔진에서는 꺼진 채입니다)는 여전히 Claude입니다
 
 Codex로 이 레포를 고치는 에이전트는 루트의 `AGENTS.md`를 먼저 읽습니다.
 

@@ -35,6 +35,7 @@
 | Anthropic `claude-haiku-5-5` (effort medium) — `claude -p` 레인 A 관문 (주간 사슬 `DEFAULT_GATE`, 묶음 10, W48부터 — W47까지 OpenAI `gpt-6.1-sol` API, HYO-169) | pipeline |
 | Claude Code routines (스킬 실사용, HYO-21) | skill |
 | OpenAI `gpt-6-luna` (tier-screen, ADR 0007) | eval |
+| OpenAI Codex CLI `codex exec` (구독 ChatGPT 로그인, 모델 `RADAR_CODEX_MODEL` · 없으면 codex 기본, `RADAR_AGENT=codex`일 때만 — 주간 사슬 단계 `pipeline/agent.py` · 앱 엔진 `RADAR_APP_ENGINE=codex-cli` `engines.CodexCliRunner`, HYO-275) | pipeline · product · desktop |
 
 ### 평가셋
 

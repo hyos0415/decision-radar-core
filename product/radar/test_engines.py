@@ -767,7 +767,193 @@ async def hyo263():
 
 
 
+FAKE_CODEX = str(Path(__file__).resolve().parent / "fake_codex_app.py")
+
+
+async def codex_checks():
+    """HYO-275 2단계 — CodexCliRunner (가짜 codex = fake_codex_app.py). 진짜 codex · 모델은 부르지 않는다. 이벤트 모양 · MCP 연결은 실제 codex로 못 봤다(미확인)."""
+    print("\n— HYO-275: CodexCliRunner —")
+    from radar import fake_codex_app
+    from radar.detect_schemas import DraftBody, Rescued
+
+    def cscript(td, name, obj):
+        p = Path(td) / f"codex-{name}.json"
+        p.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+        os.environ["RADAR_FAKE_CODEX_APP"] = str(p)
+        for c in CTX:
+            c.env["RADAR_FAKE_CODEX_APP"] = str(p)
+
+    def seen(log):
+        return [json.loads(x) for x in Path(log).read_text(encoding="utf-8").splitlines() if x.strip()]
+
+    with tempfile.TemporaryDirectory() as td:
+        log, runs = Path(td) / "codex-log.jsonl", Path(td) / "runs"
+        ctx = make_ctx(td)
+        ctx.env.update({"RADAR_FAKE_CODEX_LOG": str(log), "RADAR_CLI_RUNS": str(runs), "OPENAI_API_KEY": "sk-test-openai", "CODEX_API_KEY": "sk-test-codex"})
+        r = engines.CodexCliRunner(bin=FAKE_CODEX, timeout=60)
+        clog = r.attach_log(ctx, "revisit", "codex")
+        call = [{"tool": "read_repo_file", "args": {"repo": "medical-mate", "path": "data/stats.json"}}]
+
+        # 1 판정 한 번 — 구조화 출력 · 도구 기록 합치기 · 호출 기록
+        cscript(td, "ok", {"calls": call, "structured": VERDICT})
+        before = len(ctx.events)
+        res = await r.run(name="condition-judge", system="SYS-TEXT", user="USER-TEXT", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+        check("codex: 구조화 출력이 스키마로 검증된다 · 도구 수 = MCP 서버가 받은 호출 1", isinstance(res.structured, Verdict) and res.structured.result == "met" and res.tool_calls == 1, res)
+        new = ctx.events[before:]
+        reads = [e for e in new if e.get("type") == "assistant" and e["message"]["content"][0]["name"] == "Read"]
+        check("codex: 도구 기록(Read)이 부모 transcript에 합쳐진다 (MCP 서버가 env_vars로 RADAR_TOOL_LOG를 받았다)", len(reads) == 1 and reads[0]["message"]["content"][0]["input"]["file_path"].endswith("stats.json"), new)
+        rec = [e for e in new if e.get("type") == "llm_call"]
+        check("codex: 호출 기록 — engine codex-cli · billing subscription · 비용 None · 사용량은 turn.completed에서", len(rec) == 1 and rec[0]["engine"] == "codex-cli"
+              and rec[0]["billing"] == "subscription" and rec[0]["cost_usd"] is None and rec[0]["input_tokens"] == 1000 and rec[0]["output_tokens"] == 50
+              and rec[0]["model"] == "codex/default" and rec[0]["tool_calls"] == 1 and rec[0]["num_turns"] == 2, rec)
+        check("codex: totals는 llm_log와 같은 칸", clog.totals() == {"model_calls": 1, "input_tokens": 1000, "output_tokens": 50}, clog.totals())
+
+        # 2 명령줄 · 격리 — 가짜가 본 것
+        a = seen(log)[-1]
+        argv = a["argv"]
+        opt = lambda k: argv[argv.index(k) + 1]   # noqa: E731
+        check("codex 명령줄: exec · read-only · git 검사 끔 · 세션 저장 안 함 · 사용자 설정 안 읽음 · --json · 프롬프트는 stdin(-)",
+              argv[0] == "exec" and opt("-s") == "read-only" and "--skip-git-repo-check" in argv and "--ephemeral" in argv and "--ignore-user-config" in argv
+              and "--json" in argv and argv[-1] == "-" and "-o" in argv and "--output-schema" in argv, argv)
+        check("codex: 내장 셸 · 앱 · 플러그인 · 웹 검색을 끈다", [argv[i + 1] for i, x in enumerate(argv) if x == "--disable"] == ["shell_tool", "unified_exec", "apps", "plugins"]
+              and 'web_search="disabled"' in argv, argv)
+        check("codex: 모델 기본(default)이면 -m을 안 준다 · effort medium", "-m" not in argv and 'model_reasoning_effort="medium"' in argv, argv)
+        ov = {x.split("=", 1)[0]: json.loads(x.split("=", 1)[1]) for x in argv if x.startswith("mcp_servers.") and x.split("=", 1)[1][:1] in '"[0123456789'}
+        check("codex: MCP 서버는 radar 하나뿐 — 우리 mcp_tools.py · revisit 가드 · 허용 도구만 (enabled_tools)",
+              {k.split(".")[1] for k in ov} == {"radar"} and ov["mcp_servers.radar.command"] == sys.executable
+              and ov["mcp_servers.radar.args"][0].endswith("mcp_tools.py") and ov["mcp_servers.radar.args"][-1] == "--guard"
+              and ov["mcp_servers.radar.args"][2] == "snapshot_fetch,snapshot_search,read_repo_file"
+              and ov["mcp_servers.radar.enabled_tools"] == ["snapshot_fetch", "snapshot_search", "read_repo_file"], ov)
+        envs = ov["mcp_servers.radar.env_vars"]
+        check("codex: MCP 서버에는 RADAR_* 이름만 env_vars로 (값을 명령줄에 안 싣는다 · 키 이름 없음)",
+              {"RADAR_TOOL_LOG", "RADAR_SEEN_FILE", "RADAR_PY", "RADAR_TARGETS", "PYTHONIOENCODING"} <= set(envs)
+              and all(k.startswith("RADAR_") or k == "PYTHONIOENCODING" for k in envs) and not any("sk-test" in x for x in argv), envs)
+        check("codex: 빈 작업 폴더(work/)에서 띄운다 · 판정 폴더 밖", a["cwd_files"] == [] and Path(a["cwd"]).name == "work" and engines.RUN_NAME.match(Path(a["cwd"]).parent.name), a)
+        check("codex: OpenAI · Codex · Anthropic 키를 지운다 (구독으로만) — 대조: 지우기 전 ctx.env에는 있다",
+              not any(a["keys"].values()) and ctx.env["OPENAI_API_KEY"] and ctx.env["ANTHROPIC_API_KEY"], a["keys"])
+        check("codex: 지시는 프롬프트 앞에 붙는다 (시스템 프롬프트 플래그가 없다) · 사용자 입력은 그대로 뒤에", a["stdin_head"].startswith(engines.CODEX_TASK_HEAD) and "SYS-TEXT" in a["stdin_head"], a["stdin_head"])
+        check("codex: --output-schema가 strict 모양이다 (가짜가 아니면 거부한다)", a["strict_problems"] == [] and a["schema_title"] == "Verdict", a)
+        run_dir = next(p for p in runs.iterdir() if "condition-judge" in p.name)
+        files = {p.name for p in run_dir.iterdir()}
+        info = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        check("codex: 판정 폴더 — seen.txt · tools.jsonl · result.json(+ events.jsonl) · work/ · mcp.json 없음", {"seen.txt", "tools.jsonl", "result.json", "events.jsonl", "work"} <= files
+              and "mcp.json" not in files and (run_dir / "seen.txt").read_text(encoding="utf-8") == "USER-TEXT", files)
+        check("codex: result.json — ok · 턴 · 도구 · 사용량 · 실제 명령줄(argv)이 남는다", info["ok"] is True and info["num_turns"] == 2 and info["tool_calls"] == 1 and info["tool_events"] == 1
+              and info["max_turns"] == 8 and info["usage"]["input_tokens"] == 1000 and info["cmd"][0] == "exec" and info["structured_output"]["result"] == "met", info)
+        ev = [json.loads(x) for x in (run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+        check("codex: events.jsonl은 이벤트 요약 (도구 이름 · 상태, 본문 없음)", any(e.get("tool") == "read_repo_file" and e.get("status") == "completed" for e in ev), ev)
+
+        # 2b 모델 지정 · detect(가드 없음)
+        r2 = engines.CodexCliRunner(model="gpt-test", bin=FAKE_CODEX, timeout=60)
+        cscript(td, "triage", {"structured": {"candidates": [], "excluded": []}})
+        res = await r2.run(name="detect-triage", system="s", user="u", schema=Triage, tools=DETECT_TOOLS, ctx=ctx, max_turns=8)
+        a = seen(log)[-1]
+        argv = a["argv"]
+        mcp_args = json.loads(next(x for x in argv if x.startswith("mcp_servers.radar.args=")).split("=", 1)[1])
+        check("codex: 모델을 주면 -m · detect(가드 없음)는 --guard를 안 준다 · 도구 목록은 detect 것", argv[argv.index("-m") + 1] == "gpt-test" and "--guard" not in mcp_args
+              and json.loads(next(x for x in argv if x.startswith("mcp_servers.radar.enabled_tools=")).split("=", 1)[1]) == [t.name for t in DETECT_TOOLS], argv)
+        os.environ["RADAR_CODEX_BIN"] = FAKE_CODEX
+        try:
+            check("codex: bin을 안 주면 RADAR_CODEX_BIN을 쓴다 (.py는 파이썬으로)", engines.CodexCliRunner().bin == [sys.executable, FAKE_CODEX])
+        finally:
+            os.environ.pop("RADAR_CODEX_BIN")
+
+        # 3 앱 스키마 넷 — strict 모양 · 선택 키는 null로 와도 지워서 스키마로 검증된다 (가짜가 빠진 키를 null로 채워 낸다)
+        for model in (Triage, Rescued, DraftBody, Verdict):
+            check(f"codex: {model.__name__} strict 스키마가 가짜의 strict 검사를 통과한다 (additionalProperties · required · 범위 키워드 없음)",
+                  fake_codex_app.strict_problems(engines.codex_output_schema(model)) == [], model.__name__)
+        cscript(td, "triage2", {"structured": {"candidates": [{"technology": "LEANN", "dependency": False, "affected": [{"repo": "medical-mate", "component": "retrieval"}],
+                                                               "source_urls": ["https://x.example/a"]}],
+                                               "excluded": [{"url": "https://x.example/b", "reason": "일상 릴리스"}]}})
+        res = await r.run(name="detect-triage", system="s", user="u", schema=Triage, tools=DETECT_TOOLS, ctx=ctx, max_turns=8)
+        ex = res.structured.excluded[0]
+        check("codex Triage: null로 온 선택 키(checked · why · duplicate_of …)를 지워 기본값으로 검증된다", res.structured.candidates[0].checked == [] and ex.why == "other"
+              and ex.unused_claim is False and ex.duplicate_of == "", res.structured)
+        cscript(td, "draft", {"structured": {"title": "t", "use": "u", "evidence": [{"url": "https://x.example/a", "source_type": "release_note"}], "context": "c", "decision": "d",
+                                              "research_note": [], "revisit_when": [{"id": "c1", "check_type": "web", "condition": "새 릴리스", "source_hint": "x.example/a",
+                                                                                     "threshold": None, "basis": "b"}]}})
+        res = await r.run(name="detect-draft", system="s", user="u", schema=DraftBody, tools=detect_tools(ctx, "draft"), ctx=ctx, max_turns=8)
+        check("codex DraftBody: 중첩 $ref(재검토 조건 · 근거)의 null(threshold)도 처리된다", res.structured.revisit_when[0].threshold is None and res.structured.evidence[0].source_type == "release_note", res.structured)
+        cscript(td, "resc", {"structured": {"candidates": [], "excluded": []}})
+        res = await r.run(name="detect-rescue", system="s", user="u", schema=Rescued, tools=DETECT_TOOLS, ctx=ctx, max_turns=8)
+        check("codex Rescued: 빈 답도 검증된다", res.structured.candidates == [] and res.structured.excluded == [], res.structured)
+        raw = {"type": "object", "properties": {"a": {"type": "integer", "minimum": 1}}}
+        sp = Path(td) / "nonstrict.json"
+        sp.write_text(json.dumps(raw), encoding="utf-8")
+        p = subprocess.run([sys.executable, FAKE_CODEX, "exec", "--output-schema", str(sp), "-o", str(Path(td) / "x.json"), "--json", "-"], input=b"x", capture_output=True)
+        check("대조: strict 아닌 스키마는 가짜가 turn.failed로 거부한다 (검사가 무력하지 않다)", p.returncode == 1 and b"turn.failed" in p.stdout and b"additionalProperties" in p.stdout, p.stdout)
+
+        # 4 턴 상한 — codex에는 --max-turns가 없다: 이벤트 수로 끊는다
+        async def boom(**kw):
+            try:
+                await r.run(name="condition-judge", system="s", user="u", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, **kw)
+            except engines.EngineError as e:
+                return str(e)
+            return None
+        cscript(td, "limit-ok", {"extra_tool_events": 3, "structured": VERDICT})
+        check("턴 상한: 도구 호출이 max_turns와 같으면 통과", await boom(max_turns=3) is None)
+        cscript(td, "limit", {"extra_tool_events": 40, "sleep": 0, "structured": VERDICT})
+        t0 = time.time()
+        msg = await boom(max_turns=3)
+        check("턴 상한: max_turns를 넘으면 그 자리에서 끊고 EngineError(턴 4 > 3) — 노드가 model_error로 센다", msg and msg.startswith("engine_error: 턴 4 > 3 (condition-judge)"), msg)
+        run_dirs = sorted(runs.iterdir())
+        info = json.loads((run_dirs[-1] / "result.json").read_text(encoding="utf-8"))
+        check("턴 상한: result.json에 실패 · 센 이벤트 수가 남는다", info["ok"] is False and info["tool_events"] >= 4 and info["max_turns"] == 3, info)
+        cscript(td, "limit-real", {"calls": call * 3, "structured": VERDICT})
+        msg = await boom(max_turns=2)
+        check("턴 상한: 실제 MCP 호출이 넘어도 같다 (3번째 호출 이벤트에서 끊는다)", msg and "턴 3 > 2" in msg, msg)
+
+        # 4b revisit 가드는 MCP 서버가 그대로 집행한다 — 본 적 없는 URL은 열기 전에 거절 (기록의 refused)
+        cscript(td, "guard", {"calls": [{"tool": "snapshot_fetch", "args": {"url": "https://invented.example/page"}}], "structured": VERDICT})
+        await r.run(name="guard-case", system="s", user="본 글에는 https://seen.example/x 만 있다", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+        gdir = next(p for p in runs.iterdir() if "guard-case" in p.name)
+        tl = [json.loads(x) for x in (gdir / "tools.jsonl").read_text(encoding="utf-8").splitlines()]
+        check("가드: 본 적 없는 URL 열기는 서버가 거절한다 (refused)", len(tl) == 1 and tl[0]["refused"] is True, tl)
+
+        # 5 내장 도구 · radar 밖 도구 이벤트는 안전 실패
+        for key, why in (("shell", "내장 도구(command_execution)"), ("foreign_tool", "허용하지 않은 도구 other/danger")):
+            cscript(td, key, {key: True, "structured": VERDICT})
+            msg = await boom(max_turns=8)
+            check(f"안전 실패: {why} 이벤트가 보이면 끊는다", msg and why in msg, msg)
+
+        # 6 실패 — 로그인 · 한도 · 시간 초과 · 모양 이상
+        cscript(td, "out", {"stderr": "Not logged in. Please run `codex login`", "exit": 1})
+        msg = await boom(max_turns=8)
+        check("로그인 안 됨(stderr): EngineError에 문구가 실리고 is_login_error가 잡는다 (HYO-278 — 요약이 `codex login`을 말한다)", msg and engines.is_login_error(msg), msg)
+        cscript(td, "out2", {"turn_failed": "401 Unauthorized: token_expired"})
+        msg = await boom(max_turns=8)
+        check("로그인 안 됨(turn.failed): 같다", msg and engines.is_login_error(msg), msg)
+        cscript(td, "limit-msg", {"turn_failed": "You've hit your usage limit"})
+        msg = await boom(max_turns=8)
+        check("대조: 구독 한도 실패는 로그인 오류로 읽지 않는다 (model_error 그대로)", msg and "usage limit" in msg and not engines.is_login_error(msg), msg)
+        cscript(td, "garbage", {"stdout": "이건 JSON이 아니다\n", "exit": 0})
+        msg = await boom(max_turns=8)
+        check("모양 이상: 마지막 답이 없고 이벤트도 아니면 EngineError (조용히 빈 답으로 두지 않는다)", msg and msg.startswith("engine_error: codex 실패"), msg)
+        cscript(td, "nolast", {"no_last": True, "structured": VERDICT})
+        res = await r.run(name="condition-judge", system="s", user="u", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+        check("-o 파일이 없어도 마지막 agent_message로 받는다 (그 밖에는 실패)", res.structured.result == "met", res)
+        cscript(td, "bad", {"structured": {**VERDICT, "result": "maybe"}})
+        msg = await boom(max_turns=8)
+        check("스키마 불일치: pydantic이 잡는다 (enum 밖 값)", msg and "스키마 불일치" in msg, msg)
+        cscript(td, "slow", {"sleep": 30, "structured": VERDICT})
+        slow = engines.CodexCliRunner(bin=FAKE_CODEX, timeout=2)
+        t0 = time.time()
+        try:
+            await slow.run(name="condition-judge", system="s", user="u", schema=Verdict, tools=REVISIT_TOOLS, ctx=ctx, max_turns=8)
+            msg = None
+        except engines.EngineError as e:
+            msg = str(e)
+        check("시간 초과: 프로세스 트리를 끊고 EngineError(timeout)", msg and "timeout 2s" in msg and time.time() - t0 < 15, msg)
+
+        # 7 claude 쪽은 그대로 — 표지는 더해졌을 뿐이다
+        check("대조: claude의 로그아웃 문구 · 모델 실패는 예전 그대로", engines.is_login_error("Not logged in · Please run /login") and not engines.is_login_error("engine_error: 턴 20 > 14 (condition-judge)")
+              and not engines.is_login_error("engine_error: error_max_turns"))
+        check("codex 로그인 표지(미확인 — 바이너리 문자열에서 고름)", all(engines.is_login_error(t) for t in (
+            "Not logged in", "no Codex credentials were found. Run codex login", "Not signed in. Please run 'codex login'", "stored credentials could not be read")))
+
+
 if __name__ == "__main__":
     asyncio.run(main())
+    asyncio.run(codex_checks())
     print(f"\n{'FAILED ' + str(len(fails)) if fails else 'all passed'}")
     sys.exit(1 if fails else 0)
