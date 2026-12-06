@@ -2907,6 +2907,14 @@ def scenario_hyo275_codex(tmp):
         e = c.get("/engine", params={"refresh": True}).json()
         check("GET /engine: 상태 문구를 못 읽으면 로그인으로 보지 않는다 (error)", not e["ready"] and e["cli"]["logged_in"] is False and "못 읽었다" in (e["cli"]["error"] or ""), e)
         os.environ["FAKE_CODEX_AUTH"] = "chatgpt"
+        # 리눅스(CI 우분투)는 x-terminal-emulator가 없으면 창을 못 연다 — HYO-99 시나리오와 같이 이름만 있는 대역을 PATH 앞에 둔다
+        if sys.platform not in ("win32", "darwin"):
+            fake_bin = tempfile.mkdtemp(prefix="fake-term-bin-")
+            term = os.path.join(fake_bin, "x-terminal-emulator")
+            with open(term, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(term, 0o755)
+            os.environ["PATH"] = fake_bin + os.pathsep + os.environ.get("PATH", "")
         seen = {}
         cx.login_launcher = lambda argv, **kw2: seen.update(argv=argv, env=kw2.get("env"))
         os.environ["OPENAI_API_KEY"] = "sk-test-openai"
