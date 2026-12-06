@@ -2938,6 +2938,30 @@ def scenario_hyo275_codex(tmp):
             check("스텁 모드 + RADAR_AGENT=codex: 엔진 null · 준비됨 · 사이드바가 codex CLI 상태를 보여 준다", e["engine"] is None and e["ready"] and e["cli"]["version"] == "codex-cli 0.0.0-fake-app", e)
         check("스텁 모드(스위치 없음): 예전처럼 claude CLI 상태", RadarService(os.path.join(root, "d11")).engine_info()["cli"]["version"] == "9.9.9 (Claude Code)")
 
+        # 실행 앞 엔진 검사 — 사이드바 표시만으로는 막지 못했다: API 키로 로그인된 codex는 env 키를 지워도 API로 과금된다
+        os.environ["RADAR_FAKE_CODEX_FLOW"] = "detect"
+        n_calls = lambda: len(open(clog, encoding="utf-8").read().splitlines()) if os.path.exists(clog) else 0
+        for auth, flow, want_err, needle, name in (("apikey", "detect", "engine_not_ready:", "과금", "API 키 로그인 → 실행 안 함 (과금 방지)"),
+                                                   ("apikey", "revisit", "engine_not_ready:", "과금", "API 키 로그인 → revisit도 실행 안 함"),
+                                                   ("out", "detect", "login_required: codex", "codex login", "로그아웃 → 실행 안 함 · 로그인 안내")):
+            with _Env(FAKE_CODEX_AUTH=auth):
+                d = os.path.join(root, f"gate-{auth}-{flow}")
+                sg = RadarService(d, **kw, engine="codex-cli")
+                sg._api_key = lambda: False
+                before = n_calls()
+                r = TestClient(server.create_app(sg)).post(f"/runs/{flow}", json={}).json()
+                check(f"실행 앞 엔진 검사(codex-cli): {name} — 실패 기록 · codex exec 0번 · 판정 폴더 없음",
+                      r["ok"] is False and (sg.runs(limit=1)[0].get("error") or "").startswith(want_err) and any(needle in x and "새 소식 없음" in x for x in r["summary"])
+                      and n_calls() == before and not os.path.exists(os.path.join(d, "cli-runs")) and "sk-" not in json.dumps(r), r)
+        with _Env(FAKE_CODEX_AUTH="garbage"):
+            # 실제로 돌리면 같은 시험 ADR 사본에 초안이 생겨 아래 detect를 흔든다 — 판정만 본다
+            block, note = RadarService(os.path.join(root, "gate-garbage"), **kw, engine="codex-cli")._engine_gate()
+            check("실행 앞 엔진 검사: 상태를 못 읽으면 막지 않는다 (잠깐의 실패로 정기 칸을 잃지 않게) — 요약에 한 줄",
+                  block is None and (note or "").startswith("엔진 상태를 못 읽었다"), (block, note))
+        with _Env(FAKE_CODEX_AUTH="chatgpt"):
+            check("실행 앞 엔진 검사: ChatGPT 로그인 → 막지 않고 덧붙이는 줄도 없다",
+                  RadarService(os.path.join(root, "gate-ok"), **kw, engine="codex-cli")._engine_gate() == (None, None))
+
         # detect — 가짜 codex가 스텁 정책으로 거르기 · 초안을 쓰고 MCP 도구를 실제로 부른다 → 승인
         os.environ["RADAR_FAKE_CODEX_FLOW"] = "detect"
         svc = RadarService(os.path.join(root, "app-data"), **kw, engine="codex-cli")

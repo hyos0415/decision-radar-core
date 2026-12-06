@@ -123,6 +123,14 @@ LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — claude에 로그인되어 
 CODEX_LOGIN_REQUIRED_ERROR = "login_required: codex에 로그인되어 있지 않다"   # HYO-275 — 엔진이 codex-cli일 때
 CODEX_LOGIN_REQUIRED_SUMMARY = ("실행하지 못했다 — codex에 로그인되어 있지 않다. 터미널에서 `codex login`으로 ChatGPT에 로그인한 뒤 다시 돌린다. "
                                 "「새 소식 없음」이 아니다")
+
+
+class _EngineNotReady(Exception):
+    """실행 앞 엔진 검사에서 멈춘 실행 — run()이 실패 기록(error · 요약 한 줄)으로 바꾼다."""
+
+    def __init__(self, error, summary):
+        super().__init__(error)
+        self.error, self.summary = error, summary
 FEED_MAX_AGE_H = 72  # 정기 detect가 따라 돌 입력의 나이 상한 — 화 16:00 판정 → 금 오후까지. 넘으면 다음 주 입력을 기다린다 (HYO-162)
 
 
@@ -442,6 +450,24 @@ class RadarService:
         return {"mode": self.mode, "engine": self.engine, "ready": ready, "reason": reason, "cli": cli,
                 "api_key": api_key, "capture_ready": self.mode == "stub" or api_key,
                 "login_command": engine_status.login_command(cli["path"], kind)}
+
+    def _engine_gate(self):
+        """실사용 · 구독 CLI 엔진의 실행 앞 검사 → (막음, 요약에 남길 줄). 막음 = (error, 요약 한 줄) 또는 None.
+        엔진 상태는 화면에만 보이고 실행을 막지 않았다 — API 키로 로그인된 CLI는 env의 키를 지워도 API로 과금된다 (HYO-275).
+        상태를 끝까지 읽은 확실한 경우(로그아웃 · 구독이 아닌 로그인)만 막는다. 못 읽었으면(없음 · --version 실패 · 시간 초과 · 모르는 출력)
+        막지 않고 한 줄만 남긴다 — 정기 실행은 실패 기록도 「이번 칸 돌았음」으로 세서(scheduling.due) 잠깐의 실패로 그 주를 통째로 잃는다.
+        로그인 문제면 실행 뒤 HYO-278 검사가 잡는다. CLI 상태는 engine_info의 캐시(ENGINE_TTL)를 쓴다 — 사이드바가 늘 새로 읽어 둔다"""
+        if self.mode != "real" or self.engine not in ("claude-cli", "codex-cli"):
+            return None, None
+        info = self.engine_info()
+        if info["ready"]:
+            return None, None
+        cli, codex = info["cli"], self.engine == "codex-cli"
+        if cli.get("error") or not cli.get("installed"):
+            return None, f"엔진 상태를 못 읽었다 — 그대로 돈다 ({(cli.get('error') or '?')[:120]})"
+        if not cli.get("logged_in"):
+            return ((CODEX_LOGIN_REQUIRED_ERROR, CODEX_LOGIN_REQUIRED_SUMMARY) if codex else (LOGIN_REQUIRED_ERROR, LOGIN_REQUIRED_SUMMARY)), None
+        return (f"engine_not_ready: {info['reason']}", f"실행하지 못했다 — {info['reason']}. 「새 소식 없음」이 아니다"), None
 
     def engine_login(self):
         """OS 터미널에 `claude auth login --claudeai`(codex-cli면 `codex login`)를 연다 (`POST /engine/login`). 로그인은 사람이 터미널에서 마친다 — 앱은 코드를 받지 않는다."""
@@ -2047,9 +2073,12 @@ class RadarService:
                    "summary": [], "drafts": [], "alerts": [], "excluded": []}
             shadow = main_view = skill_sh = None
             try:
-                notes = []
+                block, gate_note = self._engine_gate()
+                if block:
+                    raise _EngineNotReady(*block)
+                notes = [gate_note] if gate_note else []
                 if self.mode == "real":
-                    notes = self._prepare_real(flow)
+                    notes += self._prepare_real(flow)
                     ctx.env["RADAR_SNAPSHOT_DIR"] = self._input_dir(flow)  # 방금 고른 입력 — detect 입력 · revisit 출처
                     if flow == "revisit":
                         notes.append(self._revisit_corpus(ctx.env))
@@ -2101,6 +2130,8 @@ class RadarService:
                     codex = self.engine == "codex-cli"
                     res.update(ok=False, error=CODEX_LOGIN_REQUIRED_ERROR if codex else LOGIN_REQUIRED_ERROR,
                                summary=notes + [CODEX_LOGIN_REQUIRED_SUMMARY if codex else LOGIN_REQUIRED_SUMMARY])
+            except _EngineNotReady as e:  # 모델을 한 번도 부르지 않았다 — 입력 pull · 그림자 준비도 하지 않는다
+                res.update(ok=False, error=e.error, summary=[e.summary])
             except Exception as e:  # 실행이 죽어도 앱은 산다 — 기록에 남기고 보인다
                 res.update(ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)
