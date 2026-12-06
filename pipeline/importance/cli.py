@@ -269,6 +269,9 @@ def push_tiers(path, message):
 def cmd_weekly(a):
     """주간 예약(수집 → freeze 뒤): 내 대상 전부 + stack-extra를 고정 등급 파일에 맞춘다. 실제 모델 — 지문 바뀐 기술만 부른다."""
     tiers = Path(a.tiers) if a.tiers else default_tiers_path()
+    if not a.model:
+        from .. import agent    # --model이 없을 때만 — RADAR_AGENT=codex면 codex, 아니면 예전 WEEKLY_MODEL 그대로 (HYO-275)
+        a.model = WEEKLY_MODEL if agent.current() == "claude" else agent.tiers_default()
     extra_path, extra_src = resolve_stack_extra()   # --targets는 사슬이 원격 HEAD로 만든 임시 사본일 수 있다 — ADR repo는 env · 기본 위치로 찾는다
     extra = json.loads(extra_path.read_text(encoding="utf-8")) if extra_path.exists() else []
     rep = classify(tiers, a.model, targets=a.targets or True, extra=extra, real_api=True, plan=a.plan, skip_if_no_key=True,
@@ -402,7 +405,7 @@ def main(argv=None):
     w = sp.add_parser("weekly-tiers", help="주간 예약: 고정 등급 파일을 내 스택에 맞춘다 (실제 모델, 지문 바뀐 기술만)")
     w.add_argument("--tiers", help="기본: env RADAR_TIERS 또는 <부모>/radar-snapshots/tiers.json")
     w.add_argument("--targets", help="기본: env RADAR_TARGETS 또는 <부모>/adr/radar-targets.json")
-    w.add_argument("--model", default=WEEKLY_MODEL)
+    w.add_argument("--model", default=None, help=f"기본: {WEEKLY_MODEL} — env RADAR_AGENT=codex면 codex-cli/<RADAR_CODEX_MODEL 또는 default> (HYO-275)")
     w.add_argument("--plan", action="store_true", help="호출 수만 세고 끝 (API를 부르지 않는다)")
     w.add_argument("--no-push", action="store_true", help="등급 파일을 커밋·push하지 않는다")
     w.add_argument("--report", help="보고서 JSON 경로 (예약: collector/out/last-tiers.json)")
