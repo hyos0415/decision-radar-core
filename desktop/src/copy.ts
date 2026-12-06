@@ -388,6 +388,41 @@ export const COPY = {
     loadFailed: '엔진 상태를 읽지 못했어요'
   },
 
+  // 구독 사용량 — 사이드바 「실행 엔진」 아래 한 줄 + 패널 자세히 (EngineStatus.tsx, HYO-271)
+  usage: {
+    panelTitle: '구독 사용량',
+    fiveHour: '5시간',
+    weekly: '주간',
+    // 「5시간 49% · 주간 28% · 3분 전」
+    line: (five: number | null, week: number | null, age: string | null) =>
+      [
+        five === null ? null : `5시간 ${Math.round(five)}%`,
+        week === null ? null : `주간 ${Math.round(week)}%`,
+        age
+      ]
+        .filter((x) => x !== null)
+        .join(' · '),
+    staleMark: '오래된 값',
+    reading: '사용량 읽는 중…',
+    failed: '사용량을 읽지 못함',
+    apiNote: '사용량 정보 없음 — API 키 엔진',
+    justNow: '방금',
+    minutesAgo: (m: number) => `${m}분 전`,
+    hoursAgo: (h: number) => `${h}시간 전`,
+    daysAgo: (d: number) => `${d}일 전`,
+    resets: (what: string, when: string) => `${what} 리셋 ${when}`,
+    source: {
+      'claude-usage-screen': 'Claude /usage 화면',
+      'codex-app-server': 'codex app-server'
+    } as Record<string, string>,
+    sourceLabel: '읽은 곳',
+    plan: '요금제',
+    readAt: '읽은 때',
+    refresh: '새로고침',
+    refreshing: '읽는 중…',
+    errorPrefix: '마지막 읽기 실패'
+  },
+
   // 빠른 capture 창 (CaptureApp.tsx)
   capture: {
     heading: 'capture로 ADR 초안 만들기',

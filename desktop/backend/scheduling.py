@@ -77,6 +77,9 @@ class Scheduler:
             if flow in getattr(self.svc, "flows", SLOTS) and due(flow, now, self.svc.runs()):
                 self.svc.run(flow, trigger="schedule")
                 done.append(flow)
+                usage = getattr(self.svc, "usage", None)
+                if usage:
+                    usage.after_run()  # 사이드바 사용량 (HYO-271)
         return done
 
     def _loop(self):

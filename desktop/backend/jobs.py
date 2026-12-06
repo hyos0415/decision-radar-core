@@ -156,6 +156,7 @@ class Jobs:
             self._update(job_id, state="error", finished=now_iso(), error=msg, message=msg)
         j = self.get(job_id)
         self.svc.log("job_done", job_id, kind=kind, state=j["state"])
+        self.svc.usage.after_run()  # 방금 쓴 만큼 사이드바 사용량에 보이게 (HYO-271)
 
     def _loop(self, lane="main"):
         q = self.queues[lane]

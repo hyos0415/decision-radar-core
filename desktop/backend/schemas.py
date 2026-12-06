@@ -97,6 +97,34 @@ class EngineInfo(BaseModel):
     login_command: str = Field(description="터미널을 못 열 때 사람이 칠 명령")
 
 
+class UsageWindow(BaseModel):
+    """구독 사용량 창 하나 (HYO-271) — 5시간 창 · 주간 창."""
+    used_percent: float = Field(description="이 창에서 쓴 비율 (0~100)")
+    resets_at: Optional[str] = Field(default=None, description="리셋 시각 ISO 8601 (codex가 알려 준다)")
+    resets_text: Optional[str] = Field(default=None, description="리셋 문구 원문 (claude `/usage` 화면 — 예: `9:20pm (Asia/Seoul)`)")
+    window_minutes: Optional[int] = Field(default=None, description="창 길이(분) — 5시간 300 · 주간 10080")
+
+
+class UsageInfo(BaseModel):
+    """구독 사용량 (`GET /usage`, HYO-271) — 로그인된 구독 CLI가 스스로 보여 주는 화면·응답만 읽는다 (모델 호출 0 · 토큰 직접 사용 없음). 마지막으로 읽은 값을 캐시에서 바로 돌려준다."""
+    engine: Optional[Literal["claude-cli", "codex-cli", "api"]] = Field(description="지금 실행 엔진 — 스텁은 null (화면은 아무것도 안 보인다)")
+    supported: bool = Field(description="읽을 수 있는 엔진인가 (claude-cli · codex-cli)")
+    source: Optional[Literal["claude-usage-screen", "codex-app-server"]] = Field(description="값을 읽은 곳")
+    five_hour: Optional[UsageWindow] = None
+    weekly: Optional[UsageWindow] = None
+    plan: Optional[str] = Field(default=None, description="요금제 (codex가 알려 준다 — 예: plus)")
+    fetched_at: Optional[str] = Field(description="마지막으로 읽은 시각 (ISO)")
+    stale_seconds: Optional[int] = Field(description="마지막으로 읽은 지 몇 초 — 값이 없으면 null")
+    stale: bool = Field(description="값이 오래됐거나(45분 넘음) 마지막 읽기가 실패했다 — 이전 값을 그대로 보인다")
+    refreshing: bool = Field(description="지금 백그라운드에서 읽는 중")
+    error: Optional[str] = Field(description="마지막 읽기가 실패한 이유 (사람 말)")
+    note: Optional[str] = Field(default=None, description="읽을 수 없는 엔진의 한 줄 (api: 사용량 정보 없음)")
+
+
+class UsageRefresh(BaseModel):
+    started: bool = Field(description="백그라운드 읽기를 시작했다 (이미 읽는 중이면 끝난 뒤 한 번 더)")
+
+
 class LoginResult(BaseModel):
     """로그인 창 열기 — 로그인은 터미널에서 사람이 마친다. 앱은 로그인 코드·토큰을 받지 않는다 (HYO-114)."""
     opened: bool = Field(description="OS 터미널을 열었나. false면 command를 직접 친다")

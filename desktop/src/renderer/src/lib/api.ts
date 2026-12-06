@@ -73,6 +73,9 @@ export type WeekListItem = S['WeekListItem']
 /** 실행 엔진 상태 · 구독 로그인 창 (HYO-99 · HYO-139) */
 export type EngineInfo = S['EngineInfo']
 export type LoginResult = S['LoginResult']
+/** 구독 사용량 — 5시간 · 주간 창 (HYO-271) */
+export type UsageInfo = S['UsageInfo']
+export type UsageWindow = S['UsageWindow']
 
 export type Health = S['Health']
 export type Mode = Health['mode']
@@ -125,6 +128,10 @@ export const api = {
   engine: (refresh = false) => unwrap(client.GET('/engine', { params: { query: { refresh } } })),
   /** OS 터미널에 로그인 창을 연다 — 로그인은 사람이 터미널에서 마친다. 앱은 코드를 받지 않는다 */
   engineLogin: () => unwrap(client.POST('/engine/login')),
+  /** 마지막으로 읽은 구독 사용량 (캐시 — 값싸다) */
+  usage: () => unwrap(client.GET('/usage')),
+  /** 백그라운드로 다시 읽는다 (모델 호출 0). 끝나기를 기다리지 않는다 — usage().refreshing으로 본다 */
+  usageRefresh: () => unwrap(client.POST('/usage/refresh')),
   inbox: () => unwrap(client.GET('/inbox')).then((r) => r.items),
   detail: (id: string) =>
     unwrap(client.GET('/inbox/{item_id}', { params: { path: { item_id: id } } })),
