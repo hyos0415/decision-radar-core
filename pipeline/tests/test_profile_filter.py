@@ -537,6 +537,33 @@ def run_mutations():
     return failed
 
 
+def test_load_stack_reads_manifests_only_for_targets_without_claude_md_table():
+    """HYO-278: CLAUDE.md 표가 없는 대상은 매니페스트에서 읽고, 표가 있는 대상은 표 그대로다 (주인의 관문 입력이 안 바뀐다)."""
+    import os
+    table = "### 의존성 → component\n\n| 의존성 | component |\n|---|---|\n| PyYAML | skill |\n| litellm | product |\n"
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        (t / "withtable").mkdir()
+        (t / "withtable" / "CLAUDE.md").write_text(table, encoding="utf-8")
+        (t / "withtable" / "requirements.txt").write_text("uvicorn\nfastapi==0.1\n", encoding="utf-8")      # 표에 없다 — 읽지 않는다
+        (t / "notable").mkdir()
+        (t / "notable" / "requirements.txt").write_text("fastapi==0.110\nrequests>=2\nxy\n", encoding="utf-8")   # xy는 3자 미만
+        (t / "notable" / "package.json").write_text('{"dependencies": {"react": "19"}}', encoding="utf-8")
+        (t / "targets.json").write_text(json.dumps([{"repo": "a", "path": "withtable"}, {"repo": "b", "path": "notable"}]), encoding="utf-8")
+        saved = {k: os.environ.get(k) for k in ("RADAR_TARGETS", "RADAR_ADR_DIR")}
+        try:
+            stack = profile_filter.load_stack(t / "targets.json", t / "no-adr")
+            only_table = lanes.stack_terms_from_claude_md(table)
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    deps = stack["dependencies"]
+    assert deps[:len(only_table)] == only_table == ["PyYAML", "litellm"], deps          # 표 대상은 예전 그대로 (앞)
+    assert "uvicorn" not in deps, deps                                                  # 표가 있는 대상의 requirements는 안 읽는다
+    assert deps[len(only_table):] == ["fastapi", "requests", "react"], deps             # 표 없는 대상: PyPI → npm, 3자 이상만
+    assert {"fastapi", "requests", "react"} <= set(stack["terms"])
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     bad = 0

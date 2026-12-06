@@ -36,12 +36,23 @@ def load_stack(targets_path=None, adr_dir=None):
     if adr_dir:
         os.environ["RADAR_ADR_DIR"] = str(adr_dir)
     os.environ.setdefault("PYTHONUTF8", "1")              # radar.py(자식 프로세스)의 출력이 윈도우에서 cp949로 나가는 것을 막는다
-    from collector.run import adr_technologies, targets   # 늦게 가져온다 — validate·pool·score는 수집기가 필요 없다
+    from collector.run import adr_technologies, target_excludes, target_roots, targets   # 늦게 가져온다 — validate·pool·score는 수집기가 필요 없다
+    from collector.sources.github import has_dependency_table, pypi_dependencies_from_manifests, dependencies_from_package_json
     texts, targets_src = targets()
     deps = []
     for txt in texts.values():
         for t in lanes.stack_terms_from_claude_md(txt):
             if t not in deps:
+                deps.append(t)
+    # CLAUDE.md 「의존성 → component」 표가 없는 대상은 매니페스트에서 읽는다 (HYO-278) — 수집기 릴리스 조회와 같은 규칙.
+    # 표가 있는 대상은 위 그대로다 (건드리지 않는다).
+    excludes = target_excludes()
+    for repo, root in target_roots().items():
+        if has_dependency_table(texts.get(repo)):
+            continue
+        ex = excludes.get(repo) or ()
+        for t in pypi_dependencies_from_manifests(root, ex) + dependencies_from_package_json(root, ex):
+            if len(t) >= 3 and t not in deps:      # lanes.stack_terms_from_claude_md와 같은 최소 길이
                 deps.append(t)
     adr_techs, adr_src = adr_technologies()
     adr_techs = [t for t in (lanes.clean_term(x) for x in adr_techs) if t]

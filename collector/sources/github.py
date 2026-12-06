@@ -1,7 +1,7 @@
 """GitHub (doc-pipeline §4-3). 신규 repo 두 통로 + 오래됐는데 지금 뜨는 것(통로 ③ 스타 급증) + 스택 의존성의 릴리스(조회).
 
 repo 자체가 1차 출처라 2단계 검증이 거의 공짜다. topic·언어·키워드로 미리 자르지 않는다.
-토큰: GITHUB_TOKEN 환경 변수, 없으면 `gh auth token`(쓰면 한 줄 알리고 run.json에 남긴다 — RADAR_GH_TOKEN_FALLBACK=0으로 금지, HYO-271).
+토큰: GITHUB_TOKEN 환경 변수 → 레포 `.env`의 GITHUB_TOKEN(HYO-278) → `gh auth token`(쓰면 한 줄 알리고 run.json에 남긴다 — RADAR_GH_TOKEN_FALLBACK=0으로 금지, HYO-271) → 없음(한 줄 알림).
 """
 import json
 import os
@@ -12,14 +12,14 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from .. import feeds, stack
+from .. import envfile, feeds, stack
 from ..item import Item, extract_links
 
 API = "https://api.github.com"
 _GH_REPO = re.compile(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)")
 
 
-_AUTH = {"source": None}   # 마지막으로 토큰을 정한 방법 — "env" | "gh" | "none". run.json의 github.auth가 읽는다 (HYO-271)
+_AUTH = {"source": None}   # 마지막으로 토큰을 정한 방법 — "env" | "dotenv" | "gh" | "none". run.json의 github.auth가 읽는다 (HYO-271)
 
 
 def gh_fallback_allowed():
@@ -28,11 +28,16 @@ def gh_fallback_allowed():
 
 
 def token_with_source():
-    """(토큰, 출처). 출처: env(GITHUB_TOKEN) · gh(gh auth token 대체 경로) · none. gh를 쓰면 한 줄 알린다 — 조용히 내 로그인을 쓰지 않는다."""
+    """(토큰, 출처). 출처: env(환경 변수 GITHUB_TOKEN) · dotenv(레포 `.env`의 GITHUB_TOKEN) · gh(gh auth token 대체 경로) · none.
+    찾는 순서가 이 순서다. gh를 쓰거나 아무 토큰도 없으면 한 줄 알린다 — 조용히 내 로그인을 쓰지도, 한도 작은 채로 돌지도 않는다."""
     t = os.environ.get("GITHUB_TOKEN")
     if t:
         _AUTH["source"] = "env"
         return t, "env"
+    t = envfile.env_value("GITHUB_TOKEN")        # 예약(launchd)은 셸 환경 변수를 주지 않는다 — README가 말하는 `.env`를 여기서 읽는다 (HYO-278)
+    if t:
+        _AUTH["source"] = "dotenv"
+        return t, "dotenv"
     if gh_fallback_allowed():
         try:
             p = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=10)
@@ -45,6 +50,9 @@ def token_with_source():
                       "막으려면 RADAR_GH_TOKEN_FALLBACK=0, 전용 토큰은 GITHUB_TOKEN", file=sys.stderr, flush=True)
             _AUTH["source"] = "gh"
             return t, "gh"
+    if _AUTH["source"] != "none":
+        print("알림: GitHub 토큰이 없다(GITHUB_TOKEN · .env · gh 로그인 모두) — 인증 없는 GitHub API는 한도가 작다(시간당 60회, 검색은 분당 약 10회). "
+              "저장소 검색과 릴리스 조회 대부분이 실패해 소식이 거의 안 모인다. `.env`에 GITHUB_TOKEN을 넣는 것을 권한다", file=sys.stderr, flush=True)
     _AUTH["source"] = "none"
     return None, "none"
 
@@ -293,6 +301,23 @@ def dependencies_from_package_json(root, exclude=()):
     return names
 
 
+def has_dependency_table(text):
+    """CLAUDE.md에 「의존성 → component」 표(행이 하나라도)가 있나. 있으면 그 표가 이 대상의 감시 목록이다."""
+    return bool(dependency_rows_from_claude_md(text or ""))
+
+
+def pypi_dependencies_from_manifests(root, exclude=()):
+    """root의 requirements*.txt · pyproject.toml(git 추적 파일 − exclude)의 PyPI 의존성 이름 (HYO-278).
+    CLAUDE.md 표가 없는 대상(처음 쓰는 사람의 프로젝트)이 PyPI 릴리스 조회를 0건으로 받지 않게 하는 대체 경로다.
+    읽는 규칙은 관문의 pipeline/importance/signals.py와 같다 — 파싱을 두 벌 두지 않는다. 읽다 깨지면 그 대상은 빈 목록."""
+    from pipeline.importance import signals
+    try:
+        found = signals.read_python_manifests(root, exclude)
+    except (OSError, ValueError):       # tomllib 오류는 ValueError(TOMLDecodeError)
+        return []
+    return [e["name"] for e in found.values()]
+
+
 # project_urls에는 후원(github.com/sponsors/…)·문서 링크도 섞여 있다 (2026-10-02 실측: pydantic·uvicorn이 sponsors로 잡힘)
 _NOT_OWNER = {"sponsors", "orgs", "features", "apps", "marketplace"}
 _PREFERRED_KEYS = ("source", "source code", "repository", "code", "github", "homepage")
@@ -371,11 +396,18 @@ def releases(cfg, fetcher, claude_md_texts, report, since_ts, headers, target_ro
     for repo_name, text in (claude_md_texts or {}).items():
         for d in dependencies_from_claude_md(text, skipped):
             deps.append((repo_name, d, "pypi"))
+    table_repos = {r for r, text in (claude_md_texts or {}).items() if has_dependency_table(text)}
+    manifest_pypi = []     # CLAUDE.md 표가 없는 대상 — PyPI 의존성을 매니페스트에서 읽은 repo (표가 있으면 예전 그대로, HYO-278)
     for repo_name, root in (target_roots or {}).items():
         exclude = (target_excludes or {}).get(repo_name) or ()
         manifests[repo_name] = stack.manifest_files(root, exclude)[1]     # 어떻게 읽었나 (git/walk · 뺀 파일) — run.json에 남긴다
         for d in dependencies_from_package_json(root, exclude):
             deps.append((repo_name, d, "npm"))
+        if repo_name not in table_repos:
+            names = pypi_dependencies_from_manifests(root, exclude)
+            if names:
+                manifest_pypi.append(repo_name)
+            deps += [(repo_name, d, "pypi") for d in names]
     cache, items, unresolved = {}, [], []
     seen = set()
     for target, dep, eco in deps:
@@ -392,7 +424,8 @@ def releases(cfg, fetcher, claude_md_texts, report, since_ts, headers, target_ro
     for _, _, eco in deps:
         by_eco[eco] = by_eco.get(eco, 0) + 1
     report["dependencies"] = {"total": len(deps), "by_ecosystem": by_eco, "repos": len(seen),
-                              "unresolved": unresolved, "skipped_npm_rows": len(skipped), "manifests": manifests}
+                              "unresolved": unresolved, "skipped_npm_rows": len(skipped), "manifests": manifests,
+                              "pypi_from_manifests": manifest_pypi}
     return items
 
 

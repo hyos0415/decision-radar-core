@@ -342,15 +342,22 @@ class RadarService:
         """첫 시작이라 기본을 꺼 둔 칸이 있으면 알림 한 줄 (없으면 None) — 서버 시작 로그가 찍는다."""
         if self.mode != "real" or not self.real_defaults["first_start"]:
             return None
-        off = []
+        off, how = [], []
         if os.environ.get("RADAR_SCHEDULE") is None and not self.real_defaults["schedule"]:
             off.append("정기 실행")
+            how.append("RADAR_SCHEDULE=on")
         if os.environ.get("RADAR_SHADOW") is None and not self.real_defaults["shadow"]:
             off.append("API 그림자")
+            how.append("RADAR_SHADOW=on")
+        if os.environ.get("RADAR_SKILL_SHADOW") is None and not self.real_defaults["shadow"]:
+            off.append("스킬 그림자")
+            how.append("RADAR_SKILL_SHADOW=on")
         if not off:
             return None
-        return (f"첫 실사용 시작이라 {' · '.join(off)}은(는) 꺼 둔다 (사용량 보호). 켜려면 RADAR_SCHEDULE=on RADAR_SHADOW=on으로 다시 시작하거나 "
-                f"{os.path.join(self.data_dir, REAL_DEFAULTS_FILE)}의 값을 true로 고친다")
+        last = off[-1][-1]
+        obj = "을" if "가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 else "를"   # 받침이 있으면 을 (예: 정기 실행 + 을)
+        return (f"첫 실사용 시작이라 구독 사용량을 아끼려고 {', '.join(off)}{obj} 꺼 둔 채 연다. "
+                f"켜려면 {' '.join(how)}로 다시 시작하거나 {os.path.join(self.data_dir, REAL_DEFAULTS_FILE)}의 값을 true로 고친다")
 
     def _api_key(self):
         return bool(load_dotenv().get("ANTHROPIC_API_KEY"))

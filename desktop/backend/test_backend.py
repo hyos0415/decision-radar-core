@@ -2497,11 +2497,16 @@ def scenario_hyo271(tmp):
         check("첫 시작: API 그림자 · 스킬 그림자 · 정기 실행이 꺼짐", a.shadow is False and a.skill_shadow is False and a.schedule_default_on() is False)
         check("첫 시작: 선택을 파일에 남긴다", os.path.exists(state(fresh)) and json.load(open(state(fresh), encoding="utf-8"))["schedule"] is False)
         check("첫 시작: health에 그림자 꺼짐이 보인다", TestClient(server.create_app(a)).get("/health").json()["real"]["shadow"] is False)
-        check("첫 시작: 켜는 방법을 알리는 한 줄", "RADAR_SCHEDULE=on" in (a.real_defaults_notice() or "") and "RADAR_SHADOW=on" in a.real_defaults_notice())
+        n = a.real_defaults_notice() or ""
+        check("첫 시작: 켜는 방법을 알리는 한 줄", "RADAR_SCHEDULE=on" in n and "RADAR_SHADOW=on" in n and "RADAR_SKILL_SHADOW=on" in n)
+        check("첫 시작 알림(HYO-278): 문장이 자연스럽고 스킬 그림자까지 적는다", "은(는)" not in n and "정기 실행, API 그림자, 스킬 그림자를 꺼 둔 채 연다" in n, n)
+        with _Env(RADAR_SHADOW="on", RADAR_SKILL_SHADOW="on"):
+            n2 = a.real_defaults_notice() or ""
+            check("첫 시작 알림(HYO-278): 정기 실행만 남으면 받침에 맞는 조사(을)", "정기 실행을 꺼 둔 채 연다" in n2 and "RADAR_SHADOW" not in n2, n2)
         open(os.path.join(fresh, "runs.jsonl"), "w").close()  # 수동 실행으로 이력이 생겨도 — 한 번 정한 선택은 그대로
         b = RadarService(fresh, **kw)
         check("재시작: 이력이 생겨도 정한 선택 유지", b.shadow is False and b.schedule_default_on() is False and b.real_defaults_notice() is not None)
-        with _Env(RADAR_SCHEDULE="on", RADAR_SHADOW="on"):
+        with _Env(RADAR_SCHEDULE="on", RADAR_SHADOW="on", RADAR_SKILL_SHADOW="on"):
             c = RadarService(fresh, **kw)
             check("환경 변수가 이긴다: 켠다", c.shadow is True and c.schedule_default_on() is True and c.real_defaults_notice() is None)
         with _Env(RADAR_SCHEDULE="off", RADAR_SHADOW="off"):

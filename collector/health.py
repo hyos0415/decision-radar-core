@@ -34,6 +34,8 @@ from pathlib import Path
 
 import yaml
 
+from collector import envfile
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 FILE = "source-health.json"
@@ -320,24 +322,8 @@ def check_build(repo, week, items, pages, manifest, runs, vendors_cfg=None, know
 # ── 알림 (Linear) ──
 
 def env_value(key):
-    """os.environ → .env(이 체크아웃, worktree면 메인 체크아웃) 한 줄. 없으면 None. os.environ에 넣지 않는다."""
-    if os.environ.get(key):
-        return os.environ[key]
-    cands = [os.environ.get("RADAR_ENV_FILE"), REPO / ".env"]
-    try:
-        common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=REPO, capture_output=True, text=True, timeout=10).stdout.strip()
-        if common:
-            cands.append((REPO / common).resolve().parent / ".env")
-    except (OSError, subprocess.SubprocessError):
-        pass
-    for c in cands:
-        if c and Path(c).exists():
-            for l in Path(c).read_text(encoding="utf-8").splitlines():
-                if l.strip().startswith(key + "="):
-                    v = l.split("=", 1)[1].strip().strip('"').strip("'")
-                    if v:
-                        return v
-    return None
+    """os.environ → .env(이 체크아웃, worktree면 메인 체크아웃) 한 줄. 없으면 None. os.environ에 넣지 않는다 (구현은 collector/envfile.py)."""
+    return envfile.env_value(key)
 
 
 class Linear:

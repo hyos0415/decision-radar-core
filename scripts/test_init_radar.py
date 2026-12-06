@@ -74,6 +74,11 @@ def main():
             from pipeline import interest_profile
             prof, errs, _ = interest_profile.parse_profile(__import__("yaml").safe_load((adr / "radar-profile.yaml").read_text(encoding="utf-8")))
             check("프로필 예시가 프로필 검사를 통과한다", not errs and len(prof["interests"]) >= 2, errs)
+            ptxt = (adr / "radar-profile.yaml").read_text(encoding="utf-8")
+            check("프로필 예시는 일반적인 것이다 (HYO-278: 에이전트 런타임 · 검색 예시가 아니다)",
+                  not any(w in ptxt for w in ("LangGraph", "Agents SDK", "agent-runtime", "RAG", "임베딩", "retrieval")) and "FastAPI" in ptxt, ptxt[:200])
+            if sys.platform == "darwin":
+                check("macOS 안내: 예약 작업 둘(주간 · AWS)을 말한다", "작업 둘" in out and "AWS What's New" in out, out)
             from pipeline.importance import cli as imp
             found, missing, _ = imp.load_targets(adr / "radar-targets.json")
             check("주간 사슬 대상 로더가 읽는다", [(n, str(r)) for n, r, _ in found] == [("my-project", str(proj.resolve()))] and not missing, (found, missing))
