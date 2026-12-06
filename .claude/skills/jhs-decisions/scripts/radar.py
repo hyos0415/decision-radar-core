@@ -10,7 +10,7 @@
   radar.py list      <adr_dir> [--in-scope]
   radar.py validate  <adr_dir>
   radar.py match     <adr_dir> --technology T --repo R --component C [--use U] [--release V]
-  radar.py decide    <adr_dir> <results.json|-> [--now ISO] [--apply]
+  radar.py decide    <adr_dir> <results.json|-> [--now ISO] [--apply] [--only ADR:COND,...]
   radar.py apply     <adr_dir> <decision.json>
   radar.py next-id   <adr_dir>
   radar.py snapshot  fetch <url> | search <query> | grep <regex> | feed
@@ -369,10 +369,13 @@ def cmd_decide(a):
                            "evidence_urls": entry["evidence_urls"]})
 
     # 확인 범위 안인데 결과가 안 온 조건 — 조용히 빠지지 않게 undetermined로 채운다 (R1)
+    # --only: 이번 실행이 확인하기로 한 조건만 (지난 실행에서 모델 오류로 끝난 조건만 다시 판정 — HYO-281). 그 밖의 조건은 이번 실행의
+    # 확인 범위가 아니다 — 채우면 지난 실행의 확정 결과를 「not checked」로 덮는다. 범위 안에서 결과가 안 온 조건은 그대로 채운다
+    only = {tuple(x.split(":", 1)) for x in a.only.split(",") if ":" in x} if getattr(a, "only", None) is not None else None
     for aid, x in by_adr.items():
         fm = x["fm"] or {}
         for c in scoped_conditions(fm):
-            if (aid, c.get("id")) in seen:
+            if (aid, c.get("id")) in seen or (only is not None and (aid, c.get("id")) not in only):
                 continue
             human = c.get("check_type") == "human"
             prev = prior_map(fm).get(c.get("id"))
@@ -617,7 +620,8 @@ def main():
         s.add_argument(k, required=True)
     s.add_argument("--use"); s.add_argument("--release", help="detect 의존성 릴리스 후보의 버전 (R14 대응형 ADR과 같은 릴리스인지)"); s.set_defaults(f=cmd_match)
     s = sp.add_parser("decide"); s.add_argument("adr_dir"); s.add_argument("results", help="결과 JSON 경로 또는 - (stdin)"); s.add_argument("--now")
-    s.add_argument("--apply", action="store_true", help="updates를 바로 ADR에 쓴다 (decide+apply 원자화)"); s.set_defaults(f=cmd_decide)
+    s.add_argument("--apply", action="store_true", help="updates를 바로 ADR에 쓴다 (decide+apply 원자화)")
+    s.add_argument("--only", help="이번 실행의 확인 범위 ADR:조건,… — 결과 없는 조건 채우기(R1)를 이 안에서만 (HYO-281)"); s.set_defaults(f=cmd_decide)
     s = sp.add_parser("apply"); s.add_argument("adr_dir"); s.add_argument("decision"); s.set_defaults(f=cmd_apply)
     s = sp.add_parser("next-id"); s.add_argument("adr_dir"); s.set_defaults(f=cmd_next_id)
     s = sp.add_parser("snapshot"); s.add_argument("op", choices=["fetch", "search", "grep", "feed"]); s.add_argument("arg", nargs="?"); s.set_defaults(f=cmd_snapshot)

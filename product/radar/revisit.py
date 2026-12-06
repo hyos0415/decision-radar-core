@@ -24,9 +24,15 @@ from .tools import PAGE_BUDGET, revisit_tools
 REVISIT_MAX_TURNS = ops.REVISIT_MAX_TURNS + PAGE_BUDGET
 
 
-def revisit_flow(ctx, model):
-    """→ 흐름 하나 (`await flow(now)` → {report, p3})."""
+def revisit_flow(ctx, model, only=None, before_apply=None):
+    """→ 흐름 하나 (`await flow(now)` → {report, p3}).
+    only = 판정할 (ADR, 조건) 모음 — 지난 실행에서 모델 오류로 끝난 조건만 다시 판정할 때 (HYO-281). None이면 범위 안 조건 전부.
+      decide에도 같은 범위를 넘긴다 — 안 그러면 판정하지 않은 조건을 「not checked」로 채워 지난 확정 결과를 덮는다.
+    before_apply(decision, p3) = ADR에 쓰기 전에 부른다 (write-ahead, HYO-281) — 부르는 쪽이 알림을 먼저 남긴다. 그 뒤 앱이 멈춰도
+      ADR이 「충족을 알았다(last_determined: met)」로 바뀐 채 알림만 사라지는 일이 없다. False를 돌려주면 쓰지 않는다(로그인 오류로 끝난 실행).
+      없으면 예전처럼 결정 뒤 바로 쓴다(eval · 스파이크와 같은 결과)."""
     runner = as_runner(model)
+    pick = (lambda a, c: True) if only is None else (lambda a, c: (a["id"], c.get("id")) in only)
 
     async def judge_node(inp):
         adr, cond = inp["adr"], inp["cond"]
@@ -48,9 +54,9 @@ def revisit_flow(ctx, model):
         log = ctx.env[repofile.SERVED_ENV] = repofile.fresh_log(ctx.env)
         try:
             adrs = ops.radar(ctx, "list", ctx.adr_dir, "--in-scope")
-            rows = [ops.human_row(a, c) for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") == "human"]
+            rows = [ops.human_row(a, c) for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") == "human" and pick(a, c)]
             outs = await asyncio.gather(*(judge_node({"adr": a, "cond": c, "now": now})
-                                          for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") != "human"))
+                                          for a in adrs for c in a.get("revisit_when") or [] if c.get("check_type") != "human" and pick(a, c)))
             rows += [r for o in outs for r in o["rows"]]   # 사람 조건 줄 다음에 판정 줄 — 조건 순서대로 (decide가 받는 순서)
             p3 = [p for o in outs for p in o["p3"]]
             rows, held_repo = repofile.enforce(ctx.env, rows)
@@ -63,7 +69,13 @@ def revisit_flow(ctx, model):
             except OSError:
                 pass
         try:
-            d = ops.decide(ctx, rows, now)   # radar.py decide가 served 기록을 읽는다(INV-2) — 지우는 것은 그 뒤
+            # radar.py decide가 served 기록을 읽는다(INV-2) — 지우는 것은 그 뒤. 범위(only)는 실제로 판정 줄을 만든 조건 — 그 사이 ADR에서 빠진 조건은 없다
+            scope = None if only is None else [(r["adr"], r["condition_id"]) for r in rows]
+            if before_apply is None:
+                d = ops.decide(ctx, rows, now, only=scope)
+            else:
+                d = ops.decide(ctx, rows, now, apply=False, only=scope)
+                d["files_written"] = ops.apply(ctx, d) if before_apply(d, p3) is not False else []
         finally:
             if served:  # 이번 실행 것이라 다음 실행에 쓸모가 없다 — 남기면 임시 폴더에 쌓인다 (HYO-264)
                 try:
@@ -76,9 +88,9 @@ def revisit_flow(ctx, model):
     return flow
 
 
-async def revisit(ctx, model, now, model_name):
+async def revisit(ctx, model, now, model_name, only=None, before_apply=None):
     check_scope(ctx)
     runner = as_runner(model)
     log = runner.attach_log(ctx, "revisit", model_name)
-    s = await revisit_flow(ctx, runner)(now)
+    s = await revisit_flow(ctx, runner, only=only, before_apply=before_apply)(now)
     return s["report"], {"p3_errors": s.get("p3") or [], **log.totals()}

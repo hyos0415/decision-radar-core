@@ -11,8 +11,10 @@
 칸을 쓰지 않는 기록 (HYO-281) — 실행 기록의 `hold`:
   engine  실행 앞 엔진 검사에 막혔다(로그아웃 · API 키 로그인). 모델 0번 · 부작용 없음 → 칸을 쓰지 않고 5분마다 다시 본다. 로그인하면 그때 돈다
   missed  앱이 꺼져 있어 detect 입력이 낡았다(FEED_MAX_AGE_H). 입력마다 한 번 남겨 보이고, 새 주 입력이 오면 그 칸에 돈다
-  login   돌았는데 판정이 전부 로그인 오류로 끝났다(HYO-278). 쓴 기록은 되돌렸다 — LOGIN_RETRY_MAX번째부터는 칸을 쓴 것으로 본다
-`trigger: retry`(detect 초안 실패 후보만 다시 돈 것)도 칸을 쓰지 않는다 — 새 입력이 늦게 와도 그 칸에 돈다.
+  login   돌았는데 판정이 로그인 오류로 끝났다(HYO-278). revisit은 기록 칸을 쓰지 않았다 — LOGIN_RETRY_MAX번째부터는 칸을 쓴 것으로 본다
+다시 돌기 (HYO-281): 실행이 못 다룬 항목 — detect는 거르기 · 되살리기 · 초안이 모델 오류로 끝난 소식(`failed_urls`), revisit은 판정이
+모델 오류로 끝난 조건(`failed_conds`) — 을 RETRY_AFTER 뒤 그것만 다시 돈다(`trigger: retry`, 최대 RETRY_MAX번). 다시 돌기도 칸을 쓰지 않는다 —
+새 입력이 늦게 와도 그 칸에 돈다. 흐름마다 가장 최근 기록만 보므로 정기 · 손 실행이 끼면 사슬이 거기서 다시 시작한다.
 """
 
 import datetime as dt
@@ -22,7 +24,7 @@ SLOTS = {"revisit": (0, 9, 0), "detect": (1, 18, 0)}  # (요일 월=0, 시, 분)
 DAY = "월화수목금토일"
 CHECK_SECONDS = 300
 LOGIN_RETRY_MAX = 2  # 엔진 검사는 로그인됐다는데 판정이 로그인 오류로 끝나는 실행 — 같은 칸에서 이만큼 돌면 멈춘다 (5분마다 돌지 않게)
-RETRY_MAX = 2  # detect 초안 실패 후보를 다시 도는 횟수 (첫 실행 뒤)
+RETRY_MAX = 2  # 못 다룬 항목을 다시 도는 횟수 (첫 실행 뒤) — 매번 똑같이 실패하는 오류(입력이 너무 김 · 턴 상한)에 쓰는 사용량의 상한이기도 하다
 RETRY_AFTER = dt.timedelta(hours=3)  # 다시 돌기까지 — 5시간 사용량 창에 걸렸어도 두 번째(6시간 뒤)는 새 창이다
 
 
@@ -61,13 +63,13 @@ def due(flow, now, runs):
     return True
 
 
-def retry_due(now, runs):
-    """detect 초안 실패 후보를 다시 돌 차례면 그 기록, 아니면 None. 가장 최근 detect 기록(칸을 쓰지 않는 기록은 건너뛴다)만 본다 —
-    그 기록이 실패 후보(`failed_urls`)를 남겼고, 상한(`attempt`) 안이고, RETRY_AFTER가 지났으면. 다시 돈 기록이 다음 사슬이 된다."""
+def retry_due(now, runs, flow="detect"):
+    """그 흐름의 못 다룬 항목을 다시 돌 차례면 그 기록, 아니면 None. 가장 최근 기록(칸을 쓰지 않는 기록은 건너뛴다)만 본다 —
+    그 기록이 못 다룬 항목(`failed_urls` · `failed_conds`)을 남겼고, 상한(`attempt`) 안이고, RETRY_AFTER가 지났으면. 다시 돈 기록이 다음 사슬이 된다."""
     for r in runs:
-        if r.get("flow") != "detect" or r.get("hold"):
+        if r.get("flow") != flow or r.get("hold"):
             continue
-        if not r.get("ok") or not r.get("failed_urls") or (r.get("attempt") or 0) >= RETRY_MAX:
+        if not r.get("ok") or not (r.get("failed_urls") or r.get("failed_conds")) or (r.get("attempt") or 0) >= RETRY_MAX:
             return None
         at = run_at(r)
         return r if at is not None and now - at >= RETRY_AFTER else None
@@ -112,11 +114,12 @@ class Scheduler:
         for flow in SLOTS:
             if flow in flows and due(flow, now, self.svc.runs()):
                 self._ran(done, flow, self.svc.run(flow, trigger="schedule"))
-        retry = getattr(self.svc, "retry_drafts", None)
-        if retry and "detect" in flows:
-            rec = retry_due(now, self.svc.runs())
-            if rec:
-                self._ran(done, "detect:retry", retry(rec))
+        retry = getattr(self.svc, "retry_failed", None)
+        for flow in SLOTS:
+            if retry and flow in flows:
+                rec = retry_due(now, self.svc.runs(), flow)
+                if rec:
+                    self._ran(done, f"{flow}:retry", retry(rec))
         return done
 
     def _ran(self, done, name, res):

@@ -104,8 +104,10 @@ def detect_flow(ctx, model):
         try:
             r = await agent("detect-triage", TRIAGE_INSTRUCTIONS, Triage, triage_prompt(state["now"], state["stack"], feed))
         except Exception as e:  # 400·파싱 실패·recursion limit — 후보 없음으로 두고 오류로 센다 (R1: 추측으로 채우지 않는다)
+            # source_urls = 판정하지 못한 소식 전부 — 앱이 이 소식을 다시 돈다 (HYO-281). 「후보 0건」이 「새 소식 없음」으로 읽히지 않게
             return {"kept": [], "skipped": [], "dropped": [], "excluded": rejected,
-                    "p3": [{"kind": "model_error", "stage": "triage", "type": type(e).__name__, "message": str(e)[:300]}]}
+                    "p3": [{"kind": "model_error", "stage": "triage", "type": type(e).__name__, "message": str(e)[:300],
+                            "source_urls": [it["url"] for it in feed if it.get("url")]}]}
         t = r.structured
         cands = [c.model_dump() for c in t.candidates]
         excluded, p3 = [e.model_dump() for e in t.excluded], []
@@ -137,7 +139,8 @@ def detect_flow(ctx, model):
                 excluded, more = detect_ops.fold_duplicates(cands, excluded)
                 folded += more
             except Exception as e:  # 되돌리기에 실패하면 버린 채로 두되 오류로 센다 — 보고서의 security.excluded에 남는다
-                p3.append({"kind": "model_error", "stage": "rescue", "type": type(e).__name__, "message": str(e)[:300]})
+                # source_urls = 되살려야 했던 소식(보안 · 자리 후보 · 답 빠짐) — 앱이 이 소식만 다시 돈다 (HYO-281)
+                p3.append({"kind": "model_error", "stage": "rescue", "type": type(e).__name__, "message": str(e)[:300], "source_urls": urls})
         silent = detect_ops.unanswered(feed, cands, excluded)  # 다시 물어도 답이 없는 소식 — 버린 것으로 적되 사람이 보게 따로 센다
         excluded += [{"url": u, "reason": "거르기도 되돌리기도 답하지 않았다 — 판정 없음", "why": "other", "unanswered": True} for u in silent]
         renamed = detect_ops.fix_names(cands, detect_ops.gate_tech(ctx))  # technology는 관문이 붙인 이름으로 (실행마다 Electron / Node.js로 갈렸다)
@@ -214,9 +217,10 @@ def detect_flow(ctx, model):
 
     def report_node(state):
         failed = [p for p in state.get("p3") or [] if p.get("stage") == "draft"]
+        stage_failed = [p for p in state.get("p3") or [] if p.get("stage") in ("triage", "rescue")]
         rep = detect_ops.detect_report(ctx, state["now"], skipped=state.get("skipped") or [], dropped=state.get("dropped") or [],
                                        excluded=state.get("excluded") or [], written=state.get("written") or [], failed=failed,
-                                       security=state.get("security"), notes=state.get("triage_notes"))
+                                       security=state.get("security"), notes=state.get("triage_notes"), stage_failed=stage_failed)
         return {"report": rep}
 
     steps = {"load": load_node, "triage": triage_node, "draft": draft_all, "write": write_node, "repair": repair_node, "report": report_node}
