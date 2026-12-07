@@ -67,7 +67,9 @@
 
 네임스페이스 URI는 열리지 않아도 된다(private repo). 제안: `https://github.com/hyos0415/decision-radar/registry#`.
 
-### 5-2. 기술 클래스 계층 (미정)
+### 5-2. 기술 클래스 계층 — **가안으로 확정 (사용자 2026-12-07, HYO-285)**
+
+> 정한 것: 가(평평하게 — SKOS 시소러스 단계). 「일부」는 `skos:broader`가 아니라 `radar:partOf`로 따로 적는다(§5-4). R14는 같은 ID(별칭 포함) · 정규화 이름이 같을 때만 막고, broader · partOf로 이어진 것은 `related`로 알리기만 한다. 별칭은 등록부에만 두고 ADR `technology`는 고치지 않는다(ADR의 자유 문구는 hiddenLabel). 나(종류)는 §9 2번(`alarm.py`)에서 같은 ID에 클래스를 덧붙인다 — ID가 바뀌지 않아 미뤄도 손해가 없다. 다는 「같은 기술의 다른 판」을 따로 결정하는 일이 생기면 다시 본다. 첫 판의 범위는 ADR repo의 technology 값(53개 기술, 기술 이름이 아닌 0010 · 0030 제외)이다. `tiers.json`에만 있는 기술은 §9 4번 때 넣는다. 용어 정리: `docs/study-notes.md` 「지식 조직 체계(KOS)」.
 
 | 안 | 모양 | 다루는 고장 | 반론 |
 |---|---|---|---|
@@ -197,7 +199,7 @@ python registry/tests/test_registry.py
 | 2 | `pipeline/alarm.py` | `RUNTIME_TERMS` 10 · `CASED_ALIASES` 1 · `COMMON_WORDS` 1 | 등록부의 런타임 이름 · 별칭 · `casedLabel` | W44 「RCE in Node, Python」이 걸리고 W43 「… requests」는 안 걸린다 (지금 테스트 그대로) |
 | 3 | `collector/pool.yaml` `dependency_repos` · `security.runtimes[].dependency` | 관계가 설정값에 있다 | 등록부 `releaseRepo` · `runsInside` | 수집기 오프라인 테스트 · 얼린 W46 보안 항목의 `meta.dependency`가 같다 |
 | 4 | `tiers.json` 키 · 관문 `resolve_technologies` | PEP 503 이름 | 등록부 ID. 기계 값(등급 · 쓰임새)은 그대로 둔다. radar-snapshots의 `tiers.json` 키를 바꾸는 방법은 이 단계에서 따로 정한다 | 얼린 W46 관문 trace가 같다. Gemini 고장은 메인 세션이 먼저 고친다(11/11 넘김) |
-| 5 | ADR `technology` · 스킬 `radar.py` | 자유 문구 | 빌드 보고 → (뒤) 스킬 배포에 `registry.json` | `test_radar.py` 38/38 |
+| 5 | ADR `technology` · 스킬 `radar.py` | 자유 문구 | 빌드 보고 → (뒤) 스킬 배포에 `registry.json` — **변경 (2026-12-07, HYO-285)**: 2 · 3 · 4보다 먼저 했다. R14 중복 초안이 실제로 나왔다(0041 · 0075, 0006 · 0057). `radar.py match`가 `registry.json`을 읽고 `deploy_skill.py`가 같이 복사한다. ADR 값이 모두 등록됐는지는 `test_registry.py`가 ADR repo가 있을 때 본다 | `test_radar.py` 44/44 |
 
 옮기지 않는 것: `vendors.yaml` 주소 · `replaces` · `nodes@v1` · `nodes@v2` · 얼린 주.
 

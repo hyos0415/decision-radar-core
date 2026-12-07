@@ -35,8 +35,10 @@ def main():
     dst = os.path.join(target, ".claude", "skills", "jhs-decisions")
     shutil.rmtree(dst, ignore_errors=True)
     shutil.copytree(SKILL_SRC, dst, ignore=SKILL_EXCLUDE)
+    # 데이터 등록부 조회표 — radar.py match가 기술 별칭(R14)을 여기서 읽는다 (HYO-285). 없으면 정규화로만 비교한다
+    shutil.copy(os.path.join(ROOT, "registry", "registry.json"), os.path.join(dst, "registry.json"))
 
-    print(f"복사: {SKILL_SRC} -> {dst}")
+    print(f"복사: {SKILL_SRC} -> {dst} (+ registry/registry.json)")
     print(f"원본: jhs-decisions@{commit}" + (" (+ 커밋 안 된 스킬 변경 — 먼저 커밋할 것)" if dirty else ""))
 
 

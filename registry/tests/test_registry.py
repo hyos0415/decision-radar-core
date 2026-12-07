@@ -23,6 +23,7 @@ SRC = REPO / "registry"
 HEAD = """@prefix radar:   <https://github.com/hyos0415/decision-radar/registry#> .
 @prefix source:  <https://github.com/hyos0415/decision-radar/registry/source/> .
 @prefix channel: <https://github.com/hyos0415/decision-radar/registry/channel/> .
+@prefix tech:    <https://github.com/hyos0415/decision-radar/registry/tech/> .
 @prefix skos:    <http://www.w3.org/2004/02/skos/core#> .
 """
 
@@ -174,6 +175,64 @@ def test_two_preflabels_caught():
 def test_unknown_prefix_id_rejected():
     fails_with('<https://example.com/go> a radar:ItemSource ; skos:prefLabel "go" ; radar:collectedBy source:security .', "접두",
                shacl=False)   # SHACL은 IRI 모양을 보지 않는다 — 빌드(compact)가 막는다
+
+
+# ── 기술 (HYO-285, 설계 §5-2 가안) ──
+
+def test_technologies_shape():
+    reg = lookup.load()
+    # 이름이 아예 다른 같은 기술 — 정규화로는 못 묶던 것 (ADR 0006 ↔ 0057 · 0016 ↔ tiers anthropic)
+    assert reg.resolve("Technology", "OpenAI Agents SDK") == reg.resolve("Technology", "openai-agents") == "tech:openai-agents"
+    assert reg.resolve("Technology", "Anthropic Python SDK") == reg.resolve("Technology", "anthropic") == "tech:anthropic"
+    assert reg.resolve("Technology", "llama-server") == "tech:llama-cpp"
+    # ADR에 적힌 자유 문구는 hiddenLabel로 받는다 — ADR은 고치지 않는다
+    assert reg.resolve("Technology", "OpenAI SDK (Responses API)") == reg.resolve("Technology", "openai") == "tech:openai"
+    assert reg.resolve("Technology", "Harness² (google-research/harness2)") == "tech:harness2"
+    # 부분 · 한 종류는 다른 ID — R14는 막지 않는다
+    assert reg.objects["tech:amazon-bedrock-guardrails"]["partOf"] == ["tech:amazon-bedrock"]
+    assert reg.objects["tech:gemini-4-neon"]["broader"] == ["tech:gemini-4"]
+    assert reg.resolve("Technology", "Gemini 4 Neon") != reg.resolve("Technology", "Gemini 4 Carbon")
+    # 종류 안에서만 찾는다 — python은 항목 출처이면서 기술
+    assert reg.resolve("Technology", "python") == "tech:python" and reg.resolve("ItemSource", "python") == "source:python"
+    assert reg.resolve("Technology", "Decision Radar 제품 (LangGraph 에이전트 + Retrieval Arena + 웹 Inbox)") is None
+
+
+def test_tech_alias_collision_caught():
+    """두 기술이 같은 별칭을 가지면 조회가 하나를 못 고른다 — 같은 기술이면 한 개체로 합친다."""
+    fails_with('tech:openai-agents2 a radar:Technology ; skos:prefLabel "openai agents" .', "겹친다")
+
+
+def test_tech_broader_typo_caught():
+    fails_with('tech:gemini-4-argon a radar:Technology ; skos:prefLabel "Gemini 4 Argon" ; skos:broader tech:gemini-5 .', "등록된 기술")
+
+
+def test_tech_partof_typo_caught():
+    fails_with('tech:bedrock-agents a radar:Technology ; skos:prefLabel "Bedrock Agents" ; radar:partOf tech:amazon-bedrok .',
+               "등록된 기술")
+
+
+def test_tech_cycle_caught():
+    fails_with("tech:amazon-bedrock radar:partOf tech:amazon-bedrock-guardrails .", "자기 자신")
+
+
+def test_adr_technologies_registered():
+    """ADR repo의 technology 값이 모두 등록부에서 찾아진다 — 기술 이름이 아닌 두 값만 뺀다 (technologies.ttl 머리 주석).
+    ADR repo가 있을 때만 (env RADAR_ADR_DIR 또는 레포 옆 adr — CI에는 없어서 건너뛴다)."""
+    import re
+    adr = Path(os.environ.get("RADAR_ADR_DIR") or REPO.parent / "adr")
+    files = sorted((adr / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md"))
+    if not files:
+        print("  (ADR repo 없음 — 건너뜀)")
+        return
+    not_tech = {"0010", "0030"}
+    reg = lookup.load()
+    missing = {}
+    for f in files:
+        m = re.search(r"^technology:\s*(.+?)\s*$", f.read_text(encoding="utf-8"), re.M)
+        if m and f.name[:4] not in not_tech and reg.resolve("Technology", m.group(1).strip("\"'")) is None:
+            missing[f.name[:4]] = m.group(1)
+    assert not missing, f"technologies.ttl에 없는 ADR 기술 — 별칭이나 새 개체로 넣는다: {missing}"
+    print(f"  (ADR {len(files)}건 — 기술 이름 아닌 {len(not_tech)}건 빼고 전부 등록됨)")
 
 
 # ── 확장성 — 새 출처는 Turtle 한 줄 ──

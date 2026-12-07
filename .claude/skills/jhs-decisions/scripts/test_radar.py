@@ -326,6 +326,63 @@ def _(t):
         assert radar.norm_tech(s) == lookup.normalize(s), (s, radar.norm_tech(s), lookup.normalize(s))
 
 
+@case("match: 등록부 별칭이면 같은 기술로 막고, broader · partOf(위 · 아래 · 형제)는 막지 않고 related로 (HYO-285)")
+def _(t):
+    a = os.path.join(t, "adr")
+    with open(os.path.join(a, "0099-gemini-neon.md"), "w", encoding="utf-8") as fh:
+        fh.write("---\nstatus: hold\ntechnology: Gemini 4 Neon\nuse: 관문 분류\naffected:\n"
+                 "  - {repo: medical-mate, component: pii-guard}\n---\n# Gemini 4 Neon\n")
+    reg = {"names": {"Technology": {"bedrock-guardrails": "tech:g", "amazon-bedrock-guardrails": "tech:g", "bedrockguardrails": "tech:g",
+                                    "amazon-bedrock": "tech:b", "gemini-4": "tech:gem", "gemini-4-neon": "tech:n", "gemini-4-carbon": "tech:c"},
+                     "ItemSource": {"gemini-4-carbon": "source:x"}},
+           "objects": {"tech:g": {"types": ["Technology"], "partOf": ["tech:b"]}, "tech:b": {"types": ["Technology"]},
+                       "tech:gem": {"types": ["Technology"]}, "tech:n": {"types": ["Technology"], "broader": ["tech:gem"]},
+                       "tech:c": {"types": ["Technology"], "broader": ["tech:gem"]}, "source:x": {"types": ["ItemSource"]}}}
+    rp = os.path.join(t, "registry.json")
+    json.dump(reg, open(rp, "w", encoding="utf-8"))
+    on, off = {"RADAR_REGISTRY": rp}, {"RADAR_REGISTRY": ""}
+    q = ("--repo", "medical-mate", "--component", "pii-guard")
+    # B: 정규화로 안 묶이는 이름도 별칭이면 같은 기술 → 막는다. 등록부를 끄면 HYO-284 규칙(A)만 남는다
+    assert run("match", a, "--technology", "BedrockGuardrails", *q, env=on)["overlap"] == ["0003"]
+    assert run("match", a, "--technology", "BedrockGuardrails", *q, env=off)["overlap"] == []
+    assert run("match", a, "--technology", "Amazon Bedrock Guardrails", *q, env=on)["overlap"] == ["0003"]
+    # 부분의 위(Amazon Bedrock ⊃ Guardrails) — 막지 않는다. related에 related_technology로
+    m = run("match", a, "--technology", "Amazon Bedrock", *q, env=on)
+    rel = {r["id"]: r for r in m["related"]}
+    assert m["overlap"] == [] and rel["0003"].get("related_technology") is True and rel["0003"]["same_technology"] is False, m
+    assert rel["0002"].get("related_technology") is True and rel["0002"]["same_component"] is False, m   # component가 달라도 알린다
+    # 형제(Gemini 4 Neon ↔ Carbon, 같은 component) — 다른 결정이라 막지 않는다
+    m = run("match", a, "--technology", "Gemini 4 Carbon", *q, env=on)
+    rel = {r["id"]: r for r in m["related"]}
+    assert m["overlap"] == [] and rel["0099"].get("related_technology") is True and rel["0099"]["same_component"] is True, m
+    assert run("match", a, "--technology", "gemini 4 neon", *q, env=on)["overlap"] == ["0099"]
+    # 종류 안에서만 — 항목 출처 이름은 기술 조회에 쓰지 않는다. 등록부에 없는 이름은 예전대로 (JHS-011)
+    m = run("match", a, "--technology", "vllm", "--repo", "finance-verifier", "--component", "serving-layer", env=on)
+    assert m["overlap"] == [] and m["related"] == [], m
+    m = run("match", a, "--technology", "LEANN", "--repo", "medical-mate", "--component", "retrieval", env=on)
+    assert m["overlap"] == ["0004"] and all("related_technology" not in r for r in m["related"]), m
+    # 등록부가 깨져도 멈추지 않고 정규화로만 (stderr에 알림)
+    open(rp, "w", encoding="utf-8").write("{")
+    assert run("match", a, "--technology", "BedrockGuardrails", *q, env=on)["overlap"] == []
+    assert run("match", a, "--technology", "Bedrock Guardrails", *q, env=on)["overlap"] == ["0003"]
+    # 이 레포의 실제 등록부 (registry/registry.json) — HYO-285의 계기: ADR 0006 OpenAI Agents SDK ↔ 0057 openai-agents
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("radar_mod285", JHS)
+    radar = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(radar)
+    saved = os.environ.pop("RADAR_REGISTRY", None)
+    try:
+        assert radar.registry_path() and radar.registry_path().endswith(os.path.join("registry", "registry.json")), radar.registry_path()
+        assert radar.tech_relation("OpenAI Agents SDK", "openai-agents") == "same"
+        assert radar.tech_relation("OpenAI SDK (Responses API)", "openai") == "same"
+        assert radar.tech_relation("Gemini 4 Neon", "Gemini 4 Carbon") == "related"
+        assert radar.tech_relation("Amazon Bedrock Guardrails", "amazon bedrock") == "related"
+        assert radar.tech_relation("bge-m3 Q8_0 GGUF", "bge-reranker-v2-m3-ko") is None
+    finally:
+        if saved is not None:
+            os.environ["RADAR_REGISTRY"] = saved
+
+
 RESPONSE_ADR = """---
 status: adopted
 technology: vLLM

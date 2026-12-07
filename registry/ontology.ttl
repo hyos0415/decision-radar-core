@@ -63,6 +63,20 @@ radar:channelPrefix a owl:DatatypeProperty ;
     rdfs:label "통로 접두"@ko ;
     rdfs:comment "뒤에 값이 붙는 통로의 앞부분 (예: r/ · vendor:). 없으면 통로 이름 그대로 맞춘다."@ko .
 
+# ── 기술 (HYO-285, 설계 §5-2 가안 — 평평하게) ──
+# 종류(Runtime · Package …)는 아직 나누지 않는다. alarm.py RUNTIME_TERMS를 옮길 때(§9 2번) 같은 ID에 클래스만 덧붙인다.
+
+radar:Technology a owl:Class ;
+    rdfs:subClassOf skos:Concept ;
+    rdfs:label "기술"@ko ;
+    rdfs:comment "결정 기록(ADR)의 technology · 스택 기술. 같은 기술의 다른 이름(제품 이름 · 패키지 이름 · 표기)은 altLabel, ADR에 적힌 자유 문구는 hiddenLabel로 받는다. 「한 종류」는 skos:broader, 「일부」는 partOf."@ko .
+
+radar:partOf a owl:ObjectProperty ;
+    rdfs:domain radar:Technology ;
+    rdfs:range radar:Technology ;
+    rdfs:label "~의 일부"@ko ;
+    rdfs:comment "부분 관계 (시소러스 BTP). 예: Amazon Bedrock Guardrails → Amazon Bedrock. skos:broader는 「한 종류」(BTG)에만 쓴다 — SKOS broader는 둘을 가리지 않는다 (설계 §5-4)."@ko .
+
 # ── 쓰는 SKOS 공리 (rdflib은 SKOS 어휘의 공리를 갖고 있지 않다) ──
 skos:Concept a owl:Class .
 skos:prefLabel a owl:AnnotationProperty ; rdfs:subPropertyOf rdfs:label .

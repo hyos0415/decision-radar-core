@@ -32,6 +32,79 @@
    "python": "source:python",
    "reddit": "source:reddit",
    "vendor": "source:vendor"
+  },
+  "Technology": {
+   "aion-1-0-instruct-2-3b": "tech:aion-1-0-instruct-2-3b",
+   "amazon-bedrock": "tech:amazon-bedrock",
+   "amazon-bedrock-guardrails": "tech:amazon-bedrock-guardrails",
+   "anthropic": "tech:anthropic",
+   "anthropic-python-sdk": "tech:anthropic",
+   "anthropic-sdk-python": "tech:anthropic",
+   "baai/bge-m3": "tech:bge-m3",
+   "bedrock-guardrails": "tech:amazon-bedrock-guardrails",
+   "bge-m3": "tech:bge-m3",
+   "bge-m3-q8-0-gguf": "tech:bge-m3",
+   "bge-reranker-v2-m3-ko": "tech:bge-reranker-v2-m3-ko",
+   "blink-multilingual-64m": "tech:blink-multilingual-64m",
+   "claude-code": "tech:claude-code",
+   "cpython": "tech:python",
+   "electron": "tech:electron",
+   "embeddinggemma-2": "tech:embeddinggemma-2",
+   "embeddingnandi": "tech:embeddingnandi",
+   "embeddingnandi-150m": "tech:embeddingnandi-150m",
+   "embeddingnandi-450m": "tech:embeddingnandi-450m",
+   "fastapi": "tech:fastapi",
+   "gemini-4": "tech:gemini-4",
+   "gemini-4-carbon": "tech:gemini-4-carbon",
+   "gemini-4-hydrogen": "tech:gemini-4-hydrogen",
+   "gemini-4-neon": "tech:gemini-4-neon",
+   "ggml-org/llama-cpp": "tech:llama-cpp",
+   "gliner2-privacy-filter-pii-multi": "tech:gliner2-privacy-filter-pii-multi",
+   "google-research/harness2": "tech:harness2",
+   "gpt-6-luna": "tech:gpt-6-luna",
+   "graphify": "tech:graphify",
+   "harness2": "tech:harness2",
+   "harness²": "tech:harness2",
+   "harness²-(google-research/harness2)": "tech:harness2",
+   "hs-decide-1-flash": "tech:hs-decide-1-flash",
+   "inkling-2-mini": "tech:inkling-2-mini",
+   "issue-rag": "tech:issue-rag",
+   "jev": "tech:typesafe-jev",
+   "kb-arena": "tech:kb-arena",
+   "kure-v2": "tech:kure-v2",
+   "langchain": "tech:langchain",
+   "langchain-core": "tech:langchain-core",
+   "langfuse": "tech:langfuse",
+   "langgraph": "tech:langgraph",
+   "lb-reranker-0-5b-v1-0": "tech:lb-reranker-0-5b-v1-0",
+   "leann": "tech:leann",
+   "lfm2-5-colbert-350m": "tech:lfm2-5-colbert-350m",
+   "lfm3-1-7b": "tech:lfm3-1-7b",
+   "llama-cpp": "tech:llama-cpp",
+   "llama-server": "tech:llama-cpp",
+   "mistral-multimodal-embed-1b": "tech:mistral-multimodal-embed-1b",
+   "mxbai-rerank-large-v2": "tech:mxbai-rerank-large-v2",
+   "nariq": "tech:nariq",
+   "openai": "tech:openai",
+   "openai-agents": "tech:openai-agents",
+   "openai-agents-sdk": "tech:openai-agents",
+   "openai-evals": "tech:openai-evals",
+   "openai-healthcare": "tech:openai-healthcare",
+   "openai-python": "tech:openai",
+   "openai-python-sdk": "tech:openai",
+   "openai-sdk": "tech:openai",
+   "openai-sdk-(responses-api)": "tech:openai",
+   "openai/evals": "tech:openai-evals",
+   "pplx-decider": "tech:pplx-decider",
+   "pplx-decider-flash-v1-3": "tech:pplx-decider-flash-v1-3",
+   "pplx-decider-v1-3": "tech:pplx-decider-v1-3",
+   "python": "tech:python",
+   "research-sources": "tech:research-sources",
+   "typesafe-jev": "tech:typesafe-jev",
+   "uv": "tech:uv",
+   "uvicorn": "tech:uvicorn",
+   "vllm": "tech:vllm",
+   "xerj": "tech:xerj"
   }
  },
  "normalize": "strip; lower; [-_.\\s]+ -> -",
@@ -234,12 +307,400 @@
     "CollectionUnit",
     "ItemSource"
    ]
+  },
+  "tech:aion-1-0-instruct-2-3b": {
+   "label": "Aion-1.0-Instruct-2.3B",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:amazon-bedrock": {
+   "label": "Amazon Bedrock",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:amazon-bedrock-guardrails": {
+   "altLabels": [
+    "Bedrock Guardrails"
+   ],
+   "label": "Amazon Bedrock Guardrails",
+   "partOf": [
+    "tech:amazon-bedrock"
+   ],
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:anthropic": {
+   "altLabels": [
+    "anthropic",
+    "anthropic-sdk-python"
+   ],
+   "label": "Anthropic Python SDK",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:bge-m3": {
+   "altLabels": [
+    "BAAI/bge-m3",
+    "bge-m3 Q8_0 GGUF"
+   ],
+   "label": "bge-m3",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:bge-reranker-v2-m3-ko": {
+   "label": "bge-reranker-v2-m3-ko",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:blink-multilingual-64m": {
+   "label": "blink-multilingual-64M",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:claude-code": {
+   "label": "Claude Code",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:electron": {
+   "label": "Electron",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:embeddinggemma-2": {
+   "label": "EmbeddingGemma 2",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:embeddingnandi": {
+   "label": "EmbeddingNandi",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:embeddingnandi-150m": {
+   "broader": [
+    "tech:embeddingnandi"
+   ],
+   "label": "EmbeddingNandi-150M",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:embeddingnandi-450m": {
+   "broader": [
+    "tech:embeddingnandi"
+   ],
+   "label": "EmbeddingNandi-450M",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:fastapi": {
+   "label": "FastAPI",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gemini-4": {
+   "label": "Gemini 4",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gemini-4-carbon": {
+   "broader": [
+    "tech:gemini-4"
+   ],
+   "label": "Gemini 4 Carbon",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gemini-4-hydrogen": {
+   "broader": [
+    "tech:gemini-4"
+   ],
+   "label": "Gemini 4 Hydrogen",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gemini-4-neon": {
+   "broader": [
+    "tech:gemini-4"
+   ],
+   "label": "Gemini 4 Neon",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gliner2-privacy-filter-pii-multi": {
+   "label": "gliner2-privacy-filter-PII-multi",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:gpt-6-luna": {
+   "label": "GPT-6 Luna",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:graphify": {
+   "label": "Graphify",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:harness2": {
+   "altLabels": [
+    "google-research/harness2",
+    "harness2"
+   ],
+   "hiddenLabels": [
+    "Harness² (google-research/harness2)"
+   ],
+   "label": "Harness²",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:hs-decide-1-flash": {
+   "label": "hs-decide-1-flash",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:inkling-2-mini": {
+   "label": "Inkling-2-Mini",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:issue-rag": {
+   "label": "issue-rag",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:kb-arena": {
+   "label": "kb-arena",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:kure-v2": {
+   "label": "KURE-v2",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:langchain": {
+   "label": "LangChain",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:langchain-core": {
+   "label": "langchain-core",
+   "partOf": [
+    "tech:langchain"
+   ],
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:langfuse": {
+   "label": "Langfuse",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:langgraph": {
+   "label": "LangGraph",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:lb-reranker-0-5b-v1-0": {
+   "label": "lb-reranker-0.5B-v1.0",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:leann": {
+   "label": "LEANN",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:lfm2-5-colbert-350m": {
+   "label": "LFM2.5-ColBERT-350M",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:lfm3-1-7b": {
+   "label": "LFM3-1.7B",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:llama-cpp": {
+   "altLabels": [
+    "ggml-org/llama.cpp",
+    "llama-server"
+   ],
+   "label": "llama.cpp",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:mistral-multimodal-embed-1b": {
+   "label": "Mistral-Multimodal-Embed-1B",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:mxbai-rerank-large-v2": {
+   "label": "mxbai-rerank-large-v2",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:nariq": {
+   "label": "NariQ",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:openai": {
+   "altLabels": [
+    "OpenAI SDK",
+    "openai",
+    "openai-python"
+   ],
+   "hiddenLabels": [
+    "OpenAI SDK (Responses API)"
+   ],
+   "label": "OpenAI Python SDK",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:openai-agents": {
+   "altLabels": [
+    "openai-agents"
+   ],
+   "label": "OpenAI Agents SDK",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:openai-evals": {
+   "altLabels": [
+    "openai/evals"
+   ],
+   "label": "OpenAI Evals",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:openai-healthcare": {
+   "label": "OpenAI Healthcare",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:pplx-decider": {
+   "label": "pplx-decider",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:pplx-decider-flash-v1-3": {
+   "broader": [
+    "tech:pplx-decider"
+   ],
+   "label": "pplx-decider-flash-v1.3",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:pplx-decider-v1-3": {
+   "broader": [
+    "tech:pplx-decider"
+   ],
+   "label": "pplx-decider-v1.3",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:python": {
+   "altLabels": [
+    "CPython"
+   ],
+   "label": "Python",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:research-sources": {
+   "label": "research-sources",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:typesafe-jev": {
+   "altLabels": [
+    "Jev"
+   ],
+   "label": "TypeSafe Jev",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:uv": {
+   "label": "uv",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:uvicorn": {
+   "label": "uvicorn",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:vllm": {
+   "label": "vLLM",
+   "types": [
+    "Technology"
+   ]
+  },
+  "tech:xerj": {
+   "label": "xerj",
+   "types": [
+    "Technology"
+   ]
   }
  },
  "sources_sha256": {
-  "ontology.ttl": "b87d5d596c41f650b76d4a8a3660458914dd6721d9f88111175be546b9524982",
-  "shapes.ttl": "032e3094924a9c44314f5c16fdbf16ae16f6dfd1df3f7dfcd278edbab62b941a",
-  "sources.ttl": "046f98013dbe474efa6472f58cd170407e39b33f09f6672fcb3b7830104a85ca"
+  "ontology.ttl": "c180206a5045075cb34bc03bc7d78b8c472f7002d1fab4ab20f70a69aad5cb76",
+  "shapes.ttl": "0fd79e1d3b21928dee0b3d6a762cf8b6e0085a43fc464b80a9b9ca9cd273aaba",
+  "sources.ttl": "046f98013dbe474efa6472f58cd170407e39b33f09f6672fcb3b7830104a85ca",
+  "technologies.ttl": "9a350512d64df4dcf1e3714c3454d718f409fe3f05f44808296001a75d3f1428"
  },
  "version": 1
 }

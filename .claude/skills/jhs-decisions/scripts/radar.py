@@ -252,8 +252,71 @@ def norm_tech(s):
     """기술 이름 → 비교 키 (R14 · R7, HYO-284). 데이터 등록부와 같은 규칙: 앞뒤 공백을 떼고 [-_.\\s]+ → "-", 소문자
     (registry/lookup.normalize, docs/design/data-registry.md §5-5 — 이 스크립트는 ADR repo로 따로 배포돼 registry를 import하지 못해
     옮겨 둔다. test_radar가 두 규칙을 대조한다). 실측 12/07: `EmbeddingGemma 2`와 기존 ADR의 `embeddinggemma-2`를 다른 기술로 봐
-    같은 결정의 초안이 또 나왔다. 이름 자체가 다른 같은 기술(제품 이름 ↔ 패키지 이름)은 규칙이 아니라 등록부의 별칭 몫이다."""
+    같은 결정의 초안이 또 나왔다. 이름 자체가 다른 같은 기술(제품 이름 ↔ 패키지 이름)은 규칙이 아니라 등록부의 별칭 몫이다(tech_relation)."""
     return _TECH_SEP.sub("-", (s or "").strip()).lower()
+
+
+_REGISTRY = {}
+
+
+def registry_path():
+    """데이터 등록부 조회표 registry.json 위치 (HYO-285). env RADAR_REGISTRY(빈 값 = 쓰지 않음) → 스킬 폴더
+    (scripts/deploy_skill.py가 ADR repo에 같이 복사한다) → 이 레포 registry/. 없으면 None — 정규화로만 비교한다."""
+    env = os.environ.get("RADAR_REGISTRY")
+    if env is not None:
+        return env or None
+    skill = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for p in (os.path.join(skill, "registry.json"), os.path.join(skill, "..", "..", "..", "registry", "registry.json")):
+        if os.path.exists(p):
+            return os.path.normpath(p)
+    return None
+
+
+def load_registry():
+    """registry.json → (정규화 이름 → 기술 ID, 기술 ID → broader · partOf ID들). registry/lookup.py를 import하지 않는 것은
+    이 스크립트가 ADR repo로 따로 배포되기 때문이다 — JSON만 읽는다. 못 읽으면 알리고 빈 등록부."""
+    p = registry_path()
+    if p not in _REGISTRY:
+        names, up = {}, {}
+        if p:
+            try:
+                with open(p, encoding="utf-8") as fh:
+                    doc = json.load(fh)
+                names = (doc.get("names") or {}).get("Technology") or {}
+                up = {oid: (o.get("broader") or []) + (o.get("partOf") or [])
+                      for oid, o in (doc.get("objects") or {}).items() if "Technology" in (o.get("types") or [])}
+            except (OSError, ValueError) as e:
+                sys.stderr.write(f"jhs: 등록부를 못 읽었다 ({p}: {e}) — 기술 이름을 정규화로만 비교한다\n")
+        _REGISTRY[p] = (names, up)
+    return _REGISTRY[p]
+
+
+def _lineage(oid, up):
+    """기술 ID와 그 위(broader · partOf를 따라 끝까지)."""
+    seen, todo = set(), [oid]
+    while todo:
+        x = todo.pop()
+        if x not in seen:
+            seen.add(x)
+            todo += up.get(x) or []
+    return seen
+
+
+def tech_relation(a, b):
+    """두 기술 이름 → "same" · "related" · None (R14 · R7, HYO-285 — 설계 docs/design/data-registry.md §5-2 가안).
+
+    same     등록부에서 같은 기술 ID(prefLabel · altLabel · hiddenLabel)거나, 등록부에 없으면 정규화 이름이 같다 → R14가 막는다
+    related  등록부에서 broader(한 종류) · partOf(일부)로 이어진다 — 위 · 아래 · 형제(Gemini 4 Neon ↔ Carbon).
+             다른 결정일 수 있어 막지 않고 related로 알린다 (사용자 12/07)
+    """
+    names, up = load_registry()
+    na, nb = norm_tech(a), norm_tech(b)
+    ia, ib = names.get(na), names.get(nb)
+    if (ia or "=" + na) == (ib or "=" + nb):
+        return "same"
+    if ia and ib and _lineage(ia, up) & _lineage(ib, up):
+        return "related"
+    return None
 
 
 def cmd_match(a):
@@ -264,6 +327,8 @@ def cmd_match(a):
               단, 의존성 릴리스 대응형 ADR(use 「의존성 릴리스 <버전> 대응」)은 --release가 그 버전과 같을 때만 overlap.
               다른 릴리스·릴리스 아닌 소식이면 responses로 돌려준다 → 새 초안, 본문에 「이전 대응」 (R14 변경 2026-10-23, HYO-136)
     related = technology 같거나 component 같음 → 신규 초안 본문에 적을 ID
+              등록부에서 broader · partOf로 이어진 기술(위 · 아래 · 형제)도 related_technology: true로 넣는다 — 막지는 않는다
+    「technology 같음」 = tech_relation이 same — 등록부 별칭으로 같은 ID이거나, 등록부에 없으면 정규화 이름이 같다 (HYO-285)
     use 일치는 정규화한 문자열 비교다. 의미가 같은데 표현이 다르면 모델이 기존 ADR의
     use 문구를 그대로 가져와 다시 호출해야 한다 — 그 판단은 여기서 하지 않는다.
     """
@@ -271,7 +336,8 @@ def cmd_match(a):
     release = norm_release(a.release)
     for x in load_all(a.adr_dir):
         fm = x["fm"] or {}
-        same_tech = norm_tech(fm.get("technology")) == norm_tech(a.technology)
+        rel_tech = tech_relation(fm.get("technology"), a.technology)
+        same_tech = rel_tech == "same"
         comps = {(norm(e.get("repo")), norm(e.get("component"))) for e in fm.get("affected") or []}
         same_comp = (norm(a.repo), norm(a.component)) in comps
         if same_tech and same_comp:
@@ -282,9 +348,10 @@ def cmd_match(a):
                 overlap.append(x["id"])
             if a.use is not None and norm(fm.get("use")) == norm(a.use):
                 exact.append(x["id"])
-        if same_tech or same_comp:
+        if same_tech or same_comp or rel_tech == "related":
             related.append({"id": x["id"], "status": fm.get("status"), "technology": fm.get("technology"),
-                            "use": fm.get("use"), "same_technology": same_tech, "same_component": same_comp})
+                            "use": fm.get("use"), "same_technology": same_tech, "same_component": same_comp,
+                            **({"related_technology": True} if rel_tech == "related" else {})})
     out({"exact": exact, "overlap": overlap, "responses": responses, "related": related})
 
 
