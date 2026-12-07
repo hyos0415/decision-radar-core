@@ -471,7 +471,7 @@ def check_unused(c, excluded):
     return out
 
 
-def detect_report(c, now, *, skipped, dropped, excluded, written, failed, security=None, notes=None, stage_failed=None):
+def detect_report(c, now, *, skipped, dropped, excluded, written, failed, security=None, notes=None, stage_failed=None, classify_skipped=None):
     """run_report (references/schema.md). pr.needed는 이번 실행에서 초안을 쓴 것이 1개 이상일 때 (detect).
 
     report의 candidates는 **초안을 쓴 후보**다 — 거른 뒤 남아 초안이 된 것. skipped_existing·dropped·excluded는 따로 둔다.
@@ -507,7 +507,15 @@ def detect_report(c, now, *, skipped, dropped, excluded, written, failed, securi
         # slot_affected: 자리 설정의 component로 고친 후보 (HYO-219) · r16: affected를 CLAUDE.md 매핑대로 고친 후보 (before → after, HYO-246) ·
         # missing_targets: 폴더가 없어 못 읽은 대상 repo
         **({"triage": notes} if notes and any(notes.values()) else {}),
+        # 초안이 있는데 분류 파일이 없어 기술 분류 제안을 건너뜀 (HYO-288) — 오류로 세지 않고 실행 요약에 한 줄
+        **({"classify_skipped": classify_skipped} if classify_skipped else {}),
     }
+
+
+def classify_skipped_line(rep):
+    """실행 요약 한 줄 (앱 · run_detect.py) — 건너뛰지 않았으면 None."""
+    s = (rep or {}).get("classify_skipped")
+    return f"기술 분류 제안 건너뜀 — 분류 파일이 없다 ({s.get('path')}). 초안은 그대로 썼다" if s else None
 
 
 

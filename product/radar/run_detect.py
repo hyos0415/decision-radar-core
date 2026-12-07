@@ -121,6 +121,7 @@ def main(argv=None):
                         "billing": "subscription" if a.model == "claude-cli" else ("stub" if a.model == "stub" else "api"),
                         "cost_usd_equiv": round(sum(e.get("cost_usd_equiv") or 0 for e in ctx.events if e.get("type") == "llm_call"), 5)},
               "net_attempts": ng.attempts})
+    s["summary"] += [x for x in [detect_ops.classify_skipped_line(rep)] if x]  # 사본에 분류 파일이 없으면 (HYO-288)
     if s["p3_errors"]:
         s["summary"].append(f"오류 {len(s['p3_errors'])}건: " + "; ".join(e.get("kind", "?") for e in s["p3_errors"]))
     for name, obj in (("report.json", rep), ("summary.json", s)):

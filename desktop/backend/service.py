@@ -2503,6 +2503,7 @@ class RadarService:
         if drafts:
             bad = sum(1 for d in drafts if d["validate_errors"])
             summary.append(f"초안 {len(drafts)}건 작성 (proposed)" + (f" — validate 실패 {bad}건" if bad else ""))
+            summary += [x for x in [detect_ops.classify_skipped_line(rep)] if x]  # 분류 파일이 없어 기술 분류 제안을 건너뜀 (HYO-288)
         else:
             summary.append("새 초안 없음")
         return {"summary": summary, "drafts": drafts, "excluded": excluded, "verdicts": _detect_verdicts(rep)}
