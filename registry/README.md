@@ -2,17 +2,18 @@
 
 같은 대상(기술 · 출처 · component · 결정)을 파일마다 다른 이름으로 적지 않도록, **정체성 · 이름 · 사람이 정한 관계**를 한 곳에 둔다. 설계와 이유는 `docs/design/data-registry.md`에 있다.
 
-지금 들어 있는 것은 **출처**(수집 단위 6 · 항목 출처 8 · 통로 12)와 **기술** 53개(ADR repo의 technology 값, HYO-285)다. component · 결정은 설계 §9 순서대로 붙인다.
+지금 들어 있는 것은 **출처**(수집 단위 6 · 항목 출처 8 · 통로 12)뿐이다. component · 결정은 설계 §9 순서대로 붙인다.
 
-## 새 기술을 붙일 때
+## 기술 분류는 ADR repo에 있다 (HYO-285)
 
-ADR을 받아들였는데 그 `technology`가 등록부에 없으면 (`test_registry.py`의 `test_adr_technologies_registered`가 알린다):
+ADR의 technology를 묶는 **기술 분류 데이터는 ADR repo 루트 `radar-technologies.yaml`** (YAML-LD · SKOS)에 있다 — 내 결정에 대한 데이터라서다(설계 §5-2). 여기에는 그 스키마(`ontology.ttl`의 `Technology` · `partOf` · `Slot` · `fillsSlot`, `shapes.ttl`의 `TechnologyShape`)와 검사(`technologies.py`)만 있다.
 
-- 이미 있는 기술의 다른 이름이면 그 개체에 한 줄: `skos:altLabel "openai-agents"`. ADR에 적힌 자유 문구(괄호 설명 등)는 `skos:hiddenLabel`
-- 새 기술이면 `technologies.ttl`에 개체 하나: `tech:xerj a radar:Technology ; skos:prefLabel "xerj" .`
-- 한 종류면 `skos:broader`(Gemini 4 Neon → Gemini 4), 일부면 `radar:partOf`(Guardrails → Bedrock). R14는 이 둘로 이어진 ADR을 막지 않고 `related`로 알린다
+```bash
+.venv/Scripts/python -m registry.technologies ../adr/radar-technologies.yaml   # RDF로 읽어 SHACL 검사 (자리는 같은 폴더 radar-slots.yaml)
+python .claude/skills/jhs-decisions/scripts/radar.py validate ../adr/docs/adr  # 같은 파일을 그냥 YAML로 — technologies 오류 · 분류에 없는 ADR 경고
+```
 
-등록부에 없는 이름은 `radar.py match`가 정규화 규칙으로만 비교한다 — 처음 보는 신기술이 그렇다.
+새 ADR의 technology가 분류에 없으면 `radar.py validate`가 그 ADR에 경고를 낸다. 같은 기술의 다른 이름이면 그 개체의 `alt`(자유 문구는 `hidden`)에, 새 기술이면 개체를 하나 더한다. 분류에 없는 이름은 `radar.py match`가 정규화 규칙으로만 비교한다.
 
 | 파일 | 무엇 | 누가 고치나 |
 |---|---|---|

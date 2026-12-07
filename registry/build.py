@@ -27,12 +27,12 @@ from registry.lookup import normalize  # noqa: E402
 OUT = HERE / "registry.json"
 ONTOLOGY = "ontology.ttl"
 SHAPES = "shapes.ttl"
-DATA = ["sources.ttl", "technologies.ttl"]   # 원본 데이터 — component가 생기면 여기에 더한다
+DATA = ["sources.ttl"]          # 원본 데이터 — 기술 · component가 생기면 여기에 더한다
 
 BASE = "https://github.com/hyos0415/decision-radar/registry"
 NS = BASE + "#"
-PREFIXES = {"source": BASE + "/source/", "channel": BASE + "/channel/", "tech": BASE + "/tech/"}   # ID 접두 (설계 §5-1 — 종류 접두 + 이름)
-CLASSES = ["CollectionUnit", "ItemSource", "Channel", "Technology"]
+PREFIXES = {"source": BASE + "/source/", "channel": BASE + "/channel/"}   # ID 접두 (설계 §5-1 — 종류 접두 + 이름)
+CLASSES = ["CollectionUnit", "ItemSource", "Channel"]
 NORMALIZE_RULE = "strip; lower; [-_.\\s]+ -> -"
 
 
@@ -109,10 +109,6 @@ def extract(data, inferred):
             v = data.value(s, R[prop])
             if v is not None:
                 o[key] = compact(v)
-        for prop, key in ((SKOS.broader, "broader"), (R.partOf, "partOf")):   # 기술 — 여럿일 수 있다 (HYO-285)
-            vs = sorted(compact(v) for v in set(data.objects(s, prop)))
-            if vs:
-                o[key] = vs
         p = data.value(s, R.channelPrefix)
         if p is not None:
             o["prefix"] = str(p)

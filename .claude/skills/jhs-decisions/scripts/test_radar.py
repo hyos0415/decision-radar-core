@@ -326,61 +326,119 @@ def _(t):
         assert radar.norm_tech(s) == lookup.normalize(s), (s, radar.norm_tech(s), lookup.normalize(s))
 
 
-@case("match: 등록부 별칭이면 같은 기술로 막고, broader · partOf(위 · 아래 · 형제)는 막지 않고 related로 (HYO-285)")
+def _radar_module(name="radar_mod285"):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, JHS)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_tech(folder, graph, slots=("gate-classifier",), raw=None):
+    """folder에 radar-technologies.yaml(YAML-LD, @context는 radar.py TECH_CONTEXT 그대로) + radar-slots.yaml → 기술 파일 경로.
+    raw가 있으면 @graph 대신 그 YAML 글을 그대로 붙인다 (따옴표 빠뜨림 같은 원문 실수를 재현하려고)."""
+    import yaml
+    os.makedirs(folder, exist_ok=True)
+    p = os.path.join(folder, "radar-technologies.yaml")
+    ctx = yaml.safe_dump({"@context": _radar_module().TECH_CONTEXT}, allow_unicode=True, sort_keys=False)
+    body = raw if raw is not None else yaml.safe_dump({"@graph": graph}, allow_unicode=True, sort_keys=False)
+    open(p, "w", encoding="utf-8").write(ctx + body)
+    yaml.safe_dump({"slots": [{"id": s} for s in slots]}, open(os.path.join(folder, "radar-slots.yaml"), "w", encoding="utf-8"))
+    return p
+
+
+TECH_GRAPH = [
+    {"@id": "tech:b", "@type": "Technology", "label": "Amazon Bedrock"},
+    {"@id": "tech:g", "@type": "Technology", "label": "Amazon Bedrock Guardrails", "alt": ["Bedrock Guardrails", "BedrockGuardrails"],
+     "partOf": ["tech:b"]},
+    {"@id": "tech:gem", "@type": "Technology", "label": "Gemini 4"},
+    {"@id": "tech:n", "@type": "Technology", "label": "Gemini 4 Neon", "broader": ["tech:gem"], "slots": ["slot:gate-classifier"]},
+    {"@id": "tech:c", "@type": "Technology", "label": "Gemini 4 Carbon", "broader": ["tech:gem"]},
+    {"@id": "tech:h", "@type": "Technology", "label": "hs-decide-1-flash", "slots": ["slot:gate-classifier"]},
+]
+
+
+@case("match: 기술 분류(YAML-LD) 별칭이면 같은 기술로 막고, broader · partOf · 같은 자리는 막지 않고 related로 (HYO-285)")
 def _(t):
     a = os.path.join(t, "adr")
     with open(os.path.join(a, "0099-gemini-neon.md"), "w", encoding="utf-8") as fh:
         fh.write("---\nstatus: hold\ntechnology: Gemini 4 Neon\nuse: 관문 분류\naffected:\n"
                  "  - {repo: medical-mate, component: pii-guard}\n---\n# Gemini 4 Neon\n")
-    reg = {"names": {"Technology": {"bedrock-guardrails": "tech:g", "amazon-bedrock-guardrails": "tech:g", "bedrockguardrails": "tech:g",
-                                    "amazon-bedrock": "tech:b", "gemini-4": "tech:gem", "gemini-4-neon": "tech:n", "gemini-4-carbon": "tech:c"},
-                     "ItemSource": {"gemini-4-carbon": "source:x"}},
-           "objects": {"tech:g": {"types": ["Technology"], "partOf": ["tech:b"]}, "tech:b": {"types": ["Technology"]},
-                       "tech:gem": {"types": ["Technology"]}, "tech:n": {"types": ["Technology"], "broader": ["tech:gem"]},
-                       "tech:c": {"types": ["Technology"], "broader": ["tech:gem"]}, "source:x": {"types": ["ItemSource"]}}}
-    rp = os.path.join(t, "registry.json")
-    json.dump(reg, open(rp, "w", encoding="utf-8"))
-    on, off = {"RADAR_REGISTRY": rp}, {"RADAR_REGISTRY": ""}
+    on, off = {"RADAR_TECHNOLOGIES": write_tech(os.path.join(t, "tech"), TECH_GRAPH)}, {"RADAR_TECHNOLOGIES": ""}
     q = ("--repo", "medical-mate", "--component", "pii-guard")
-    # B: 정규화로 안 묶이는 이름도 별칭이면 같은 기술 → 막는다. 등록부를 끄면 HYO-284 규칙(A)만 남는다
+    # B: 정규화로 안 묶이는 이름도 별칭이면 같은 기술 → 막는다. 분류를 끄면 HYO-284 규칙(A)만 남는다
     assert run("match", a, "--technology", "BedrockGuardrails", *q, env=on)["overlap"] == ["0003"]
     assert run("match", a, "--technology", "BedrockGuardrails", *q, env=off)["overlap"] == []
     assert run("match", a, "--technology", "Amazon Bedrock Guardrails", *q, env=on)["overlap"] == ["0003"]
-    # 부분의 위(Amazon Bedrock ⊃ Guardrails) — 막지 않는다. related에 related_technology로
+    # 부분의 위(Amazon Bedrock ⊃ Guardrails) — 막지 않는다. related에 related_technology: family
     m = run("match", a, "--technology", "Amazon Bedrock", *q, env=on)
     rel = {r["id"]: r for r in m["related"]}
-    assert m["overlap"] == [] and rel["0003"].get("related_technology") is True and rel["0003"]["same_technology"] is False, m
-    assert rel["0002"].get("related_technology") is True and rel["0002"]["same_component"] is False, m   # component가 달라도 알린다
+    assert m["overlap"] == [] and rel["0003"].get("related_technology") == "family" and rel["0003"]["same_technology"] is False, m
+    assert rel["0002"].get("related_technology") == "family" and rel["0002"]["same_component"] is False, m   # component가 달라도 알린다
     # 형제(Gemini 4 Neon ↔ Carbon, 같은 component) — 다른 결정이라 막지 않는다
     m = run("match", a, "--technology", "Gemini 4 Carbon", *q, env=on)
     rel = {r["id"]: r for r in m["related"]}
-    assert m["overlap"] == [] and rel["0099"].get("related_technology") is True and rel["0099"]["same_component"] is True, m
+    assert m["overlap"] == [] and rel["0099"].get("related_technology") == "family" and rel["0099"]["same_component"] is True, m
+    # 같은 자리의 대안 (Neon ↔ hs-decide-1-flash, 둘 다 gate-classifier) — 막지 않는다
+    m = run("match", a, "--technology", "hs-decide-1-flash", *q, env=on)
+    assert m["overlap"] == [] and {r["id"]: r for r in m["related"]}["0099"].get("related_technology") == "slot", m
     assert run("match", a, "--technology", "gemini 4 neon", *q, env=on)["overlap"] == ["0099"]
-    # 종류 안에서만 — 항목 출처 이름은 기술 조회에 쓰지 않는다. 등록부에 없는 이름은 예전대로 (JHS-011)
+    # 분류에 없는 이름은 예전대로 (JHS-011)
     m = run("match", a, "--technology", "vllm", "--repo", "finance-verifier", "--component", "serving-layer", env=on)
     assert m["overlap"] == [] and m["related"] == [], m
     m = run("match", a, "--technology", "LEANN", "--repo", "medical-mate", "--component", "retrieval", env=on)
     assert m["overlap"] == ["0004"] and all("related_technology" not in r for r in m["related"]), m
-    # 등록부가 깨져도 멈추지 않고 정규화로만 (stderr에 알림)
-    open(rp, "w", encoding="utf-8").write("{")
-    assert run("match", a, "--technology", "BedrockGuardrails", *q, env=on)["overlap"] == []
-    assert run("match", a, "--technology", "Bedrock Guardrails", *q, env=on)["overlap"] == ["0003"]
-    # 이 레포의 실제 등록부 (registry/registry.json) — HYO-285의 계기: ADR 0006 OpenAI Agents SDK ↔ 0057 openai-agents
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("radar_mod285", JHS)
-    radar = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(radar)
-    saved = os.environ.pop("RADAR_REGISTRY", None)
-    try:
-        assert radar.registry_path() and radar.registry_path().endswith(os.path.join("registry", "registry.json")), radar.registry_path()
-        assert radar.tech_relation("OpenAI Agents SDK", "openai-agents") == "same"
-        assert radar.tech_relation("OpenAI SDK (Responses API)", "openai") == "same"
-        assert radar.tech_relation("Gemini 4 Neon", "Gemini 4 Carbon") == "related"
-        assert radar.tech_relation("Amazon Bedrock Guardrails", "amazon bedrock") == "related"
-        assert radar.tech_relation("bge-m3 Q8_0 GGUF", "bge-reranker-v2-m3-ko") is None
-    finally:
-        if saved is not None:
-            os.environ["RADAR_REGISTRY"] = saved
+    # 분류 파일에 오류가 있으면 멈추지 않고 정규화로만 — 반쯤 맞는 분류로 막지 않는다
+    bad = {"RADAR_TECHNOLOGIES": write_tech(os.path.join(t, "bad"), TECH_GRAPH + [{"@id": "tech:x", "@type": "Technology", "label": 1.1}])}
+    assert run("match", a, "--technology", "BedrockGuardrails", *q, env=bad)["overlap"] == []
+    assert run("match", a, "--technology", "Bedrock Guardrails", *q, env=bad)["overlap"] == ["0003"]
+    # 실제 ADR repo 분류 (레포 옆 ../adr — 없으면 건너뛴다). HYO-285의 계기: ADR 0006 OpenAI Agents SDK ↔ 0057 openai-agents
+    real = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", "..", "adr", "docs", "adr"))
+    radar = _radar_module("radar_mod285_real")
+    if radar.technologies_path(real) and "RADAR_TECHNOLOGIES" not in os.environ:
+        tech = radar.tech_of(real)
+        assert not tech["errors"], tech["errors"]
+        assert radar.tech_relation("OpenAI Agents SDK", "openai-agents", tech) == "same"
+        assert radar.tech_relation("OpenAI SDK (Responses API)", "openai", tech) == "same"
+        assert radar.tech_relation("Gemini 4 Neon", "Gemini 4 Carbon", tech) == "family"
+        assert radar.tech_relation("Amazon Bedrock Guardrails", "amazon bedrock", tech) == "family"
+        assert radar.tech_relation("KURE-v2", "EmbeddingGemma 2", tech) == "slot"
+        assert radar.tech_relation("bge-m3 Q8_0 GGUF", "bge-reranker-v2-m3-ko", tech) is None
+
+
+@case("validate: 기술 분류 파일 검사 — 따옴표 빠진 YAML 1.1 값 · 모르는 키 · 없는 대상 · 없는 자리 · 이름 겹침 · 순환. ADR 오류와 따로 (HYO-285)")
+def _(t):
+    a = os.path.join(t, "adr")
+    good = {"RADAR_TECHNOLOGIES": write_tech(os.path.join(t, "good"), TECH_GRAPH)}
+    v = run("validate", a, env=good)
+    assert v["ok"] and v["technologies"]["errors"] == [], v.get("technologies")
+    warn = {x["id"]: x["warnings"] for x in v["adrs"]}
+    assert any("기술 분류" in w for w in warn["0004"]), warn["0004"]          # LEANN은 분류에 없다 → 경고만
+    assert not any("기술 분류" in w for w in warn["0003"]), warn["0003"]      # Bedrock Guardrails는 별칭으로 찾아진다
+    raw = ('"@graph":\n'
+           '  - {"@id": "tech:b", "@type": "Technology", label: "Amazon Bedrock", partOf: ["tech:g"]}\n'
+           '  - {"@id": "tech:g", "@type": "Technology", label: "Bedrock Guardrails", partOf: ["tech:b"]}\n'
+           '  - {"@id": "tech:no", "@type": "Technology", label: no}\n'
+           '  - {"@id": "tech:v", "@type": "Technology", label: "uv", alt: [1.10]}\n'
+           '  - {"@id": "tech:k", "@type": "Technology", label: "KURE", alias: ["kure-v2"], broader: ["tech:kure"]}\n'
+           '  - {"@id": "tech:s", "@type": "Technology", label: "bedrock_guardrails", slots: ["slot:retrieval-dens"]}\n')
+    v = run("validate", a, env={"RADAR_TECHNOLOGIES": write_tech(os.path.join(t, "bad"), None, raw=raw)})
+    errs = "\n".join(v["technologies"]["errors"])
+    for needle in ("tech:no: label", "tech:v: alt", "모르는 키 'alias'", "tech:kure가 등록돼 있지 않다", "slot:retrieval-dens가",
+                   "겹친다", "자기 자신"):
+        assert needle in errs, (needle, errs)
+    assert v["ok"] is False and not any(x["errors"] for x in v["adrs"]), v["adrs"]   # 분류 오류는 ADR 오류가 아니다 — 초안 쓰기를 막지 않는다
+    # @context를 바꾸면 그냥 YAML로 못 읽는다고 알린다
+    p = write_tech(os.path.join(t, "ctx"), TECH_GRAPH)
+    text = open(p, encoding="utf-8").read()
+    assert "alt: skos:altLabel" in text
+    open(p, "w", encoding="utf-8").write(text.replace("alt: skos:altLabel", "alt: skos:hiddenLabel"))
+    v = run("validate", a, env={"RADAR_TECHNOLOGIES": p})
+    assert any("@context" in e for e in v["technologies"]["errors"]), v["technologies"]
+    # 빈 파일도 오류다 — 조용히 「분류 없음」으로 지나가지 않는다
+    open(p, "w", encoding="utf-8").write("")
+    v = run("validate", a, env={"RADAR_TECHNOLOGIES": p})
+    assert v["technologies"]["errors"], v["technologies"]
 
 
 RESPONSE_ADR = """---

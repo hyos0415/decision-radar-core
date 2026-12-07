@@ -84,6 +84,12 @@ radar:TechnologyShape a sh:NodeShape ;
         sh:class radar:Technology ;
         sh:message "기술의 partOf(일부)는 등록된 기술이다" ;
     ] ;
+    sh:property [
+        sh:path radar:fillsSlot ;
+        sh:nodeKind sh:IRI ;
+        sh:class radar:Slot ;
+        sh:message "기술의 자리(slots)는 radar-slots.yaml에 있는 자리다" ;
+    ] ;
     sh:sparql [
         a sh:SPARQLConstraint ;
         sh:message "기술 {$this}가 broader · partOf로 자기 자신에게 돌아온다" ;

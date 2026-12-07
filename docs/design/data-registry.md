@@ -69,7 +69,9 @@
 
 ### 5-2. 기술 클래스 계층 — **가안으로 확정 (사용자 2026-12-07, HYO-285)**
 
-> 정한 것: 가(평평하게 — SKOS 시소러스 단계). 「일부」는 `skos:broader`가 아니라 `radar:partOf`로 따로 적는다(§5-4). R14는 같은 ID(별칭 포함) · 정규화 이름이 같을 때만 막고, broader · partOf로 이어진 것은 `related`로 알리기만 한다. 별칭은 등록부에만 두고 ADR `technology`는 고치지 않는다(ADR의 자유 문구는 hiddenLabel). 나(종류)는 §9 2번(`alarm.py`)에서 같은 ID에 클래스를 덧붙인다 — ID가 바뀌지 않아 미뤄도 손해가 없다. 다는 「같은 기술의 다른 판」을 따로 결정하는 일이 생기면 다시 본다. 첫 판의 범위는 ADR repo의 technology 값(53개 기술, 기술 이름이 아닌 0010 · 0030 제외)이다. `tiers.json`에만 있는 기술은 §9 4번 때 넣는다. 용어 정리: `docs/study-notes.md` 「지식 조직 체계(KOS)」.
+> 정한 것: 가(평평하게 — SKOS 시소러스 단계). 「일부」는 `skos:broader`가 아니라 `radar:partOf`로 따로 적고, 맡으려는 자리는 `radar:fillsSlot`(ADR repo `radar-slots.yaml`의 자리)로 적는다. R14는 같은 ID(별칭 포함) · 정규화 이름이 같을 때만 막고, broader · partOf로 이어진 것과 자리가 같은 것은 `related`로 알리기만 한다. 별칭은 분류 파일에만 두고 ADR `technology`는 고치지 않는다(ADR의 자유 문구는 hiddenLabel). 나(종류)는 §9 2번(`alarm.py`)에서 같은 ID에 클래스를 덧붙인다 — ID가 바뀌지 않아 미뤄도 손해가 없다. 다는 「같은 기술의 다른 판」을 따로 결정하는 일이 생기면 다시 본다. 첫 판의 범위는 ADR repo의 technology 값(53개 기술, 기술 이름이 아닌 0010 · 0030 제외)이다. `tiers.json`에만 있는 기술은 §9 4번 때 넣는다. 용어 정리: `docs/study-notes.md` 「지식 조직 체계(KOS)」 · 「Turtle · JSON-LD · YAML-LD」.
+>
+> **어디에 · 어떤 형식으로 (사용자 2026-12-07)**: 기술 분류 **데이터는 ADR repo 루트 `radar-technologies.yaml`** 에 둔다 — 내 결정에 대한 데이터라서다. 자리 `radar-slots.yaml` · 대상 `radar-targets.json`과 같은 자리이고, detect가 분류를 초안과 **같은 PR**에 실을 수 있고(사람은 거부만), 이 레포에서 ADR repo로 복사할 것이 없고, 공개 core(`registry/`는 내보내기 대상)에 검토한 기술 목록이 나가지 않는다. 이 레포 `registry/`에는 **스키마**(`ontology.ttl` · `shapes.ttl`)와 **검사**(`registry/technologies.py`)만 둔다 — 코드는 이 레포, 데이터는 ADR repo인 자리 질의(`pipeline/slots.py` ↔ `radar-slots.yaml`)와 같은 나눔이다. 그래서 §2의 「이름 원본 한 곳」은 둘로 나뉜다: 코드가 수집하는 것의 이름(출처)은 이 레포, 내가 결정하는 것의 이름(기술)은 ADR repo. 형식은 **YAML-LD**(JSON-LD를 YAML로 적은 것, W3C 표준 트랙 초안 2026-03~) — SKOS로 그대로 읽히고(SHACL 검사 유지), `radar.py`는 정해진 `@context` 모양만 PyYAML로 그냥 읽는다(실행 경로에 rdflib 없음 — §4 조건 1). 택하지 않은 것: Turtle(사람이 쓰기 가장 좋지만 `radar.py`가 못 읽어 빌드 · JSON 사본이 필요) · JSON-LD(같은 이점, 주석이 안 되고 diff가 무겁다) · 평범한 YAML(SKOS · SHACL을 잃는다).
 
 | 안 | 모양 | 다루는 고장 | 반론 |
 |---|---|---|---|
@@ -131,7 +133,7 @@ registry/
   README.md           사람용: 새 출처 · 기술 · 관계 덧붙이는 법
   ontology.ttl        OWL 스키마 — 클래스 · 속성 · domain/range · 쓰는 SKOS 공리 몇 줄
   sources.ttl         출처 (첫 조각)
-  technologies.ttl    기술 (§9 2번부터)
+  technologies.py     기술 분류 검사 — 데이터는 ADR repo radar-technologies.yaml (YAML-LD, §5-2 변경 2026-12-07 HYO-285)
   components.ttl      component (뒤)
   shapes.ttl          SHACL 모양
   build.py            Turtle → 추론(owlrl) → 검사(pySHACL) → registry.json   [--check]
@@ -199,7 +201,7 @@ python registry/tests/test_registry.py
 | 2 | `pipeline/alarm.py` | `RUNTIME_TERMS` 10 · `CASED_ALIASES` 1 · `COMMON_WORDS` 1 | 등록부의 런타임 이름 · 별칭 · `casedLabel` | W44 「RCE in Node, Python」이 걸리고 W43 「… requests」는 안 걸린다 (지금 테스트 그대로) |
 | 3 | `collector/pool.yaml` `dependency_repos` · `security.runtimes[].dependency` | 관계가 설정값에 있다 | 등록부 `releaseRepo` · `runsInside` | 수집기 오프라인 테스트 · 얼린 W46 보안 항목의 `meta.dependency`가 같다 |
 | 4 | `tiers.json` 키 · 관문 `resolve_technologies` | PEP 503 이름 | 등록부 ID. 기계 값(등급 · 쓰임새)은 그대로 둔다. radar-snapshots의 `tiers.json` 키를 바꾸는 방법은 이 단계에서 따로 정한다 | 얼린 W46 관문 trace가 같다. Gemini 고장은 메인 세션이 먼저 고친다(11/11 넘김) |
-| 5 | ADR `technology` · 스킬 `radar.py` | 자유 문구 | 빌드 보고 → (뒤) 스킬 배포에 `registry.json` — **변경 (2026-12-07, HYO-285)**: 2 · 3 · 4보다 먼저 했다. R14 중복 초안이 실제로 나왔다(0041 · 0075, 0006 · 0057). `radar.py match`가 `registry.json`을 읽고 `deploy_skill.py`가 같이 복사한다. ADR 값이 모두 등록됐는지는 `test_registry.py`가 ADR repo가 있을 때 본다 | `test_radar.py` 44/44 |
+| 5 | ADR `technology` · 스킬 `radar.py` | 자유 문구 | 빌드 보고 → (뒤) 스킬 배포에 `registry.json` — **변경 (2026-12-07, HYO-285)**: 2 · 3 · 4보다 먼저 했다. R14 중복 초안이 실제로 나왔다(0041 · 0075, 0006 · 0057). 기술 분류는 ADR repo `radar-technologies.yaml`(§5-2)에 두고 `radar.py match` · `validate`가 그것을 읽는다 — `registry.json`을 스킬에 복사하지 않는다. SHACL 검사와 ADR 값이 모두 찾아지는지는 `test_registry.py`가 ADR repo가 있을 때 본다 | `test_radar.py` 45/45 |
 
 옮기지 않는 것: `vendors.yaml` 주소 · `replaces` · `nodes@v1` · `nodes@v2` · 얼린 주.
 

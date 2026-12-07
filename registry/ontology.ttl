@@ -64,6 +64,8 @@ radar:channelPrefix a owl:DatatypeProperty ;
     rdfs:comment "뒤에 값이 붙는 통로의 앞부분 (예: r/ · vendor:). 없으면 통로 이름 그대로 맞춘다."@ko .
 
 # ── 기술 (HYO-285, 설계 §5-2 가안 — 평평하게) ──
+# 데이터는 이 레포가 아니라 ADR repo 루트 radar-technologies.yaml(YAML-LD)에 있다 — 내 결정에 대한 데이터라서(사용자 12/07).
+# 여기에는 스키마만 둔다. 검사: registry/technologies.py (이 온톨로지 + shapes.ttl).
 # 종류(Runtime · Package …)는 아직 나누지 않는다. alarm.py RUNTIME_TERMS를 옮길 때(§9 2번) 같은 ID에 클래스만 덧붙인다.
 
 radar:Technology a owl:Class ;
@@ -76,6 +78,16 @@ radar:partOf a owl:ObjectProperty ;
     rdfs:range radar:Technology ;
     rdfs:label "~의 일부"@ko ;
     rdfs:comment "부분 관계 (시소러스 BTP). 예: Amazon Bedrock Guardrails → Amazon Bedrock. skos:broader는 「한 종류」(BTG)에만 쓴다 — SKOS broader는 둘을 가리지 않는다 (설계 §5-4)."@ko .
+
+radar:Slot a owl:Class ;
+    rdfs:label "자리"@ko ;
+    rdfs:comment "스택의 역할 하나 — ADR repo radar-slots.yaml의 slot (예: gate-classifier · retrieval-dense). 개체는 검사 때 radar-slots.yaml에서 만든다 (registry/technologies.py)."@ko .
+
+radar:fillsSlot a owl:ObjectProperty ;
+    rdfs:domain radar:Technology ;
+    rdfs:range radar:Slot ;
+    rdfs:label "맡으려는 자리"@ko ;
+    rdfs:comment "기술 → 그 기술이 맡거나 맡으려는 자리. 자리가 같은 두 기술은 「같은 자리의 대안」 — R14가 막지 않고 알린다."@ko .
 
 # ── 쓰는 SKOS 공리 (rdflib은 SKOS 어휘의 공리를 갖고 있지 않다) ──
 skos:Concept a owl:Class .
