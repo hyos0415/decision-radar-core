@@ -2,7 +2,18 @@
 
 같은 대상(기술 · 출처 · component · 결정)을 파일마다 다른 이름으로 적지 않도록, **정체성 · 이름 · 사람이 정한 관계**를 한 곳에 둔다. 설계와 이유는 `docs/design/data-registry.md`에 있다.
 
-지금 들어 있는 것은 **출처**뿐이다. 수집 단위 6 · 항목 출처 8 · 통로 11이다. 기술 · component · 결정은 설계 §9 순서대로 붙인다.
+지금 들어 있는 것은 **출처**(수집 단위 6 · 항목 출처 8 · 통로 12)뿐이다. component · 결정은 설계 §9 순서대로 붙인다.
+
+## 기술 분류는 ADR repo에 있다 (HYO-285)
+
+ADR의 technology를 묶는 **기술 분류 데이터는 ADR repo 루트 `radar-technologies.yaml`** (YAML-LD · SKOS)에 있다 — 내 결정에 대한 데이터라서다(설계 §5-2). 여기에는 그 스키마(`ontology.ttl`의 `Technology` · `partOf` · `Slot` · `fillsSlot`, `shapes.ttl`의 `TechnologyShape`)와 검사(`technologies.py`)만 있다.
+
+```bash
+.venv/Scripts/python -m registry.technologies ../adr/radar-technologies.yaml   # RDF로 읽어 SHACL 검사 (자리는 같은 폴더 radar-slots.yaml)
+python .claude/skills/jhs-decisions/scripts/radar.py validate ../adr/docs/adr  # 같은 파일을 그냥 YAML로 — technologies 오류 · 분류에 없는 ADR 경고
+```
+
+새 ADR의 technology가 분류에 없으면 `radar.py validate`가 그 ADR에 경고를 낸다. 같은 기술의 다른 이름이면 그 개체의 `alt`(자유 문구는 `hidden`)에, 새 기술이면 개체를 하나 더한다. 분류에 없는 이름은 `radar.py match`가 정규화 규칙으로만 비교한다.
 
 | 파일 | 무엇 | 누가 고치나 |
 |---|---|---|

@@ -176,6 +176,131 @@ def test_unknown_prefix_id_rejected():
                shacl=False)   # SHACL은 IRI 모양을 보지 않는다 — 빌드(compact)가 막는다
 
 
+# ── 기술 분류 (HYO-285) — 데이터는 ADR repo radar-technologies.yaml(YAML-LD), 여기는 스키마 · 검사만 ──
+
+TECH_SAMPLE = """
+"@context": CONTEXT
+"@graph":
+  - {"@id": "tech:gemini-4", "@type": "Technology", label: "Gemini 4"}
+  - {"@id": "tech:gemini-4-neon", "@type": "Technology", label: "Gemini 4 Neon", alt: ["gemini-4-neon"],
+     broader: ["tech:gemini-4"], slots: ["slot:gate-classifier"]}
+  - {"@id": "tech:amazon-bedrock", "@type": "Technology", label: "Amazon Bedrock"}
+  - {"@id": "tech:amazon-bedrock-guardrails", "@type": "Technology", label: "Amazon Bedrock Guardrails",
+     partOf: ["tech:amazon-bedrock"]}
+"""
+SLOTS = ["gate-classifier", "retrieval-dense"]
+
+
+def _radar():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("radar_for_registry", REPO / ".claude/skills/jhs-decisions/scripts/radar.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def tech_doc(extra=""):
+    """표본 YAML-LD(+ @graph에 덧붙일 줄) → dict. @context는 radar.py TECH_CONTEXT 그대로."""
+    import yaml
+    doc = yaml.safe_load(TECH_SAMPLE + extra)
+    doc["@context"] = _radar().TECH_CONTEXT
+    return doc
+
+
+def tech_fails_with(extra, needle):
+    from registry import technologies
+    ok, report = technologies.check_doc(tech_doc(extra), SLOTS)
+    assert not ok, f"SHACL이 잡지 못했다: {extra}"
+    assert needle in report, f"SHACL이 다른 이유로 실패했다 — 기대 {needle!r}\n{report}"
+
+
+def test_tech_sample_passes_and_reads_as_skos():
+    """YAML-LD 표본이 SHACL을 통과하고, RDF로 읽으면 SKOS 트리플이다 (YAML → JSON → JSON-LD 파서)."""
+    from rdflib import URIRef
+    from rdflib.namespace import SKOS
+    from registry import technologies
+    doc = tech_doc()
+    ok, report = technologies.check_doc(doc, SLOTS)
+    assert ok, report
+    g = technologies.graph(doc, SLOTS)
+    neon = URIRef(build.BASE + "/tech/gemini-4-neon")
+    assert str(g.value(neon, SKOS.prefLabel)) == "Gemini 4 Neon"
+    assert g.value(neon, SKOS.broader) == URIRef(build.BASE + "/tech/gemini-4")   # "@type": "@id" — 글자가 아니라 IRI
+
+
+def test_tech_context_is_what_radar_reads():
+    """radar.py는 RDF 도구 없이 정해진 @context 모양만 읽는다 — 그 @context의 용어가 온톨로지의 속성 · 클래스와 맞는지."""
+    ctx = _radar().TECH_CONTEXT
+    ont = (SRC / "ontology.ttl").read_text(encoding="utf-8")
+    for term in ("Technology", "partOf", "fillsSlot", "Slot"):
+        assert f"radar:{term} a owl:" in ont, term
+    assert ctx["partOf"]["@id"] == "radar:partOf" and ctx["slots"]["@id"] == "radar:fillsSlot"
+    assert all(ctx[k]["@type"] == "@id" for k in ("broader", "partOf", "slots"))   # 빠지면 IRI가 글자가 된다
+
+
+def test_tech_alias_collision_caught():
+    tech_fails_with('  - {"@id": "tech:neon2", "@type": "Technology", label: "gemini 4 neon"}', "겹친다")
+
+
+def test_tech_broader_typo_caught():
+    tech_fails_with('  - {"@id": "tech:argon", "@type": "Technology", label: "Gemini 4 Argon", broader: ["tech:gemini-5"]}',
+                    "등록된 기술")
+
+
+def test_tech_partof_typo_caught():
+    tech_fails_with('  - {"@id": "tech:agents", "@type": "Technology", label: "Bedrock Agents", partOf: ["tech:amazon-bedrok"]}',
+                    "등록된 기술")
+
+
+def test_tech_cycle_caught():
+    tech_fails_with('  - {"@id": "tech:amazon-bedrock", partOf: ["tech:amazon-bedrock-guardrails"]}', "자기 자신")
+
+
+def test_tech_unknown_slot_caught():
+    tech_fails_with('  - {"@id": "tech:kure", "@type": "Technology", label: "KURE-v2", slots: ["slot:retrieval-dens"]}',
+                    "radar-slots.yaml에 있는 자리")
+
+
+def test_tech_yaml11_trap_caught():
+    """따옴표 없는 no → PyYAML(YAML 1.1)이 False로 읽는다 → JSON-LD 불리언 → 글자가 아니라서 SHACL이 잡는다."""
+    tech_fails_with('  - {"@id": "tech:no", "@type": "Technology", label: no}', "prefLabel")
+
+
+def test_tech_missing_type_id_coercion_would_slip():
+    """@context에서 broader의 "@type": "@id"를 빼면 값이 IRI가 아니라 글자가 된다 — sh:nodeKind sh:IRI가 잡는다 (공부 노트 함정 1)."""
+    from registry import technologies
+    doc = tech_doc()
+    doc["@context"] = dict(doc["@context"], broader="skos:broader")
+    ok, report = technologies.check_doc(doc, SLOTS)
+    assert not ok and "broader" in report, report
+
+
+def test_adr_repo_technologies():
+    """ADR repo의 radar-technologies.yaml이 SHACL을 통과하고, ADR technology 값이 모두 찾아진다(기술 이름이 아닌 두 값만 뺀다).
+    ADR repo가 있을 때만 (env RADAR_ADR_REPO 또는 레포 옆 adr — CI에는 없어서 건너뛴다)."""
+    import re
+    from registry import technologies
+    root = Path(os.environ.get("RADAR_ADR_REPO") or REPO.parent / "adr")
+    path = root / "radar-technologies.yaml"
+    if not path.exists():
+        print("  (ADR repo radar-technologies.yaml 없음 — 건너뜀)")
+        return
+    ok, report = technologies.check_file(path)
+    assert ok, report
+    radar = _radar()
+    tech = radar.load_technologies(str(path))
+    assert not tech["errors"], tech["errors"]
+    not_tech = {"0010", "0030"}
+    missing = {}
+    files = sorted((root / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md"))
+    for f in files:
+        m = re.search(r"^technology:\s*(.+?)\s*$", f.read_text(encoding="utf-8"), re.M)
+        if m and f.name[:4] not in not_tech and radar.norm_tech(m.group(1).strip("\"'")) not in tech["names"]:
+            missing[f.name[:4]] = m.group(1)
+    assert not missing, f"radar-technologies.yaml에 없는 ADR 기술: {missing}"
+    print(f"  (기술 {len(tech['up'])}개 · ADR {len(files)}건 — 기술 이름 아닌 {len(not_tech)}건 빼고 전부 찾아짐)")
+
+
 # ── 확장성 — 새 출처는 Turtle 한 줄 ──
 
 def test_new_runtime_is_one_line():

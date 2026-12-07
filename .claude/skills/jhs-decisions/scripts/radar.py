@@ -232,13 +232,24 @@ def validate_draft(fm, body):
 
 
 def cmd_validate(a):
+    """ADR마다 errors · warnings. 기술 분류 파일(radar-technologies.yaml)이 있으면 그 검사는 technologies에 따로 — ADR 오류가 아니라서
+    초안 쓰기(제품이 ADR별 errors만 본다)를 막지 않는다. 분류에 없는 technology는 그 ADR의 경고 (HYO-285)."""
     report = []
+    tp = technologies_path(a.adr_dir)
+    tech = load_technologies(tp) if tp else None
     for x in load_all(a.adr_dir):
         errs, warns = validate_fm(x["fm"])
         errs += validate_draft(x["fm"], read_adr(x["file"])[1])
+        t = (x["fm"] or {}).get("technology") if isinstance(x["fm"], dict) else None
+        if tech and not tech["errors"] and t and norm_tech(t) not in tech["names"]:
+            warns.append(f"technology {t!r}가 기술 분류({TECH_FILE})에 없다 — 같은 기술이 있으면 그 개체의 alt · hidden에, "
+                         "새 기술이면 개체를 하나 더한다. 없으면 R14가 이름 표기로만 비교한다 (HYO-285)")
         report.append({"id": x["id"], "file": x["file"], "errors": errs, "warnings": warns})
-    out({"ok": not any(r["errors"] for r in report), "adrs": report})
-    sys.exit(0 if not any(r["errors"] for r in report) else 1)
+    res = {"ok": not any(r["errors"] for r in report) and not (tech and tech["errors"]), "adrs": report}
+    if tech:
+        res["technologies"] = {"file": tp, "errors": tech["errors"]}
+    out(res)
+    sys.exit(0 if res["ok"] else 1)
 
 
 def norm(s):
@@ -252,8 +263,166 @@ def norm_tech(s):
     """기술 이름 → 비교 키 (R14 · R7, HYO-284). 데이터 등록부와 같은 규칙: 앞뒤 공백을 떼고 [-_.\\s]+ → "-", 소문자
     (registry/lookup.normalize, docs/design/data-registry.md §5-5 — 이 스크립트는 ADR repo로 따로 배포돼 registry를 import하지 못해
     옮겨 둔다. test_radar가 두 규칙을 대조한다). 실측 12/07: `EmbeddingGemma 2`와 기존 ADR의 `embeddinggemma-2`를 다른 기술로 봐
-    같은 결정의 초안이 또 나왔다. 이름 자체가 다른 같은 기술(제품 이름 ↔ 패키지 이름)은 규칙이 아니라 등록부의 별칭 몫이다."""
+    같은 결정의 초안이 또 나왔다. 이름 자체가 다른 같은 기술(제품 이름 ↔ 패키지 이름)은 규칙이 아니라 등록부의 별칭 몫이다(tech_relation)."""
     return _TECH_SEP.sub("-", (s or "").strip()).lower()
+
+
+# ── 기술 분류 (HYO-285) — ADR repo 루트의 radar-technologies.yaml ──
+# YAML-LD(JSON-LD를 YAML로 적은 것) · 어휘 SKOS (설계 docs/design/data-registry.md §5-2 가안). 이 스크립트는 RDF 도구 없이
+# 아래 @context 그대로의 모양만 그냥 YAML로 읽는다 — 모양이 다르면 validate가 오류를 내고 match는 정규화로만 비교한다.
+# RDF로 읽어 SHACL로 검사하는 것은 decision-radar `registry/technologies.py` (이 @context와 같은지 그쪽 테스트가 대조한다).
+TECH_FILE = "radar-technologies.yaml"
+SLOT_FILE = "radar-slots.yaml"
+TECH_CONTEXT = {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "radar": "https://github.com/hyos0415/decision-radar/registry#",
+    "tech": "https://github.com/hyos0415/decision-radar/registry/tech/",
+    "slot": "https://github.com/hyos0415/decision-radar/registry/slot/",
+    "Technology": "radar:Technology",
+    "label": "skos:prefLabel",
+    "alt": "skos:altLabel",
+    "hidden": "skos:hiddenLabel",
+    "broader": {"@id": "skos:broader", "@type": "@id"},
+    "partOf": {"@id": "radar:partOf", "@type": "@id"},
+    "slots": {"@id": "radar:fillsSlot", "@type": "@id"},
+    "note": "rdfs:comment",
+}
+TECH_LISTS = {"alt": None, "hidden": None, "broader": "tech:", "partOf": "tech:", "slots": "slot:"}   # 값 목록 → 접두
+TECH_KEYS = {"@id", "@type", "label", "note"} | set(TECH_LISTS)
+_TECH = {}
+
+
+def technologies_path(adr_dir):
+    """기술 분류 파일 위치. env RADAR_TECHNOLOGIES(빈 값 = 쓰지 않음) → ADR repo 루트(<root>/docs/adr의 두 단계 위). 없으면 None."""
+    env = os.environ.get("RADAR_TECHNOLOGIES")
+    if env is not None:
+        return env or None
+    p = os.path.normpath(os.path.join(adr_dir, "..", "..", TECH_FILE))
+    return p if os.path.exists(p) else None
+
+
+def _slot_ids(tech_path):
+    """같은 폴더의 radar-slots.yaml 자리 id들. 파일이 없으면 None — 자리 검사를 건너뛴다."""
+    p = os.path.join(os.path.dirname(tech_path), SLOT_FILE)
+    if not os.path.exists(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return {s.get("id") for s in (yaml.safe_load(fh) or {}).get("slots") or [] if isinstance(s, dict)}
+    except (OSError, yaml.YAMLError):
+        return None
+
+
+def load_technologies(path):
+    """radar-technologies.yaml → {"names": 정규화 라벨 → @id, "up": @id → broader · partOf, "slots": @id → 자리, "errors": [...]}.
+    오류가 하나라도 있으면 names를 비운다 — 반쯤 맞는 분류로 초안을 막지 않는다(정규화로만 비교). 경로마다 한 번 읽는다."""
+    if path in _TECH:
+        return _TECH[path]
+    errs, names, up, slots = [], {}, {}, {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as e:
+        doc, errs = None, [f"읽지 못했다: {e}"]
+    if not errs and not (isinstance(doc, dict) and isinstance(doc.get("@graph"), list)):
+        errs.append("최상위는 \"@context\"와 \"@graph\"(목록)를 가진 매핑이어야 한다")
+    elif isinstance(doc, dict):
+        if doc.get("@context") != TECH_CONTEXT:
+            errs.append("\"@context\"가 정해진 모양과 다르다 — radar.py TECH_CONTEXT와 같아야 그냥 YAML로 읽을 수 있다")
+        labels = {}
+        for i, e in enumerate(doc["@graph"]):
+            where = f"@graph[{i}]"
+            if not isinstance(e, dict):
+                errs.append(f"{where}: 매핑이 아니다")
+                continue
+            oid = e.get("@id")
+            where = oid if isinstance(oid, str) else where
+            if not (isinstance(oid, str) and oid.startswith("tech:") and len(oid) > 5):
+                errs.append(f"{where}: @id는 tech:로 시작하는 글자")
+                continue
+            if oid in up:
+                errs.append(f"{oid}: @id가 겹친다")
+            if e.get("@type") != "Technology":
+                errs.append(f"{oid}: \"@type\"은 \"Technology\"")
+            for k in sorted(set(e) - TECH_KEYS):
+                errs.append(f"{oid}: 모르는 키 {k!r} (쓸 수 있는 키: {sorted(TECH_KEYS)})")
+            lab = e.get("label")
+            if not (isinstance(lab, str) and lab.strip() and lab == lab.strip()):
+                errs.append(f"{oid}: label은 앞뒤 공백 없는 글자 하나 — 따옴표로 감쌌나 (YAML 1.1: no · on · 날짜 · 1.10은 글자가 아니다): {lab!r}")
+            vals = {}
+            for k, prefix in TECH_LISTS.items():
+                v = e.get(k, [])
+                if not (isinstance(v, list) and all(isinstance(x, str) and x.strip() and x == x.strip() for x in v)):
+                    errs.append(f"{oid}: {k}는 앞뒤 공백 없는 글자의 목록 — 따옴표로 감쌌나: {v!r}")
+                    v = []
+                if prefix and any(not x.startswith(prefix) for x in v):
+                    errs.append(f"{oid}: {k}의 값은 {prefix}로 시작한다: {v!r}")
+                vals[k] = v
+            up[oid] = vals["broader"] + vals["partOf"]
+            slots[oid] = set(vals["slots"])
+            for name in ([lab] if isinstance(lab, str) else []) + vals["alt"] + vals["hidden"]:
+                n = norm_tech(name)
+                if labels.get(n, oid) != oid:
+                    errs.append(f"{oid}: 이름 {name!r}(정규화 {n!r})이 {labels[n]}와 겹친다 — 같은 기술이면 한 개체로 합친다")
+                labels.setdefault(n, oid)
+        for oid, targets in up.items():
+            for t in targets:
+                if t not in up:
+                    errs.append(f"{oid}: broader · partOf 대상 {t}가 등록돼 있지 않다")
+            if oid in _lineage_from(up, targets):
+                errs.append(f"{oid}: broader · partOf로 자기 자신에게 돌아온다")
+        known = _slot_ids(path)
+        if known is not None:
+            for oid, ss in slots.items():
+                for s in sorted(ss - {f"slot:{k}" for k in known}):
+                    errs.append(f"{oid}: 자리 {s}가 {SLOT_FILE}에 없다")
+        names = labels
+    if errs:
+        sys.stderr.write(f"jhs: 기술 분류 {path}에 오류 {len(errs)}개 — 기술 이름을 정규화로만 비교한다 (radar.py validate로 본다)\n")
+        names = {}
+    _TECH[path] = {"names": names, "up": up, "slots": slots, "errors": errs}
+    return _TECH[path]
+
+
+def _lineage_from(up, start):
+    """start에서 broader · partOf를 따라 닿는 모든 @id (start 포함)."""
+    seen, todo = set(), list(start)
+    while todo:
+        x = todo.pop()
+        if x not in seen:
+            seen.add(x)
+            todo += up.get(x) or []
+    return seen
+
+
+EMPTY_TECH = {"names": {}, "up": {}, "slots": {}, "errors": []}
+
+
+def tech_relation(a, b, tech=EMPTY_TECH):
+    """두 기술 이름 → "same" · "family" · "slot" · None (R14 · R7, HYO-285 — 설계 docs/design/data-registry.md §5-2 가안).
+
+    same    기술 분류에서 같은 @id(label · alt · hidden)거나, 분류에 없는 이름이면 정규화 이름이 같다 → R14가 막는다
+    family  broader(한 종류) · partOf(일부)로 이어진다 — 위 · 아래 · 형제(Gemini 4 Neon ↔ Carbon). 막지 않고 알린다 (사용자 12/07)
+    slot    같은 자리(radar-slots.yaml)를 맡으려는 다른 기술 — 「같은 자리의 대안」. 막지 않고 알린다
+    """
+    names = tech["names"]
+    na, nb = norm_tech(a), norm_tech(b)
+    ia, ib = names.get(na), names.get(nb)
+    if (ia or "=" + na) == (ib or "=" + nb):
+        return "same"
+    if not (ia and ib):
+        return None
+    if _lineage_from(tech["up"], [ia]) & _lineage_from(tech["up"], [ib]):
+        return "family"
+    if tech["slots"].get(ia, set()) & tech["slots"].get(ib, set()):
+        return "slot"
+    return None
+
+
+def tech_of(adr_dir):
+    p = technologies_path(adr_dir)
+    return load_technologies(p) if p else EMPTY_TECH
 
 
 def cmd_match(a):
@@ -264,14 +433,19 @@ def cmd_match(a):
               단, 의존성 릴리스 대응형 ADR(use 「의존성 릴리스 <버전> 대응」)은 --release가 그 버전과 같을 때만 overlap.
               다른 릴리스·릴리스 아닌 소식이면 responses로 돌려준다 → 새 초안, 본문에 「이전 대응」 (R14 변경 2026-10-23, HYO-136)
     related = technology 같거나 component 같음 → 신규 초안 본문에 적을 ID
+              기술 분류(ADR repo radar-technologies.yaml)에서 이어진 기술도 related_technology: "family"(broader · partOf) ·
+              "slot"(같은 자리의 대안)으로 넣는다 — 막지는 않는다
+    「technology 같음」 = tech_relation이 same — 분류의 별칭으로 같은 @id이거나, 분류에 없으면 정규화 이름이 같다 (HYO-285)
     use 일치는 정규화한 문자열 비교다. 의미가 같은데 표현이 다르면 모델이 기존 ADR의
     use 문구를 그대로 가져와 다시 호출해야 한다 — 그 판단은 여기서 하지 않는다.
     """
     exact, overlap, responses, related = [], [], [], []
     release = norm_release(a.release)
+    tech = tech_of(a.adr_dir)
     for x in load_all(a.adr_dir):
         fm = x["fm"] or {}
-        same_tech = norm_tech(fm.get("technology")) == norm_tech(a.technology)
+        rel_tech = tech_relation(fm.get("technology"), a.technology, tech)
+        same_tech = rel_tech == "same"
         comps = {(norm(e.get("repo")), norm(e.get("component"))) for e in fm.get("affected") or []}
         same_comp = (norm(a.repo), norm(a.component)) in comps
         if same_tech and same_comp:
@@ -282,9 +456,10 @@ def cmd_match(a):
                 overlap.append(x["id"])
             if a.use is not None and norm(fm.get("use")) == norm(a.use):
                 exact.append(x["id"])
-        if same_tech or same_comp:
+        if same_tech or same_comp or rel_tech in ("family", "slot"):
             related.append({"id": x["id"], "status": fm.get("status"), "technology": fm.get("technology"),
-                            "use": fm.get("use"), "same_technology": same_tech, "same_component": same_comp})
+                            "use": fm.get("use"), "same_technology": same_tech, "same_component": same_comp,
+                            **({"related_technology": rel_tech} if rel_tech in ("family", "slot") else {})})
     out({"exact": exact, "overlap": overlap, "responses": responses, "related": related})
 
 

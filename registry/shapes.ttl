@@ -12,7 +12,7 @@
 @prefix xsd:   <http://www.w3.org/2001/XMLSchema#> .
 
 radar:LabelShape a sh:NodeShape ;
-    sh:targetClass radar:CollectionUnit, radar:ItemSource, radar:Channel ;
+    sh:targetClass radar:CollectionUnit, radar:ItemSource, radar:Channel, radar:Technology ;
     sh:property [
         sh:path skos:prefLabel ;
         sh:minCount 1 ; sh:maxCount 1 ;
@@ -40,7 +40,8 @@ radar:LabelShape a sh:NodeShape ;
                 $this a ?cls .
                 FILTER (?cls IN (<https://github.com/hyos0415/decision-radar/registry#CollectionUnit>,
                                  <https://github.com/hyos0415/decision-radar/registry#ItemSource>,
-                                 <https://github.com/hyos0415/decision-radar/registry#Channel>))
+                                 <https://github.com/hyos0415/decision-radar/registry#Channel>,
+                                 <https://github.com/hyos0415/decision-radar/registry#Technology>))
                 ?other a ?cls .
                 FILTER (?other != $this)
                 $this (<http://www.w3.org/2004/02/skos/core#prefLabel>|<http://www.w3.org/2004/02/skos/core#altLabel>|<http://www.w3.org/2004/02/skos/core#hiddenLabel>) ?l1 .
@@ -67,6 +68,36 @@ radar:CollectionUnitShape a sh:NodeShape ;
         sh:path [ sh:inversePath radar:collectedBy ] ;
         sh:minCount 1 ;
         sh:message "수집 단위에 속한 항목 출처가 하나도 없다 — 건강 검사가 늘 0건으로 센다" ;
+    ] .
+
+radar:TechnologyShape a sh:NodeShape ;
+    sh:targetClass radar:Technology ;
+    sh:property [
+        sh:path skos:broader ;
+        sh:nodeKind sh:IRI ;
+        sh:class radar:Technology ;
+        sh:message "기술의 broader(한 종류)는 등록된 기술이다" ;
+    ] ;
+    sh:property [
+        sh:path radar:partOf ;
+        sh:nodeKind sh:IRI ;
+        sh:class radar:Technology ;
+        sh:message "기술의 partOf(일부)는 등록된 기술이다" ;
+    ] ;
+    sh:property [
+        sh:path radar:fillsSlot ;
+        sh:nodeKind sh:IRI ;
+        sh:class radar:Slot ;
+        sh:message "기술의 자리(slots)는 radar-slots.yaml에 있는 자리다" ;
+    ] ;
+    sh:sparql [
+        a sh:SPARQLConstraint ;
+        sh:message "기술 {$this}가 broader · partOf로 자기 자신에게 돌아온다" ;
+        sh:select """
+            SELECT $this WHERE {
+                $this (<http://www.w3.org/2004/02/skos/core#broader>|<https://github.com/hyos0415/decision-radar/registry#partOf>)+ $this .
+            }
+        """ ;
     ] .
 
 radar:ChannelShape a sh:NodeShape ;
