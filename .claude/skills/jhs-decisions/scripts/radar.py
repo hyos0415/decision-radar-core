@@ -420,6 +420,16 @@ def tech_relation(a, b, tech=EMPTY_TECH):
     return None
 
 
+_HF_MODEL = re.compile(r"^https?://huggingface\.co/(?!papers/|datasets/|spaces/|docs/|blog/|collections/|models\b)([^/\s?#]+)/([^/\s?#]+)", re.I)
+
+
+def hf_model_repo(url):
+    """Hugging Face 모델 URL → 소문자 `조직/이름`, 아니면 None (HYO-287). HF repo 하나 = 모델 하나라 기술의 정체로 쓴다.
+    GitHub repo는 쓰지 않는다 — 한 repo에 여러 패키지가 든다(langchain-ai/langchain = langchain · langchain-core)."""
+    m = _HF_MODEL.match((url or "").strip())
+    return f"{m.group(1)}/{m.group(2)}".lower() if m else None
+
+
 def tech_of(adr_dir):
     p = technologies_path(adr_dir)
     return load_technologies(p) if p else EMPTY_TECH
@@ -435,16 +445,23 @@ def cmd_match(a):
     related = technology 같거나 component 같음 → 신규 초안 본문에 적을 ID
               기술 분류(ADR repo radar-technologies.yaml)에서 이어진 기술도 related_technology: "family"(broader · partOf) ·
               "slot"(같은 자리의 대안)으로 넣는다 — 막지는 않는다
-    「technology 같음」 = tech_relation이 same — 분류의 별칭으로 같은 @id이거나, 분류에 없으면 정규화 이름이 같다 (HYO-285)
+    「technology 같음」 = tech_relation이 same — 분류의 별칭으로 같은 @id이거나, 분류에 없으면 정규화 이름이 같다 (HYO-285).
+              또는 --source의 Hugging Face 모델 repo가 그 ADR 근거(evidence)의 HF repo와 같다 — 이름이 계열로 뭉개져도 잡는다 (HYO-287).
+              그때 related에 same_repo로 그 repo를 적는다
     use 일치는 정규화한 문자열 비교다. 의미가 같은데 표현이 다르면 모델이 기존 ADR의
     use 문구를 그대로 가져와 다시 호출해야 한다 — 그 판단은 여기서 하지 않는다.
     """
     exact, overlap, responses, related = [], [], [], []
     release = norm_release(a.release)
     tech = tech_of(a.adr_dir)
+    srcs = {hf_model_repo(u) for u in getattr(a, "source", None) or []} - {None}
     for x in load_all(a.adr_dir):
         fm = x["fm"] or {}
         rel_tech = tech_relation(fm.get("technology"), a.technology, tech)
+        ev = {hf_model_repo(e.get("url")) for e in fm.get("evidence") or [] if isinstance(e, dict)} - {None}
+        same_repo = sorted(srcs & ev)
+        if same_repo:
+            rel_tech = "same"
         same_tech = rel_tech == "same"
         comps = {(norm(e.get("repo")), norm(e.get("component"))) for e in fm.get("affected") or []}
         same_comp = (norm(a.repo), norm(a.component)) in comps
@@ -459,7 +476,8 @@ def cmd_match(a):
         if same_tech or same_comp or rel_tech in ("family", "slot"):
             related.append({"id": x["id"], "status": fm.get("status"), "technology": fm.get("technology"),
                             "use": fm.get("use"), "same_technology": same_tech, "same_component": same_comp,
-                            **({"related_technology": rel_tech} if rel_tech in ("family", "slot") else {})})
+                            **({"related_technology": rel_tech} if rel_tech in ("family", "slot") else {}),
+                            **({"same_repo": same_repo} if same_repo else {})})
     out({"exact": exact, "overlap": overlap, "responses": responses, "related": related})
 
 
@@ -824,7 +842,9 @@ def main():
     s = sp.add_parser("match"); s.add_argument("adr_dir")
     for k in ("--technology", "--repo", "--component"):
         s.add_argument(k, required=True)
-    s.add_argument("--use"); s.add_argument("--release", help="detect 의존성 릴리스 후보의 버전 (R14 대응형 ADR과 같은 릴리스인지)"); s.set_defaults(f=cmd_match)
+    s.add_argument("--use"); s.add_argument("--release", help="detect 의존성 릴리스 후보의 버전 (R14 대응형 ADR과 같은 릴리스인지)")
+    s.add_argument("--source", action="append", default=[], help="후보 근거 URL (여러 번) — Hugging Face 모델 repo가 기존 ADR 근거와 같으면 같은 기술 (HYO-287)")
+    s.set_defaults(f=cmd_match)
     s = sp.add_parser("decide"); s.add_argument("adr_dir"); s.add_argument("results", help="결과 JSON 경로 또는 - (stdin)"); s.add_argument("--now")
     s.add_argument("--apply", action="store_true", help="updates를 바로 ADR에 쓴다 (decide+apply 원자화)")
     s.add_argument("--only", help="이번 실행의 확인 범위 ADR:조건,… — 결과 없는 조건 채우기(R1)를 이 안에서만 (HYO-281)"); s.set_defaults(f=cmd_decide)

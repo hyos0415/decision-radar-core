@@ -191,6 +191,66 @@ def tech_path_env_and_default():
     assert tc.tech_path(adr, {}) is None
 
 
+@test
+def model_names_from_hf_repo_and_split():
+    """HYO-287 — 거르기가 계열 이름으로 줄인 것(W49 실측)을 코드가 근거의 HF 모델 repo 이름으로 되돌리고, 서로 다른 모델은 나눈다.
+    GGUF 변환판(base_relation quantized)은 원본 모델에 묶고, 파인튜닝판은 다른 모델로 둔다. 의존성 릴리스 · HF 아닌 후보는 그대로"""
+    from radar import detect_ops
+    hf = "https://huggingface.co/"
+    feed = [{"url": hf + "google/embeddinggemma-2", "model": {"repo": "google/embeddinggemma-2"}},
+            {"url": hf + "unsloth/embeddinggemma-2-GGUF", "model": {"repo": "unsloth/embeddinggemma-2-GGUF", "base_model": "google/embeddinggemma-2",
+                                                                    "base_relation": "quantized"}},
+            {"url": hf + "FrontiersMind/EmbeddingNandi-150M"}, {"url": hf + "FrontiersMind/EmbeddingNandi-450M"},
+            {"url": hf + "harness-hub/Inkling-2-Mini-pi-adapted", "model": {"base_model": "thinkingmachines/Inkling-2-Mini", "base_relation": "adapter"}}]
+    aff = [{"repo": "decision-radar", "component": "arena"}]
+    cands = [
+        {"technology": "EmbeddingGemma", "dependency": False, "affected": aff, "source_urls": [hf + "google/embeddinggemma-2", hf + "unsloth/embeddinggemma-2-GGUF"]},
+        {"technology": "EmbeddingNandi", "dependency": False, "affected": [dict(a) for a in aff], "checked": ["x"],
+         "source_urls": [hf + "FrontiersMind/EmbeddingNandi-150M", hf + "FrontiersMind/EmbeddingNandi-450M", "https://blog.example/nandi"]},
+        {"technology": "Inkling-2-Mini-pi", "dependency": False, "affected": aff, "source_urls": [hf + "harness-hub/Inkling-2-Mini-pi-adapted"]},
+        {"technology": "llama.cpp", "dependency": True, "affected": aff, "source_urls": ["https://github.com/ggml-org/llama.cpp/releases/tag/b1"]},
+        {"technology": "Utopia", "dependency": False, "affected": aff, "source_urls": ["https://github.com/deeplethe/utopia"]},
+    ]
+    changes = detect_ops.fix_model_names(cands, feed)
+    got = [(c["technology"], c["source_urls"]) for c in cands]
+    assert got == [("embeddinggemma-2", [hf + "google/embeddinggemma-2", hf + "unsloth/embeddinggemma-2-GGUF"]),
+                   ("EmbeddingNandi-150M", [hf + "FrontiersMind/EmbeddingNandi-150M", "https://blog.example/nandi"]),
+                   ("EmbeddingNandi-450M", [hf + "FrontiersMind/EmbeddingNandi-450M"]),
+                   ("Inkling-2-Mini-pi-adapted", [hf + "harness-hub/Inkling-2-Mini-pi-adapted"]),
+                   ("llama.cpp", ["https://github.com/ggml-org/llama.cpp/releases/tag/b1"]),
+                   ("Utopia", ["https://github.com/deeplethe/utopia"])], got
+    assert [c["model"] for c in changes] == ["EmbeddingGemma", "EmbeddingNandi", "Inkling-2-Mini-pi"], changes
+    cands[1]["affected"][0]["component"] = "changed"     # 나눈 후보끼리 목록을 같이 쓰지 않는다 — 뒤 단계가 제자리에서 고친다
+    assert cands[2]["affected"][0]["component"] == "arena" and cands[2]["checked"] == ["x"]
+
+
+@test
+def ids_and_hidden_repo_names():
+    """판 단서와 숨은 이름 (HYO-287) — HF repo 경로가 분류의 hidden 이름으로 들어가 다음에 그 이름으로 와도 찾아진다. GitHub은 단서로만"""
+    assert tc.repo_id("https://huggingface.co/Google/EmbeddingGemma-2/tree/main") == "hf:google/embeddinggemma-2"
+    assert tc.repo_id("https://github.com/ggml-org/llama.cpp.git") == "gh:ggml-org/llama.cpp"
+    assert tc.repo_id("https://huggingface.co/papers/2610.37364") is None
+    feed = {"https://huggingface.co/x/y-GGUF": {"model": {"base_model": "x/y", "base_relation": "quantized", "created": "2026-09-14"}}}
+    assert tc.ids_for(["https://huggingface.co/x/y-GGUF", "https://blog.example/a"], feed) == [
+        {"repo": "hf:x/y-gguf", "base_model": "x/y", "base_relation": "quantized", "created": "2026-09-14"}]
+    d, p = world()
+    t = tech_of(p)
+    graph, slots = tc.load_inputs(p)
+    ds = [{"adr": "D1", "technology": "Qwen3-Embedding-0.6B", "ids": [{"repo": "hf:qwen/qwen3-embedding-0.6b"}]},
+          {"adr": "D2", "technology": "KURE-v2-GGUF", "ids": [{"repo": "hf:someone/kure-v2-gguf"}, {"repo": "gh:x/y"}]},
+          {"adr": "D3", "technology": "uv", "ids": [{"repo": "hf:openai-agents/x"}, {"repo": "hf:uv/uv"}]}]
+    t["names"]["openai-agents/x"] = "tech:openai-agents"   # 다른 기술(OpenAI Agents SDK)이 이미 가진 이름 — 이 숨은 이름은 뺀다
+    out = tc.proposals(radar, t, graph, slots, ds, [j("D1"), j("D2", same="tech:kure-v2"), j("D3")])
+    assert out["D1"]["hidden"] == ["qwen/qwen3-embedding-0.6b"] and out["D2"]["hidden"] == ["someone/kure-v2-gguf"], out
+    assert out["D3"]["id"] == "tech:uv" and out["D3"]["hidden"] == ["uv/uv"], out["D3"]
+    for k in ("D1", "D2"):
+        assert tc.apply_file(RADAR_PY, p, out[k], "0090", "x")["state"] == "applied", k
+    t = tech_of(p)
+    assert t["names"]["qwen/qwen3-embedding-0-6b"] == "tech:qwen3-embedding-0-6b" and t["names"]["someone/kure-v2-gguf"] == "tech:kure-v2"
+    text = open(p, encoding="utf-8").read()
+    assert 'hidden: ["qwen/qwen3-embedding-0.6b"]' in text and 'hidden: ["someone/kure-v2-gguf"]' in text
+
+
 def _draft(idx, technology, url):
     body = {"title": f"{technology}을 검토", "use": "검색 임베딩 후보 평가", "evidence": [{"url": url, "source_type": "release_note"}],
             "context": "맥락", "decision": "아직 정하지 않았다", "research_note": ["재검토 조건 없음: 후보 평가라 사람이 정한다"], "revisit_when": []}

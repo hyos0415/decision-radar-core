@@ -106,6 +106,32 @@ def hf_model_id(item):
     return m.group(1) if m and item.get("source") == "huggingface" else None
 
 
+_BASE_REL = ("quantized", "finetune", "adapter", "merge")
+
+
+def model_ids(item):
+    """Hugging Face 모델 항목 → 판을 가르는 값 (HYO-287) {repo, base_model?, base_relation?, arxiv?, created?} — 수집 meta.tags · created_at에서 결정론으로.
+    base_relation: quantized(변환판 — 같은 모델) · finetune · adapter · merge(파생 — 다른 모델) · plain(관계 표시 없음). 모델이 아니면 None.
+    detect 코드가 이름을 원본 모델 repo로 맞추고(detect_ops.fix_model_names), 분류 단계가 판을 가르는 데 쓴다."""
+    rid = hf_model_id(item)
+    if not rid:
+        return None
+    tags = [t for t in (item.get("meta") or {}).get("tags") or [] if isinstance(t, str)]
+    out = {"repo": rid}
+    qual = [t.split(":", 2) for t in tags if t.startswith("base_model:") and t.count(":") >= 2 and t.split(":", 2)[1] in _BASE_REL]
+    plain = [t.split(":", 1)[1] for t in tags if t.startswith("base_model:") and t.count(":") == 1]
+    if qual:
+        out.update(base_model=qual[0][2], base_relation=qual[0][1])
+    elif plain:
+        out.update(base_model=plain[0], base_relation="plain")
+    arxiv = [t.split(":", 1)[1] for t in tags if t.startswith("arxiv:")]
+    if arxiv:
+        out["arxiv"] = arxiv
+    if str(item.get("created_at") or "")[:10]:
+        out["created"] = str(item["created_at"])[:10]   # HF repo를 만든 날 — 출시 시기 (2판 2026-09-14 ↔ 300m 2025-07-17)
+    return out
+
+
 def parse_card(raw):
     """README.md → (머리(YAML front matter) dict, 본문). 그림 · 배지 · HTML 태그뿐인 줄과 주석은 뺀다. 머리를 못 읽으면 {}."""
     raw = raw.replace("\r\n", "\n").lstrip("﻿")
@@ -547,6 +573,8 @@ def check_input(rec, out_dir):
     if card and hf_model_id(item):
         entry["summary"] = (entry["summary"] + "\n\n" + card_summary(item, card)).strip()
         body += "\n" + card_body(item, card)
+    if model_ids(item):
+        entry["model"] = model_ids(item)   # 판을 가르는 값 (HYO-287)
     index = {url_key(item["url"]): {"source_type": entry["source_type"], "file": "items/F01.md"}}
     rows = freeze_links(item.get("primary") or [], 1, out, index)
     if rows:
@@ -617,6 +645,8 @@ def build(run_dir, out_dir, snapshot=None, all_kept=False, fetcher=None):
             entry["summary"] = (entry["summary"] + "\n\n" + card_summary(item, card)).strip()
             body += "\n" + card_body(item, card)
             cards.append(card)
+        if model_ids(item):
+            entry["model"] = model_ids(item)   # 판을 가르는 값 (HYO-287)
         index[url_key(item["url"])] = {"source_type": entry["source_type"], "file": f"items/F{i:02d}.md"}
         if fetcher and entry["source_type"] == "community":
             rows = fetch_links(item, i, out, index, fetcher, domains)
