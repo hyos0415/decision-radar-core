@@ -12,7 +12,8 @@
           폴더가 있는 repo) · R14(기존 ADR과 겹침 → skipped_existing)를 **코드가** 집행한다. 겹침 판정은 radar.py match
   draft   모델이 후보마다 초안 서술(title·use·context·decision·evidence·revisit_when)을 쓴다. 병렬
   classify 이 실행의 초안 전부를 묶어 모델 한 번 — 기술 분류(ADR repo radar-technologies.yaml)의 어느 기술과 같은가 · 한 종류 · 일부 ·
-          새 기술 · 자리 (HYO-286, tech_classify). 코드가 대상 @id · 자리를 검사한다. 분류 파일이 없거나 초안이 없으면 건너뛴다.
+          새 기술 · 자리 (HYO-286, tech_classify). 코드가 대상 @id · 자리를 검사한다. 분류 파일이 없거나 초안이 없으면 건너뛴다
+          (초안이 있는데 파일이 없으면 run_report classify_skipped · 실행 요약 한 줄 — HYO-288).
           제안은 초안을 막지 않는다 — 별도 파일에 남고, 사람이 승인할 때 앱이 분류 파일에 반영한다(hitl)
   write   초안 파일은 코드가 쓴다 — ops.propose_adr: next-id → proposed로 렌더 → radar.py validate
   repair  validate가 거부한 초안을 모델이 오류와 함께 **한 번** 고쳐 쓴다(서술만). 파일은 코드가 같은 번호로 다시 쓰고 validate를 다시 돈다
@@ -58,6 +59,7 @@ class DetectState(TypedDict, total=False):  # 흐름이 단계 사이에 넘기�
     dropped: list
     drafts: Annotated[list, operator.add]  # draft 병렬 가지들의 결과
     written: list
+    classify_skipped: dict  # 분류 파일이 없어 classify를 건너뜀 {reason, path} (HYO-288)
     p3: Annotated[list, operator.add]
     report: dict
 
@@ -186,9 +188,12 @@ def detect_flow(ctx, model):
         """기술 분류 제안 (HYO-286) — 초안 전부를 묶어 모델 한 번. 제안은 초안 dict의 "tech"에 붙인다(write가 별도 파일 · Research Note에 남긴다).
         분류 파일이 없으면(eval 픽스처 · 분류를 안 쓰는 ADR repo) 모델을 부르지 않는다. 실패해도 초안은 그대로 간다 — 제안만 없다."""
         drafts = sorted(state.get("drafts") or [], key=lambda x: x["w"]["idx"])
-        path = tech_classify.tech_path(ctx.adr_dir, ctx.env)
-        if not drafts or not path:
+        if not drafts:
             return {}
+        path = tech_classify.tech_path(ctx.adr_dir, ctx.env)
+        if not path:  # 일부러 끈 것(RADAR_TECHNOLOGIES="")이 아니면 보고에 남긴다 (HYO-288). env가 없는 파일을 가리키면 아래 tech_file_invalid
+            skipped = tech_classify.tech_skipped(ctx.adr_dir, ctx.env)
+            return {"classify_skipped": skipped} if skipped else {}
         rmod = tech_classify.radar_module(ctx.radar_py)
         rmod._TECH.pop(path, None)  # 앱은 오래 돈다 — 승인으로 바뀐 분류 파일을 다시 읽는다
         tech = rmod.load_technologies(path)
@@ -262,7 +267,8 @@ def detect_flow(ctx, model):
         stage_failed = [p for p in state.get("p3") or [] if p.get("stage") in ("triage", "rescue")]
         rep = detect_ops.detect_report(ctx, state["now"], skipped=state.get("skipped") or [], dropped=state.get("dropped") or [],
                                        excluded=state.get("excluded") or [], written=state.get("written") or [], failed=failed,
-                                       security=state.get("security"), notes=state.get("triage_notes"), stage_failed=stage_failed)
+                                       security=state.get("security"), notes=state.get("triage_notes"), stage_failed=stage_failed,
+                                       classify_skipped=state.get("classify_skipped"))
         return {"report": rep}
 
     steps = {"load": load_node, "triage": triage_node, "draft": draft_all, "classify": classify_node, "write": write_node,

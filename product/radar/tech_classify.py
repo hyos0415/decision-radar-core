@@ -89,6 +89,16 @@ def tech_path(adr_dir, env=None):
     return p if os.path.exists(p) else None
 
 
+def tech_skipped(adr_dir, env=None):
+    """tech_path가 None일 때 classify를 건너뛴 이유 (HYO-288) — ADR repo 루트에 분류 파일이 없으면 {reason, path},
+    RADAR_TECHNOLOGIES=""로 일부러 껐으면 None. run_report의 classify_skipped로 남아 실행 요약에 보인다 — 원본에서 파일이 사라져도 조용히 분류만 빠지지 않게."""
+    env = os.environ if env is None else env
+    if env.get("RADAR_TECHNOLOGIES") == "":
+        return None
+    p = os.path.normpath(os.path.join(adr_dir, "..", "..", TECH_FILE))
+    return None if os.path.exists(p) else {"reason": "no_file", "path": p}
+
+
 def load_inputs(path):
     """분류 파일 → (@graph 항목들, 자리 프로필). 자리 파일은 같은 폴더."""
     graph = (yaml.safe_load(open(path, encoding="utf-8")) or {}).get("@graph") or []

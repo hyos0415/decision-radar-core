@@ -289,10 +289,42 @@ def detect_classify_then_write():
         assert "기술 분류 제안(HYO-286)" in open(w["path"], encoding="utf-8").read()
         item = yaml.safe_load(open(os.path.join(root, ".radar", "items", f"{w['item']}.yaml"), encoding="utf-8"))
         assert item["tech_proposal"]["id"] == w["tech"]["id"]
-    os.remove(os.path.join(root, tc.TECH_FILE))  # 분류 파일이 없으면 모델을 부르지 않는다
+    os.remove(os.path.join(root, tc.TECH_FILE))  # 분류 파일이 없으면 모델을 부르지 않는다 — 조용히 넘어가지 않고 보고에 남긴다 (HYO-288)
     calls = stub.n
     s2 = {"now": ctx.now, "feed": [], "p3": [], "drafts": [_draft(0, "Foo", "https://example.invalid/3")]}
-    assert asyncio.run(flow.steps["classify"](s2)) == {} and "tech" not in s2["drafts"][0] and stub.n == calls
+    out = asyncio.run(flow.steps["classify"](s2))
+    assert out == {"classify_skipped": {"reason": "no_file", "path": os.path.join(root, tc.TECH_FILE)}}, out
+    assert "tech" not in s2["drafts"][0] and stub.n == calls
+    s2.update(out, kept=[], skipped=[], dropped=[], excluded=[], written=[])
+    rep = flow.steps["report"](s2)["report"]
+    assert rep["classify_skipped"]["path"] == os.path.join(root, tc.TECH_FILE)
+    from radar import detect_ops
+    assert "기술 분류 제안 건너뜀" in detect_ops.classify_skipped_line(rep)
+    assert detect_ops.classify_skipped_line({"flow": "detect"}) is None
+    s3 = {"now": ctx.now, "feed": [], "p3": [], "drafts": [_draft(0, "Foo", "https://example.invalid/3")]}
+    assert asyncio.run(detect_mod.detect_flow(Ctx(radar_py=RADAR_PY, env={**env, "RADAR_TECHNOLOGIES": ""}, adr_dir=ctx.adr_dir, targets={}, dry_run=True),
+                                              stub).steps["classify"](s3)) == {}  # 일부러 끈 것은 남기지 않는다
+    assert asyncio.run(flow.steps["classify"]({"now": ctx.now, "feed": [], "p3": [], "drafts": []})) == {}  # 초안이 없으면 건너뜀도 아니다
+
+
+@test
+def copy_adr_takes_tech_files():
+    """ADR repo 사본(run_detect · 데모 · 그림자)에도 분류 파일이 간다 — 없으면 사본의 detect classify가 건너뛰었다 (HYO-288)"""
+    from radar import adr_copy
+    assert adr_copy.TECH_FILES == (tc.TECH_FILE, tc.SLOT_FILE)
+    d = tempfile.mkdtemp(prefix="techcls-copy-")
+    src = os.path.join(d, "src")
+    shutil.copytree(os.path.join(REPO, "eval", "fixture", "adr-fixture"), src)
+    open(os.path.join(src, tc.TECH_FILE), "w", encoding="utf-8").write(FILE)
+    open(os.path.join(src, tc.SLOT_FILE), "w", encoding="utf-8").write(SLOTS)
+    adr_dir, _ = adr_copy.copy_adr(src, os.path.join(d, "copy"))
+    assert tc.tech_path(adr_dir, {}) == os.path.join(d, "copy", tc.TECH_FILE)
+    assert open(os.path.join(d, "copy", tc.SLOT_FILE), encoding="utf-8").read() == SLOTS
+    os.remove(os.path.join(src, tc.TECH_FILE))  # 원본에 없으면 사본에도 없다 — 복사가 실패하지 않는다
+    os.remove(os.path.join(src, tc.SLOT_FILE))
+    adr_dir, _ = adr_copy.copy_adr(src, os.path.join(d, "copy2"))
+    assert tc.tech_path(adr_dir, {}) is None and tc.tech_skipped(adr_dir, {})["reason"] == "no_file"
+    shutil.rmtree(d)
 
 
 def main():
