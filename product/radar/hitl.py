@@ -637,6 +637,40 @@ def _rel(ctx, path):
     return os.path.relpath(path, repo_root(ctx)).replace(os.sep, "/")
 
 
+def _tech_note(tp):
+    from . import tech_classify
+    return tech_classify.note_line(tp)
+
+
+def _tech_step(ctx, item, adr):
+    """승인 커밋에 기술 분류 제안을 반영하는 한 벌 (HYO-286) → (더할 경로 목록, apply(), restore()). 제안이 없거나 분류 파일이 ADR repo
+    루트의 radar-technologies.yaml이 아니면 아무것도 하지 않는다. apply는 커밋 직전(before — 원격을 따라잡은 뒤)에 지금 파일에 덧붙이고
+    결과를 history(tech_applied · tech_unchanged · tech_failed)와 돌려주는 result에 남긴다 — 실패(검사 오류)면 파일을 건드리지 않는다.
+    restore는 push가 경합으로 거부됐을 때."""
+    from . import tech_classify
+    tp = item.get("tech_proposal")
+    path = tech_classify.tech_path(ctx.adr_dir, ctx.env) if tp else None
+    result = {}
+    if not path or _rel(ctx, path) != tech_classify.TECH_FILE:
+        return [], (lambda: None), (lambda: None), result
+    keep = {"text": None}
+
+    def apply():
+        keep["text"] = open(path, encoding="utf-8").read()
+        r = tech_classify.apply_file(ctx.radar_py, path, tp, adr, _now(ctx)[:10])
+        result.update(r, tech=tp["id"], relation=tp["relation"])
+        item["history"].append(_event(ctx, event=f"tech_{r['state']}", tech=tp["id"], relation=tp["relation"],
+                                      **({"reason": r["reason"]} if r.get("reason") else {}), by="graph"))
+
+    def restore():
+        if keep["text"] is not None:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(keep["text"])
+        result.clear()
+
+    return [tech_classify.TECH_FILE], apply, restore, result
+
+
 def _abs(ctx, rel):
     return os.path.join(repo_root(ctx), *rel.split("/"))
 
@@ -703,7 +737,7 @@ def _complete(ctx, item, errs, final_lifecycle, exporter, event="adr_written"):
 
 
 def write_adr(ctx, item_id, kind, draft, *, lifecycle="USER_REVIEW", final_lifecycle="DONE", by="human",
-              approval=None, after=None, exporter=None, hold_export=False, run_id=None, sources=None):
+              approval=None, after=None, exporter=None, hold_export=False, run_id=None, sources=None, tech=None):
     """승인된 초안을 쓴다 — 1 번호 → 2 별도 파일에 의도 → 3 ADR 파일 + validate → 4 완료. 각 단계 뒤 파일은 닫혀 있다.
 
     approval: {"decision": "approve"|"edit", "fingerprint": 승인 근거 지문, "draft_hash_original": edit 전 초안의 해시}.
@@ -733,6 +767,8 @@ def write_adr(ctx, item_id, kind, draft, *, lifecycle="USER_REVIEW", final_lifec
         item["run_id"] = run_id
     if sources:  # detect: 이 초안이 나온 소식(피드 항목 id) — 사람이 거부하면 다음 detect가 같은 소식을 다시 올리지 않는다 (HYO-142)
         item["sources"] = list(sources)
+    if tech:  # detect: 기술 분류 제안 (HYO-286) — 승인하는 커밋에 radar-technologies.yaml 변경을 같이 넣는다 (_tech_step)
+        item["tech_proposal"] = tech
     if hold_export and ex.active:
         lifecycle = "USER_REVIEW"
     item["lifecycle"] = lifecycle
@@ -1025,7 +1061,8 @@ def export_item(ctx, item_id, exporter=None, *, answer=None):
     snap = copy.deepcopy(item)
     accepted = {"fp": None}
     skipped = set()  # 지문 비교에서 넘긴 같은 실행의 내보내기 — 커밋하는 별도 파일의 history에 남긴다
-    paths = [wi["path"], _rel(ctx, item_path(ctx, item_id))]
+    tech_paths, tech_apply, tech_restore, tech_res = _tech_step(ctx, item, wi["adr"])  # 기술 분류 제안 — 같은 커밋에 (HYO-286)
+    paths = [wi["path"], _rel(ctx, item_path(ctx, item_id))] + tech_paths
 
     def check():
         taken = [os.path.basename(f) for f in _id_files(ctx, wi["adr"]) if f != adr_path]
@@ -1052,9 +1089,11 @@ def export_item(ctx, item_id, exporter=None, *, answer=None):
         item["export"] = {"state": "done"}
         item.pop("attention", None)
         item["history"].append(_event(ctx, event="exported", adr=wi["adr"], by="graph"))
+        tech_apply()
         save_item(ctx, item)
 
-    def undo():  # push가 경합으로 거부돼 커밋을 취소했다 — 별도 파일도 커밋 전 상태로
+    def undo():  # push가 경합으로 거부돼 커밋을 취소했다 — 별도 파일 · 분류 파일도 커밋 전 상태로
+        tech_restore()
         item.clear()
         item.update(copy.deepcopy(snap))
         save_item(ctx, item)
@@ -1067,7 +1106,7 @@ def export_item(ctx, item_id, exporter=None, *, answer=None):
     elif res["state"] == "blocked":
         _hold(ctx, item, "blocked", "export_blocked", res.get("reason", "blocked"),
               **{k: v for k, v in res.items() if k not in ("state", "reason")})
-    return {**res, "item": item_id, "adr": wi["adr"]}
+    return {**res, "item": item_id, "adr": wi["adr"], **({"tech": dict(tech_res)} if tech_res else {})}
 
 
 def review_item(ctx, item_id, decision, *, stale_answer=None, exporter=None):
@@ -1146,7 +1185,10 @@ def open_review_pr(ctx, item_id, ex, gh):
     body = (f"Decision Radar 앱(실사용 모드)의 detect 초안 — 앱 Inbox 항목 `{item_id}`.\n\n"
             f"- **merge = 채택**(이 브랜치에서 고친 뒤 merge하면 수정 채택) · **close = 기각**\n"
             f"- 앱이 몇 분 안에 PR 상태를 읽어 Inbox 항목을 닫는다. 앱 Inbox의 승인·거부 버튼도 이 PR을 merge·close한다\n"
-            f"- status는 사람이 바꾼다 (R8) — 초안은 proposed\n\n출처: {', '.join(item.get('sources') or []) or '-'}\n")
+            f"- status는 사람이 바꾼다 (R8) — 초안은 proposed\n"
+            + (f"- {_tech_note(item['tech_proposal'])} (이 PR에는 싣지 않는다 — merge 뒤 앱이 채택 기록 커밋에 넣는다)\n"
+               if item.get("tech_proposal") else "")
+            + f"\n출처: {', '.join(item.get('sources') or []) or '-'}\n")
     try:
         pr = gh.create(branch, ex.branch, title, body)
     except ExportRefused as e:
@@ -1198,9 +1240,17 @@ def settle_review_pr(ctx, item_id, ex, gh):
     item.pop("attention", None)
     item["history"].append(_event(ctx, event="exported", adr=wi["adr"], via="pr", pr=pr["number"], edited=edited, merged_at=v.get("mergedAt"), by="human"))
     save_item(ctx, item)
-    r = ex.publish([_rel(ctx, item_path(ctx, item_id))], f"{item_id}: PR #{pr['number']} merge — ADR {wi['adr']} 채택 기록\n\nitem: {item_id}\n")
+    # 기술 분류 제안 (HYO-286) — PR에는 싣지 않고(열린 PR 여럿이 같은 파일을 고치면 서로 충돌한다) 채택 기록 커밋에 앱이 하나씩 반영한다
+    tech_paths, tech_apply, tech_restore, tech_res = _tech_step(ctx, item, wi["adr"])
+
+    def before():
+        tech_apply()
+        save_item(ctx, item)
+
+    r = ex.publish([_rel(ctx, item_path(ctx, item_id))] + tech_paths, f"{item_id}: PR #{pr['number']} merge — ADR {wi['adr']} 채택 기록\n\nitem: {item_id}\n",
+                   **({"before": before, "undo": tech_restore} if tech_paths else {}))
     return {"state": "merged", "item": item_id, "adr": wi["adr"], "pr": pr["number"], "edited": edited, "at": v.get("mergedAt"),
-            "record": {k: r.get(k) for k in ("state", "commit", "reason")}}
+            "record": {k: r.get(k) for k in ("state", "commit", "reason")}, **({"tech": dict(tech_res)} if tech_res else {})}
 
 
 def sync_exporter(ctx, exporter=None):

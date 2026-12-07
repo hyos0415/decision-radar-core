@@ -433,7 +433,10 @@ def detect_report(c, now, *, skipped, dropped, excluded, written, failed, securi
         "flow": "detect", "now": now, "dry_run": c.dry_run,
         "candidates": [{"technology": w["candidate"]["technology"], "affected": w["candidate"]["affected"],
                         "source_urls": w["candidate"]["source_urls"], "dependency": w["candidate"]["dependency"],
-                        "adr": w["id"], "validate_errors": w["validate_errors"], "repaired": w["repaired"]} for w in written],
+                        "adr": w["id"], "validate_errors": w["validate_errors"], "repaired": w["repaired"],
+                        # 기술 분류 제안 (HYO-286) — 승인하면 앱이 radar-technologies.yaml에 반영한다
+                        **({"tech": {k: w["tech"].get(k) for k in ("relation", "id", "broader", "partOf", "slots", "dropped")}} if w.get("tech") else {})}
+                       for w in written],
         "skipped_existing": skipped, "dropped": dropped, "excluded": excluded, "draft_failed": failed,
         "pr": {"needed": needed, "opened": False, "branch": f"claude/radar-detect-{now[:10]}" if needed else None},
         "files_written": files, "remote_side_effects": [],

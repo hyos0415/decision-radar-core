@@ -69,6 +69,7 @@ jobs:
       - run: python desktop/backend/test_backend.py   # 스텁 · 임시 폴더 · 네트워크 없음 (실사용 모드는 임시 git repo + 로컬 원격)
       - run: python product/radar/test_engines.py     # 구독 CLI 엔진 — 가짜 CLI · 프로세스 종료가 OS마다 갈린다
       - run: python product/radar/test_export.py      # git 내보내기 — 승인 push · revisit 기록 커밋
+      - run: python product/radar/test_tech_classify.py   # 기술 분류 제안 — 코드 검사 · 분류 파일 줄 단위 반영 · detect classify 단계 (HYO-286)
       - run: python collector/tests/test_weekly.py    # 주간 사슬 · launchd plist — 가짜 러너 · 임시 git (HYO-99)
       - run: python collector/tests/test_health.py    # 출처 건강 검사 · 가짜 Linear (HYO-172) — radar-snapshots 재검사는 없으면 건너뜀
       - name: 계약(openapi.json)이 백엔드 모델과 같은가 (HYO-91)
@@ -97,6 +98,7 @@ jobs:
       - run: python desktop/backend/test_backend.py
       - run: python product/radar/test_engines.py
       - run: python product/radar/test_export.py
+      - run: python product/radar/test_tech_classify.py
       - run: python collector/tests/test_weekly.py
       - run: python collector/tests/test_health.py
       - run: python desktop/backend/export_openapi.py --check
@@ -123,5 +125,6 @@ jobs:
       - run: python desktop/backend/test_backend.py
       - run: python product/radar/test_engines.py
       - run: python product/radar/test_export.py
+      - run: python product/radar/test_tech_classify.py
       - run: python collector/tests/test_weekly.py
       - run: python collector/tests/test_health.py

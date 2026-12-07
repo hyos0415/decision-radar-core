@@ -160,6 +160,7 @@ checkpoint DB를 통째로 잃으면: 별도 파일이 있는 항목은 파일�
 - **왜 PR이 아닌가**: 제품이 시험하는 가설이 G4 「한곳에 모인 통합 UX」(판정문 반대 논거 E)다. Inbox 승인 + GitHub PR 머지는 결정을 두 곳으로 쪼개 가설을 시험하기 전에 제품을 스스로 약하게 만든다. 실사용 지표도 제품 쪽은 앱 이벤트로 잰다(비교 프로토콜 §7)
 - **안전장치**
   - 경로 허용 목록: **새** ADR 파일(`docs/adr/NNNN-*.md`)과 `.radar/items/` 아래만 커밋한다. 기존 ADR 파일은 못 고친다(쓰기도 `x` 모드)
+    — **변경 (2026-12-07, HYO-286, 사용자)**: 루트의 기술 분류 `radar-technologies.yaml`을 더했다. detect 초안의 분류 제안(별도 파일 `tech_proposal`)을 사람이 승인하는 커밋 — 앱 승인의 ADR 커밋, PR merge 뒤의 채택 기록 커밋 — 에만 같이 넣는다. 커밋 직전(원격을 따라잡은 뒤)의 파일에 줄 단위로 덧붙이고 `radar.py load_technologies`로 검사해 오류면 넣지 않는다(history `tech_failed`). PR에는 싣지 않는다 — 열린 PR 여럿이 같은 파일을 고치면 서로 충돌한다(본문에만 보인다)
   - **fast-forward push만**. 그 사이 사람이 push했으면 pull한 뒤 **재개 검사(§4)를 다시 돈다** — push 충돌은 「세상이 바뀌었다」는 뜻이다
   - 승인 하나 = 커밋 하나. git 이력이 감사 기록이고 되돌리기는 `git revert`
   - eval·dry-run에서는 내보내지 않는다(지금의 no-op Exporter)

@@ -809,6 +809,92 @@ def e_same_run_plus_outside_change(h, X, w):
     return all(ok for _, ok, _ in out), out
 
 
+TECH_TEXT = '''# 기술 분류 (테스트)
+"@context": {CTX}
+
+"@graph":
+
+  - "@id": "tech:foo"
+    "@type": "Technology"
+    label: "Foo"
+    note: "블록 모양"
+
+  - {{"@id": "tech:leann", "@type": "Technology", label: "LEANN", note: "흐름 모양"}}
+'''
+
+
+def tech_world(w):
+    """ADR repo 루트에 분류 파일 · 자리 파일을 커밋해 둔다 (HYO-286) — 그 커밋이 새 기준(base)."""
+    ctx_json = json.dumps(RADARPY.TECH_CONTEXT, ensure_ascii=False)
+    open(os.path.join(w.root, "radar-technologies.yaml"), "w", encoding="utf-8", newline="\n").write(TECH_TEXT.format(CTX=ctx_json))
+    open(os.path.join(w.root, "radar-slots.yaml"), "w", encoding="utf-8", newline="\n").write("slots:\n  - {id: gate-classifier}\n")
+    git(w.root, "add", "radar-technologies.yaml", "radar-slots.yaml")
+    git(w.root, "commit", "-q", "-m", "기술 분류")
+    git(w.root, "push", "-q", "origin", "main")
+    w.base = w.lhead()
+
+
+def hold_with_tech(w, h, ex, draft, item, tech):
+    return h.write_adr(w.ctx(), item, "detect", draft, lifecycle="REVIEW_CANDIDATE", final_lifecycle="REVIEW_CANDIDATE", by="graph",
+                       exporter=ex, hold_export=True, tech=tech)
+
+
+def tech_events(w, item):
+    return [e["event"] for e in w.item(item)["history"] if str(e.get("event", "")).startswith("tech_")]
+
+
+@scen
+def e_tech_proposal_on_approve(h, X, w):
+    """기술 분류 제안 (HYO-286) — 앱에서 승인하면 ADR · 별도 파일과 **같은 커밋**에 radar-technologies.yaml 변경이 들어간다.
+    반영 검사에 걸리는 제안(다른 기술과 이름이 겹친다)은 분류 파일을 건드리지 않고 ADR만 내보낸다 — tech_failed로 남는다"""
+    tech_world(w)
+    ex = w.ex(X)
+    new = {"relation": "new", "id": "tech:kopii-small", "label": "KoPII-small", "broader": [], "partOf": [], "slots": ["slot:gate-classifier"]}
+    hold_with_tech(w, h, ex, D1, "d-1", new)
+    r = h.review_item(w.ctx(), "d-1", "approve", exporter=w.ex(X))
+    files = w.commit_files(w.rhead())
+    shown = w.remote_show("radar-technologies.yaml")
+    ok1 = (r["state"] == "exported" and r.get("tech", {}).get("state") == "applied" and files.get("radar-technologies.yaml") == "M"
+           and len(files) == 3 and w.count() == 1 and '"@id": "tech:kopii-small"' in shown and "detect 제안" in shown
+           and tech_events(w, "d-1") == ["tech_applied"] and git(w.root, "status", "--porcelain") == ""
+           and "기술 분류 제안" not in open(os.path.join(w.root, w.item("d-1")["write_intent"]["path"]), encoding="utf-8").read())  # 본문 줄은 detect 흐름이 넣는다
+    clash = {"relation": "same", "id": "tech:foo", "label": "BarOCR", "alt": ["leann"], "slots": []}   # LEANN과 이름이 겹친다
+    hold_with_tech(w, h, ex, draft3(), "d-3", clash)
+    r3 = h.review_item(w.ctx(), "d-3", "approve", exporter=w.ex(X))
+    files3 = w.commit_files(w.rhead())
+    ok2 = (r3["state"] == "exported" and r3["tech"]["state"] == "failed" and "radar-technologies.yaml" not in files3 and len(files3) == 2
+           and w.remote_show("radar-technologies.yaml") == shown and tech_events(w, "d-3") == ["tech_failed"] and git(w.root, "status", "--porcelain") == "")
+    return ok1 and ok2, (ok1, ok2, r.get("tech"), files, r3.get("tech"), files3)
+
+
+@scen
+def e_tech_proposal_on_pr_merge(h, X, w):
+    """검토 PR 경로 — 분류 변경은 PR에 싣지 않고(열린 PR끼리 같은 파일을 고쳐 충돌한다) PR 본문에만 보이고, merge 뒤 채택 기록 커밋에 들어간다"""
+    tech_world(w)
+    ex = w.ex(X)
+    alias = {"relation": "same", "id": "tech:foo", "label": "FooNER", "alt": ["FooNER"], "slots": [], "reason": "근거 URL이 같다."}
+    hold_with_tech(w, h, ex, draft2(), "d-2", alias)
+
+    class Gh(_Gh):
+        def create(self, branch, base, title, body):
+            self.body = body
+            return super().create(branch, base, title, body)
+
+    gh = Gh(w)
+    r = h.open_review_pr(w.ctx(), "d-2", w.ex(X), gh)
+    rel = w.item("d-2")["write_intent"]["path"]
+    pr_files = w.commit_files(git(w.remote, "rev-parse", r["branch"]))
+    ok1 = pr_files == {rel: "A"} and "기술 분류 제안" in gh.body and "tech:foo" in gh.body
+    gh.merge(r["number"])
+    s = h.settle_review_pr(w.ctx(), "d-2", w.ex(X), gh)
+    files = w.commit_files(w.rhead())
+    shown = w.remote_show("radar-technologies.yaml")
+    ok2 = (s["state"] == "merged" and s.get("tech", {}).get("state") == "applied" and s["record"]["state"] == "exported"
+           and files == {".radar/items/d-2.yaml": "A", "radar-technologies.yaml": "M"} and '    alt: ["FooNER"]' in shown
+           and tech_events(w, "d-2") == ["tech_applied"] and git(w.root, "status", "--porcelain") == "")
+    return ok1 and ok2, (ok1, ok2, pr_files, s, files)
+
+
 class CountingProc:
     """subprocess 대역 — git 호출 수를 센다 (실제 실행은 넘긴다)."""
 
@@ -1087,6 +1173,15 @@ def load_src(src, patches, modname):
 
 X_GUARD = '''if a in ("-f", "--force", "--force-with-lease", "--mirror", "--delete") or a.startswith("+") or a.startswith("--force"):'''
 MUTANTS = [
+    ("앱 승인 커밋에 기술 분류 제안을 반영하지 않음 (HYO-286)", "hitl",
+     [("        tech_apply()\n        save_item(ctx, item)\n\n    def undo():", "        save_item(ctx, item)\n\n    def undo():")],
+     ["e_tech_proposal_on_approve"]),
+    ("PR merge 기록 커밋에 기술 분류 제안을 반영하지 않음 (HYO-286)", "hitl",
+     [("    def before():\n        tech_apply()\n        save_item(ctx, item)\n\n    r = ex.publish", "    def before():\n        save_item(ctx, item)\n\n    r = ex.publish")],
+     ["e_tech_proposal_on_pr_merge"]),
+    ("내보내기 허용 목록에 분류 파일이 없음 (HYO-286)", "export",
+     [("ALLOW_ADR.match(rel) or ALLOW_ITEM.match(rel) or ALLOW_TECH.match(rel)", "ALLOW_ADR.match(rel) or ALLOW_ITEM.match(rel)")],
+     ["e_tech_proposal_on_approve"]),
     ("기록용 칸 포함 (revisit_last_checked도 해시)", "hitl", [("if k not in MACHINE_KEYS_ANYWHERE and not (top and k in MACHINE_FIELDS)}  # MUT:machine", "if True}  # MUT:machine")],
      ["f_machine_fields_only", "f_condition_body_and_nested_machine_key"]),
     ("스택 절 무시", "hitl", [('and old.get("stack") == new.get("stack"))  # MUT:stack', "and True)  # MUT:stack")], ["f_stack_sections"]),
