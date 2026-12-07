@@ -26,8 +26,11 @@ ALLOW_ITEM = re.compile(r"^\.radar/items/[^/\\][^\\]*$")
 RACE_MARKERS = ("non-fast-forward", "fetch first", "rejected", "stale info")  # push가 「앞서 있어서」 거부된 것으로 본다
 
 
+ALLOW_TECH = re.compile(r"^radar-technologies\.yaml$")   # 기술 분류 — 승인 커밋에 제안을 반영할 때만 (HYO-286)
+
+
 def path_allowed(rel):
-    return bool(ALLOW_ADR.match(rel) or ALLOW_ITEM.match(rel))
+    return bool(ALLOW_ADR.match(rel) or ALLOW_ITEM.match(rel) or ALLOW_TECH.match(rel))
 
 
 class ExportRefused(Exception):

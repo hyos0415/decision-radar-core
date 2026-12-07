@@ -53,8 +53,8 @@ print("2. detect 흐름 (plain Python — ADR 0030, HYO-220)")
 src = open(os.path.join(HERE, "detect.py"), encoding="utf-8").read()
 from radar import detect as detect_mod  # noqa: E402
 flow = detect_mod.detect_flow(Ctx(radar_py="x", env={}, adr_dir=".", targets={}, dry_run=True), object())
-check("단계 = {load, triage, draft, write, repair, report} — status 단계 · 승인 우회 단계 없음",
-      tuple(flow.steps) == detect_mod.STEPS == ("load", "triage", "draft", "write", "repair", "report"), tuple(flow.steps))
+check("단계 = {load, triage, draft, classify, write, repair, report} — status 단계 · 승인 우회 단계 없음 (classify = 기술 분류 제안, HYO-286)",
+      tuple(flow.steps) == detect_mod.STEPS == ("load", "triage", "draft", "classify", "write", "repair", "report"), tuple(flow.steps))
 check("흐름 코드가 langgraph를 부르지 않는다", not re.search(r"^\s*(from|import) langgraph", src, re.M))
 check("detect 상태 합치기: drafts · p3는 이어 붙이고 나머지는 덮는다",
       detect_mod.merge({"p3": [1], "drafts": ["a"], "kept": [1]}, {"p3": [2], "drafts": ["b"], "kept": []}) == {"p3": [1, 2], "drafts": ["a", "b"], "kept": []})

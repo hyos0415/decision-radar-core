@@ -41,6 +41,8 @@ class StubChat:
                 return stub_policy.detect_triage_step(self.script, prompt)
             if "<repair>" in prompt:
                 return stub_policy.detect_repair_step(self.script, prompt)
+            if "## 새로 들어온 초안" in prompt:  # 기술 분류 제안 (HYO-286, tech_classify.prompt)
+                return stub_policy.detect_classify_step(self.script, prompt)
             return stub_policy.detect_draft_step(self.script, prompt)
         return stub_policy.capture_step(self.script, results)
 

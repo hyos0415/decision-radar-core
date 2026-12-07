@@ -44,3 +44,13 @@ def detect_draft_step(script, prompt):
 def detect_repair_step(script, prompt):
     data = json.loads(REPAIR.search(prompt).group(1))
     return ("final", script["detect"].get("repairs", {}).get(data["news"]["url"], data["draft"]))
+
+
+def detect_classify_step(script, prompt):
+    """기술 분류 제안 (HYO-286) — 초안마다 「새 기술 · 관계 없음」. 판단표(script["detect"]["classify"])에 technology가 있으면 그 답.
+    모델 판단이 아니다 — 같은 기술은 코드의 정규화(tech_classify.proposals)가 잡는다."""
+    rows = [json.loads(ln) for ln in prompt.split("## 새로 들어온 초안", 1)[1].splitlines()[1:] if ln.startswith("{")]
+    table = (script.get("detect") or {}).get("classify") or {}
+    out = [{"adr": r["adr"], "same_as": None, "broader": [], "part_of": [], "slots": [], "reason": "스텁 — 판단표에 없음",
+            **table.get(r["technology"], {})} for r in rows]
+    return ("final", {"drafts": out})

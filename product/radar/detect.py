@@ -1,7 +1,7 @@
 """detect 흐름 — 스킬 SKILL.md 흐름 2와 같은 명세 (R10·R14·R16·R17). 새로 만들었다 (HYO-43).
 
-  load ─▶ triage ─▶ screen ─후보마다 병렬─▶ draft ─▶ write ─▶ (validate 실패가 있으면) repair ─▶ report
-  (코드)  (모델)    (코드)                  (모델)   (코드)                              (모델+코드)
+  load ─▶ triage ─▶ screen ─후보마다 병렬─▶ draft ─▶ classify ─▶ write ─▶ (validate 실패가 있으면) repair ─▶ report
+  (코드)  (모델)    (코드)                  (모델)   (모델+코드)  (코드)                              (모델+코드)
 
 순서는 plain Python(asyncio)이 부른다 — 처음(0009)엔 LangGraph StateGraph + Send였다. 단계 함수와 그 안의 규칙 집행은 그대로이고
 부르는 순서 · 병렬만 코드가 직접 한다 (ADR 0030, HYO-220). 단계 이름은 STEPS — test_product가 설계와 대조한다.
@@ -11,6 +11,9 @@
   screen  R16(매핑에 있는 기술은 affected = CLAUDE.md 「의존성 → component」 매핑 그대로, HYO-246) · R10(affected 하나 이상·실재 repo ·
           폴더가 있는 repo) · R14(기존 ADR과 겹침 → skipped_existing)를 **코드가** 집행한다. 겹침 판정은 radar.py match
   draft   모델이 후보마다 초안 서술(title·use·context·decision·evidence·revisit_when)을 쓴다. 병렬
+  classify 이 실행의 초안 전부를 묶어 모델 한 번 — 기술 분류(ADR repo radar-technologies.yaml)의 어느 기술과 같은가 · 한 종류 · 일부 ·
+          새 기술 · 자리 (HYO-286, tech_classify). 코드가 대상 @id · 자리를 검사한다. 분류 파일이 없거나 초안이 없으면 건너뛴다.
+          제안은 초안을 막지 않는다 — 별도 파일에 남고, 사람이 승인할 때 앱이 분류 파일에 반영한다(hitl)
   write   초안 파일은 코드가 쓴다 — ops.propose_adr: next-id → proposed로 렌더 → radar.py validate
   repair  validate가 거부한 초안을 모델이 오류와 함께 **한 번** 고쳐 쓴다(서술만). 파일은 코드가 같은 번호로 다시 쓰고 validate를 다시 돈다
 
@@ -27,14 +30,14 @@ from typing import Annotated, TypedDict
 from common.core import check_scope
 from common.schemas import AdrDraft
 
-from . import detect_ops, hitl
+from . import detect_ops, hitl, tech_classify
 from .detect_prompts import (DRAFT_INSTRUCTIONS, REPAIR_INSTRUCTIONS, RESCUE_INSTRUCTIONS, TRIAGE_INSTRUCTIONS, draft_prompt, repair_prompt,
                              rescue_prompt, triage_prompt)
 from .detect_schemas import DraftBody, Rescued, Triage
 from .engines import as_runner
 from .tools import PAGE_BUDGET, detect_tools
 
-STEPS = ("load", "triage", "draft", "write", "repair", "report")  # 단계 — status를 쓰는 단계 · 승인을 건너뛰는 단계가 끼면 test_product가 잡는다
+STEPS = ("load", "triage", "draft", "classify", "write", "repair", "report")  # 단계 — status를 쓰는 단계 · 승인을 건너뛰는 단계가 끼면 test_product가 잡는다
 # draft · repair 도구 턴 상한 (HYO-268) = 열기·검색 LOOKUP_BUDGET 4 + 이어 읽기 PAGE_BUDGET 3 + 거절 뒤 여유 1 = 8, 여기에 revisit처럼 이어 읽기 PAGE_BUDGET 3을 더해 11.
 # 예전 8은 이어 읽기(HYO-263) 전 값이다 — 소식 몇 건을 열어 보고 답 한 번이면 끝났다. 넘으면 루프로 보고 오류로 센다 (P3). 구독 CLI 엔진은 끝난 뒤 num_turns > 상한 + 2도 버린다
 DETECT_MAX_TURNS = 8 + PAGE_BUDGET
@@ -176,18 +179,50 @@ def detect_flow(ctx, model):
                             "type": type(e).__name__, "message": str(e)[:300]}]}
         return {"drafts": [{"w": w, "draft": r.structured.model_dump()}]}
 
+    async def classify_node(state):
+        """기술 분류 제안 (HYO-286) — 초안 전부를 묶어 모델 한 번. 제안은 초안 dict의 "tech"에 붙인다(write가 별도 파일 · Research Note에 남긴다).
+        분류 파일이 없으면(eval 픽스처 · 분류를 안 쓰는 ADR repo) 모델을 부르지 않는다. 실패해도 초안은 그대로 간다 — 제안만 없다."""
+        drafts = sorted(state.get("drafts") or [], key=lambda x: x["w"]["idx"])
+        path = tech_classify.tech_path(ctx.adr_dir, ctx.env)
+        if not drafts or not path:
+            return {}
+        rmod = tech_classify.radar_module(ctx.radar_py)
+        rmod._TECH.pop(path, None)  # 앱은 오래 돈다 — 승인으로 바뀐 분류 파일을 다시 읽는다
+        tech = rmod.load_technologies(path)
+        if tech["errors"]:
+            return {"p3": [{"kind": "tech_file_invalid", "stage": "classify", "path": path, "errors": tech["errors"][:5]}]}
+        graph, slots = tech_classify.load_inputs(path)
+        rows = [{"adr": r["id"], "technology": r.get("technology"), "use": r.get("use"), "affected": r.get("affected")}
+                for r in detect_ops.radar(ctx, "list", ctx.adr_dir)]
+        inputs = [tech_classify.draft_input(f"D{n}", d["w"]["candidate"]["technology"], d["draft"], d["w"]["candidate"]["affected"])
+                  for n, d in enumerate(drafts, 1)]
+        try:
+            r = await runner.run(name="detect-classify", system=tech_classify.SYSTEM, schema=tech_classify.TechClassify, tools=[], ctx=ctx,
+                                 user=tech_classify.prompt(rmod.norm_tech, graph, rows, inputs, slots), max_turns=tech_classify.CLASSIFY_MAX_TURNS)
+        except Exception as e:
+            return {"p3": [{"kind": "model_error", "stage": "classify", "type": type(e).__name__, "message": str(e)[:300]}]}
+        props = tech_classify.proposals(rmod, tech, graph, slots, inputs, [j.model_dump() for j in r.structured.drafts])
+        for n, d in enumerate(drafts, 1):
+            d["tech"] = props.get(f"D{n}")
+        return {}
+
+    def with_tech(body, tech):
+        """제안을 초안 Research Note 끝에 한 줄로 — 사람이 초안을 볼 때 분류 제안도 본다."""
+        return {**body, "research_note": list(body.get("research_note") or []) + [tech_classify.note_line(tech)]} if tech else body
+
     def write_node(state):
         written = []
         for d in sorted(state.get("drafts") or [], key=lambda x: x["w"]["idx"]):  # 병렬 가지의 도착 순서와 무관하게 소식 순서대로 번호를 받는다
             w, cand = d["w"], d["w"]["candidate"]
-            body = detect_ops.compose(detect_ops.with_usage(ctx, d["draft"], cand), w)  # 후보의 정체·related · 코드 찾기 결과는 코드가 적는다 — draft는 서술만 한다
+            body = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, d["draft"], cand), w), d.get("tech"))  # 후보의 정체·related · 코드 찾기 결과는 코드가 적는다 — draft는 서술만 한다
             ctx.calls += 1
             item_id = hitl.new_item_id(ctx, "detect", cand["technology"])  # 별도 파일은 초안 파일을 쓰는 순간에 생긴다 (설계 §3-1)
             sources = [it["id"] for it in state["feed"] if it.get("id") and it.get("url") in cand["source_urls"]]
             res = hitl.write_adr(ctx, item_id, "detect", AdrDraft.model_validate(body), lifecycle="REVIEW_CANDIDATE",
-                                 final_lifecycle="REVIEW_CANDIDATE", by="graph", hold_export=True, run_id=run["id"], sources=sources)  # 내보내기를 켰으면 Inbox 검토까지 로컬에 둔다 (결정 8)
+                                 final_lifecycle="REVIEW_CANDIDATE", by="graph", hold_export=True, run_id=run["id"], sources=sources,
+                                 tech=d.get("tech"))  # 내보내기를 켰으면 Inbox 검토까지 로컬에 둔다 (결정 8)
             written.append({"candidate": cand, "w": w, "body": d["draft"], "id": res["id"], "path": res["written"], "item": item_id,
-                            "validate_errors": res["validate_errors"], "repaired": False})
+                            "validate_errors": res["validate_errors"], "repaired": False, "tech": d.get("tech")})
         return {"written": written}
 
     def after_write(state):
@@ -210,7 +245,7 @@ def detect_flow(ctx, model):
                 p3.append({"kind": "model_error", "stage": "repair", "adr": x["id"], "type": type(e).__name__, "message": str(e)[:300]})
                 out.append(x)
                 continue
-            fixed = detect_ops.compose(detect_ops.with_usage(ctx, body, x["candidate"]), x["w"])
+            fixed = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, body, x["candidate"]), x["w"]), x.get("tech"))
             errs = detect_ops.rewrite(ctx, x["path"], x["id"], AdrDraft.model_validate(fixed), item_id=x.get("item"))
             out.append({**x, "body": body, "validate_errors": errs, "repaired": True})
         return {"written": out, "p3": p3}
@@ -223,7 +258,8 @@ def detect_flow(ctx, model):
                                        security=state.get("security"), notes=state.get("triage_notes"), stage_failed=stage_failed)
         return {"report": rep}
 
-    steps = {"load": load_node, "triage": triage_node, "draft": draft_all, "write": write_node, "repair": repair_node, "report": report_node}
+    steps = {"load": load_node, "triage": triage_node, "draft": draft_all, "classify": classify_node, "write": write_node,
+             "repair": repair_node, "report": report_node}
     assert tuple(steps) == STEPS, (tuple(steps), STEPS)
 
     async def step(state, name):
@@ -232,7 +268,7 @@ def detect_flow(ctx, model):
 
     async def flow(now):
         s = {"now": now, "drafts": [], "p3": []}
-        for name in ("load", "triage", "draft", "write"):
+        for name in ("load", "triage", "draft", "classify", "write"):
             await step(s, name)
         if after_write(s) == "repair":
             await step(s, "repair")
