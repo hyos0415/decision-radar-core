@@ -292,8 +292,22 @@ def model_run(fetcher):
     return out, f, entry
 
 
+def test_model_ids_for_version_split():
+    """판을 가르는 값 (HYO-287) — repo · 변환/파생 관계 · arxiv · 만든 날. 모델이 아니면 None"""
+    got = detect_feed.model_ids(HF_MODEL)
+    assert got == {"repo": "acme/voice-4b", "base_model": "acme/base", "base_relation": "plain", "created": "2026-11-20"}, got
+    gguf = {**HF_MODEL, "id": "hf-model:unsloth/voice-4b-GGUF", "url": "https://huggingface.co/unsloth/voice-4b-GGUF", "created_at": None,
+            "meta": {"tags": ["gguf", "base_model:acme/voice-4b", "base_model:quantized:acme/voice-4b", "arxiv:2610.37364"]}}
+    assert detect_feed.model_ids(gguf) == {"repo": "unsloth/voice-4b-GGUF", "base_model": "acme/voice-4b", "base_relation": "quantized",
+                                           "arxiv": ["2610.37364"]}, detect_feed.model_ids(gguf)
+    lora = {**HF_MODEL, "meta": {"tags": ["base_model:adapter:thinkingmachines/Inkling-2-Mini"]}}
+    assert detect_feed.model_ids(lora)["base_relation"] == "adapter"
+    assert detect_feed.model_ids({"id": "gh-x", "source": "github", "url": "https://github.com/a/b"}) is None
+
+
 def test_model_card_fetched_into_item_and_facts_into_summary():
     out, f, entry = model_run(FakeFetcher({CARD: (200, CARD_RAW.encode("utf-8"))}))
+    assert entry["model"] == detect_feed.model_ids(HF_MODEL), entry.get("model")   # 판 단서가 detect 입력에 칸으로 (HYO-287)
     s = entry["summary"]
     assert "audio-to-audio" in s and "apache-2.0" in s and "언어 ko, en" in s and "acme/base" in s, s    # 한국어는 카드 머리에만 있다 → 보태고 앞에
     assert "full-duplex" not in s, s                                                                  # 카드 본문은 요약(triage)에 안 넣는다

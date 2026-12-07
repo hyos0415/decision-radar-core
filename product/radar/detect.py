@@ -147,10 +147,13 @@ def detect_flow(ctx, model):
         silent = detect_ops.unanswered(feed, cands, excluded)  # 다시 물어도 답이 없는 소식 — 버린 것으로 적되 사람이 보게 따로 센다
         excluded += [{"url": u, "reason": "거르기도 되돌리기도 답하지 않았다 — 판정 없음", "why": "other", "unanswered": True} for u in silent]
         renamed = detect_ops.fix_names(cands, detect_ops.gate_tech(ctx))  # technology는 관문이 붙인 이름으로 (실행마다 Electron / Node.js로 갈렸다)
+        # 의존성이 아닌 모델은 근거의 HF 모델 repo 이름으로 · 서로 다른 모델은 후보를 나눈다 (HYO-287 — 계열 이름으로 뭉개져 R14가 중복을 놓쳤다)
+        model_named = detect_ops.fix_model_names(cands, feed)
         # affected는 코드가 맞춘다 — 자리 후보는 자리 설정의 component로(HYO-219), 그 뒤 매핑에 있는 기술은 매핑 그대로(R16, HYO-246 — 의존성이면 매핑이 이긴다)
         slot_fixed = detect_ops.fix_slot_affected(cands, feed)
         r16 = detect_ops.fix_affected(cands, detect_ops.dependency_map(ctx))
-        notes = {"folded": folded, "missing": missing, "unanswered": silent, "renamed": renamed, "slot_affected": slot_fixed, "r16": r16,
+        notes = {"folded": folded, "missing": missing, "unanswered": silent, "renamed": renamed, "model_named": model_named,
+                 "slot_affected": slot_fixed, "r16": r16,
                  "missing_targets": state.get("missing") or []}
         kept, skipped, dropped = detect_ops.screen(ctx, cands, state["feed"], missing=state.get("missing") or ())
         excluded = detect_ops.check_unused(ctx, excluded)  # 「안 쓴다」는 말을 repo_grep 기록과 대조 (HYO-205)
@@ -192,9 +195,13 @@ def detect_flow(ctx, model):
         if tech["errors"]:
             return {"p3": [{"kind": "tech_file_invalid", "stage": "classify", "path": path, "errors": tech["errors"][:5]}]}
         graph, slots = tech_classify.load_inputs(path)
-        rows = [{"adr": r["id"], "technology": r.get("technology"), "use": r.get("use"), "affected": r.get("affected")}
-                for r in detect_ops.radar(ctx, "list", ctx.adr_dir)]
-        inputs = [tech_classify.draft_input(f"D{n}", d["w"]["candidate"]["technology"], d["draft"], d["w"]["candidate"]["affected"])
+        # 기존 ADR — 판 단서로 근거의 repo id도 (HYO-287)
+        rows = [{"adr": x["id"], "technology": fm.get("technology"), "use": fm.get("use"), "affected": fm.get("affected") or [],
+                 "repos": sorted({r for r in (tech_classify.repo_id(e.get("url")) for e in fm.get("evidence") or [] if isinstance(e, dict)) if r})}
+                for x in rmod.load_all(ctx.adr_dir) for fm in [x["fm"] or {}]]
+        by_url = {it.get("url"): it for it in state.get("feed") or []}
+        inputs = [tech_classify.draft_input(f"D{n}", d["w"]["candidate"]["technology"], d["draft"], d["w"]["candidate"]["affected"],
+                                            tech_classify.ids_for(d["w"]["candidate"].get("source_urls") or [], by_url))
                   for n, d in enumerate(drafts, 1)]
         try:
             r = await runner.run(name="detect-classify", system=tech_classify.SYSTEM, schema=tech_classify.TechClassify, tools=[], ctx=ctx,

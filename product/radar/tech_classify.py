@@ -39,6 +39,10 @@ SYSTEM = """너는 기술 결정 기록(ADR)의 「기술 분류」를 관리한
 - 대상으로 쓸 수 있는 id는 기존 분류의 id, 또는 이 목록에서 **앞서 나온** 초안의 새 기술 id(`new:<초안 키>`)뿐이다
 - 기존 분류에 없는 상위 계열이 필요하면 새로 만들지 말고, 같은 계열의 앞선 초안을 broader로 가리킨다 (형제 관계가 같은 상위로 이어지게)
 - same_as를 고르면 broader · part_of는 비운다 (같은 기술이면 그 기술의 관계를 따른다). slots는 이 초안이 맡으려는 자리를 적는다
+- **판 단서**(초안의 ids · 기존 ADR의 repos)를 먼저 본다. Hugging Face 모델 repo(hf:)가 같으면 같은 기술이다. base_relation이 quantized(GGUF 등 변환판)면
+  그 base_model과 같은 기술이고, finetune · adapter · merge면 다른 기술이다(파생 — 원본을 broader로). 같은 계열이라도 세대 · 크기가 다르거나
+  arxiv 번호의 연월(앞 네 자리)이나 created(repo를 만든 날 — 출시 시기)가 크게 다르면 다른 판이다 — same이 아니다.
+  GitHub repo(gh:)는 한 repo에 여러 패키지가 들 수 있어 그것만으로 same이 아니다
 - 확신이 없으면 same_as가 아니라 새 기술로 둔다 — same은 중복 초안을 막는 데 쓰여서, 틀리면 소식이 사라진다
 - reason에 무엇을 보고 정했는지 한두 문장 (어느 필드의 어떤 말)
 """
@@ -100,25 +104,51 @@ def prompt(norm, existing, adr_rows, drafts, slots):
     affected, evidence, body}. norm = radar.norm_tech. 측정(eval/tech-classify/measure.py)과 같은 모양."""
     used = {}
     for r in adr_rows:
-        used.setdefault(norm(r.get("technology")), []).append({"adr": r["adr"], "use": r.get("use"), "affected": r.get("affected") or []})
+        used.setdefault(norm(r.get("technology")), []).append({"adr": r["adr"], "use": r.get("use"), "affected": r.get("affected") or [],
+                                                               **({"repos": r["repos"]} if r.get("repos") else {})})
     ex = []
     for e in existing:
         names = {norm(x) for x in [e.get("label"), *e.get("alt", []), *e.get("hidden", [])]}
         ex.append({"id": e["@id"], "label": e.get("label"), **{k: e[k] for k in ("alt", "broader", "partOf", "slots") if e.get(k)},
                    "adrs": [a for n in sorted(names) for a in used.get(n, [])]})
     sl = [{k: s.get(k) for k in ("id", "name", "repo", "component", "role", "kinds") if s.get(k)} for s in slots]
-    dr = [{k: d.get(k) for k in ("adr", "technology", "title", "use", "affected", "evidence", "body")} for d in drafts]
+    dr = [{k: d.get(k) for k in ("adr", "technology", "title", "use", "affected", "evidence", "ids", "body") if k != "ids" or d.get("ids")}
+          for d in drafts]
     return ("## 자리 프로필\n" + yaml.safe_dump(sl, allow_unicode=True, sort_keys=False) +
             "\n## 기존 분류\n" + yaml.safe_dump(ex, allow_unicode=True, sort_keys=False) +
             f"\n## 새로 들어온 초안 ({len(dr)}건, 순서대로 — 앞선 초안의 새 기술은 new:<키>로 가리킨다)\n" +
             "\n".join(json.dumps(d, ensure_ascii=False) for d in dr) + "\n")
 
 
-def draft_input(key, technology, body, affected):
-    """detect 초안(DraftBody dict) → 프롬프트의 초안 한 줄."""
+_HF = re.compile(r"^https?://huggingface\.co/(?!papers/|datasets/|spaces/|docs/|blog/|collections/|models\b)([^/\s?#]+)/([^/\s?#]+)", re.I)
+_GH = re.compile(r"^https?://github\.com/([^/\s?#]+)/([^/\s?#]+)", re.I)
+
+
+def repo_id(url):
+    """URL → `hf:조직/이름` · `gh:조직/repo` (소문자), 아니면 None — 판 단서 (HYO-287)."""
+    for kind, rx in (("hf", _HF), ("gh", _GH)):
+        m = rx.match((url or "").strip())
+        if m:
+            return f"{kind}:{m.group(1).lower()}/{re.sub(r'[.]git$', '', m.group(2).lower())}"
+    return None
+
+
+def ids_for(urls, feed_by_url=None):
+    """근거 URL들 → 판 단서 목록 [{repo, base_model?, base_relation?, arxiv?}] — 피드 항목의 model 칸(pipeline/detect_feed.model_ids)을 붙인다."""
+    out = []
+    for u in urls:
+        rid = repo_id(u)
+        if rid:
+            m = ((feed_by_url or {}).get(u) or {}).get("model") or {}
+            out.append({"repo": rid, **{k: m[k] for k in ("base_model", "base_relation", "arxiv", "created") if m.get(k)}})
+    return out
+
+
+def draft_input(key, technology, body, affected, ids=None):
+    """detect 초안(DraftBody dict) → 프롬프트의 초안 한 줄. ids = 근거의 판 단서(ids_for)."""
     text = "\n".join([body.get("context") or "", body.get("decision") or "", *(body.get("research_note") or [])]).strip()
     return {"adr": key, "technology": technology, "title": body.get("title"), "use": body.get("use"), "affected": affected,
-            "evidence": [e.get("url") for e in body.get("evidence") or [] if isinstance(e, dict)], "body": text[:BODY_CHARS]}
+            "evidence": [e.get("url") for e in body.get("evidence") or [] if isinstance(e, dict)], "ids": ids or [], "body": text[:BODY_CHARS]}
 
 
 # ── 모델 답 → 제안 (코드 검사) ──
@@ -161,14 +191,17 @@ def proposals(radar, tech, graph, slots, drafts, judged):
             (sl.append(f"slot:{s}") if s in slot_ids else dropped.append(f"slot:{s}"))
         name = norm(d["technology"])
         target = tech["names"].get(name) or run_names.get(name) or (resolve(j["same_as"]) if j.get("same_as") else None)
+        # HF 모델 repo 경로는 숨은 이름으로 남긴다 (HYO-287) — 다음에 그 repo의 이름으로 오면 같은 기술로 찾아진다. 다른 기술의 이름과 겹치면 뺀다
+        repos = [i["repo"][3:] for i in d.get("ids") or [] if str(i.get("repo", "")).startswith("hf:")]
+        hidden = [h for h in dict.fromkeys(repos) if norm(h) != name and tech["names"].get(norm(h)) in (None, target)]
         if target:
             p = {"relation": "same", "id": target, "label": d["technology"],
                  "alt": [] if name in tech["names"] or name in run_names else [d["technology"]],
-                 "broader": [], "partOf": [], "slots": sl, "run_target": target not in known}
+                 "hidden": hidden, "broader": [], "partOf": [], "slots": sl, "run_target": target not in known}
         else:
             nid = _new_id(norm, d["technology"], known | set(keymap.values()))
             ups = {k: [x for x in (resolve(t) for t in j.get(src) or []) if x] for k, src in (("broader", "broader"), ("partOf", "part_of"))}
-            p = {"relation": "new", "id": nid, "label": d["technology"], "alt": [], **ups, "slots": sl}
+            p = {"relation": "new", "id": nid, "label": d["technology"], "alt": [], "hidden": hidden, **ups, "slots": sl}
         keymap[f"new:{d['adr']}"] = p["id"]
         run_names.setdefault(name, p["id"])
         out[d["adr"]] = {**p, "reason": j.get("reason") or "", "dropped": dropped}
@@ -225,7 +258,7 @@ def _find(lines, oid):
 def _merge(e, p):
     """기존 항목에 같은 기술 제안의 alt · slots를 더한다 (있는 것은 두고)."""
     e = dict(e)
-    for k, add in (("alt", p.get("alt") or []), ("slots", p.get("slots") or [])):
+    for k, add in (("alt", p.get("alt") or []), ("hidden", p.get("hidden") or []), ("slots", p.get("slots") or [])):
         cur = list(e.get(k) or [])
         cur += [x for x in add if x not in cur]
         if cur:
@@ -245,8 +278,8 @@ def apply_text(text, p, adr, date):
         p = {**p, "broader": [x for x in p.get("broader") or [] if x in ids], "partOf": [x for x in p.get("partOf") or [] if x in ids]}
         if _find(lines, p["id"]):
             return text  # 이미 들어갔다 (다시 돈 내보내기)
-        e = {"@id": p["id"], "@type": "Technology", "label": p["label"], "broader": p.get("broader"), "partOf": p.get("partOf"),
-             "slots": p.get("slots"), "note": f"ADR {adr} — detect 제안 {date} (HYO-286)"}
+        e = {"@id": p["id"], "@type": "Technology", "label": p["label"], "hidden": p.get("hidden"), "broader": p.get("broader"),
+             "partOf": p.get("partOf"), "slots": p.get("slots"), "note": f"ADR {adr} — detect 제안 {date} (HYO-286)"}
         body = text.rstrip("\n")
         return body + "\n" + flow_line(e) + "\n"
     f = _find(lines, p["id"])
@@ -267,7 +300,7 @@ def apply_text(text, p, adr, date):
         return "\n".join(lines)
     block = lines[i:j]
     ind = " " * (len(block[0]) - len(block[0].lstrip()) + 2)
-    for k, add in (("alt", p.get("alt") or []), ("slots", p.get("slots") or [])):
+    for k, add in (("alt", p.get("alt") or []), ("hidden", p.get("hidden") or []), ("slots", p.get("slots") or [])):
         if not add:
             continue
         at = next((n for n, ln in enumerate(block) if ln.startswith(f"{ind}{k}:")), None)
@@ -278,9 +311,9 @@ def apply_text(text, p, adr, date):
         new_ln = f"{ind}{k}: [" + ", ".join(_q(x) for x in merged) + "]"
         if at is not None:
             block[at] = new_ln
-        else:  # label(또는 alt) 바로 뒤에 넣는다
-            after = max((n for n, ln in enumerate(block) if ln.startswith(f"{ind}label:") or ln.startswith(f"{ind}alt:")), default=0)
-            block.insert(after + 1, new_ln)
+        else:  # note 앞에(없으면 끝에) 넣는다
+            note = next((n for n, ln in enumerate(block) if ln.startswith(f"{ind}note:")), len(block))
+            block.insert(note, new_ln)
     lines[i:j] = block
     return "\n".join(lines)
 

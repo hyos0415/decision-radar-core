@@ -9,6 +9,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -293,6 +294,11 @@ def test_adr_repo_technologies():
     not_tech = {"0010", "0030"}
     missing = {}
     files = sorted((root / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md"))
+    # 검토 중인 초안(작업 트리에만 있는 파일)은 뺀다 — 그 분류는 승인할 때 앱이 넣는다 (HYO-286). git이 아니면 전부 본다
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "docs/adr"], capture_output=True, text=True)
+    if p.returncode == 0:
+        tracked = {Path(x).name for x in p.stdout.split()}
+        files = [f for f in files if f.name in tracked]
     for f in files:
         m = re.search(r"^technology:\s*(.+?)\s*$", f.read_text(encoding="utf-8"), re.M)
         if m and f.name[:4] not in not_tech and radar.norm_tech(m.group(1).strip("\"'")) not in tech["names"]:

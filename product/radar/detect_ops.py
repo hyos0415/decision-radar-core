@@ -241,7 +241,8 @@ def screen(c, candidates, feed=None, missing=()):
     """후보마다 R10·R14를 코드로 집행한다. R16(의존성 릴리스의 affected = 매핑)은 그 앞의 fix_affected가 맞춘다.
 
     R10  affected가 비었거나 대상 repo에 없는 repo · 폴더가 없는 대상 repo(missing — 매핑을 못 읽어 component가 근거 없다)를 가리키면 버린다 → dropped
-    R14  radar.py match가 overlap(기술 같고 component 겹침)을 주면 초안을 만들지 않는다 → skipped.
+    R14  radar.py match가 overlap(기술 같고 component 겹침)을 주면 초안을 만들지 않는다 → skipped. 「기술 같음」에는 근거의 HF 모델 repo가
+         기존 ADR 근거와 같은 것도 든다 (--source, HYO-287)
          의존성 릴리스 대응형 ADR은 같은 릴리스일 때만 overlap — 릴리스 표기는 소식 제목 (R14 변경 2026-10-23, HYO-136)
     남은 후보는 related(같은 기술이거나 같은 component의 ADR)와 함께 돌려준다 — 초안 본문에 적는다.
     """
@@ -259,7 +260,8 @@ def screen(c, candidates, feed=None, missing=()):
         rel = release_of(cand, feed)
         for a in aff:
             m = radar(c, "match", c.adr_dir, "--technology", cand["technology"], "--repo", a["repo"], "--component", a["component"],
-                      *(("--release", rel) if rel else ()))
+                      *(("--release", rel) if rel else ()),
+                      *(x for u in cand.get("source_urls") or [] for x in ("--source", u)))  # HF 모델 repo가 같으면 같은 기술 (HYO-287)
             overlap += [x for x in m["overlap"] if x not in overlap]
             for r in m["related"]:
                 related.setdefault(r["id"], r)
@@ -380,6 +382,54 @@ def fix_names(cands, tech_of):
             changed.append({"source_urls": list(urls), "model": cand["technology"], "gate": gate})
             cand["technology"] = gate
     return changed
+
+
+HF_REPO = re.compile(r"^https?://huggingface\.co/(?!papers/|datasets/|spaces/|docs/|blog/|collections/|models\b)([^/\s?#]+)/([^/\s?#]+)", re.I)
+
+
+def hf_repo(url):
+    """Hugging Face 모델 URL → `조직/이름` (대소문자는 URL 그대로), 아니면 None."""
+    m = HF_REPO.match(url or "")
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def _model_root(url, feed_by_url):
+    """소식 URL → 원본 모델 repo. 변환판(base_model … quantized — GGUF 등)은 원본에 묶고, 파인튜닝 · 어댑터는 다른 모델로 둔다."""
+    rid = hf_repo(url)
+    if not rid:
+        return None
+    m = (feed_by_url.get(url) or {}).get("model") or {}
+    return m["base_model"] if m.get("base_relation") == "quantized" and m.get("base_model") else rid
+
+
+def fix_model_names(cands, feed):
+    """의존성이 아닌 후보의 technology를 근거의 Hugging Face 모델 repo 이름으로 맞춘다 → 바꾼 목록 (HYO-287).
+    거르기 모델이 「버전을 붙이지 않는다」를 모델에도 적용해 세대 · 크기 · 판을 지웠다(W49: embeddinggemma-2 → EmbeddingGemma,
+    LFM3-1.7B → LFM3) — 이름이 계열로 뭉개지면 R14가 기존 ADR을 못 알아보고, 분류에 들어가면 다른 판까지 묶는다.
+    서로 다른 모델을 한 후보로 합쳤으면(EmbeddingNandi 150M · 450M) 모델마다 후보를 나눈다 — HF 아닌 근거는 첫 후보에 남긴다.
+    의존성 릴리스는 건드리지 않는다 — 패키지 이름이 정체고 릴리스 번호는 아니다."""
+    by_url = {it.get("url"): it for it in feed or []}
+    changes, out = [], []
+    for cand in cands:
+        urls = cand.get("source_urls") or []
+        roots = {}
+        for u in urls:
+            r = _model_root(u, by_url)
+            if r:
+                roots.setdefault(r, []).append(u)
+        if cand.get("dependency") or not roots:
+            out.append(cand)
+            continue
+        rest = [u for u in urls if not hf_repo(u)]
+        groups = list(roots.items())
+        for n, (root, us) in enumerate(groups):
+            c = dict(cand, technology=root.split("/", 1)[1], source_urls=us + (rest if n == 0 else []),   # 목록은 따로 — 뒤 단계가 제자리에서 고친다
+                     affected=[dict(a) for a in cand.get("affected") or []], checked=list(cand.get("checked") or []))
+            out.append(c)
+        if len(groups) > 1 or groups[0][0].split("/", 1)[1] != cand["technology"]:
+            changes.append({"source_urls": list(urls), "model": cand["technology"], "named": [g[0].split("/", 1)[1] for g in groups]})
+    cands[:] = out
+    return changes
 
 
 def usage_lines(c, patterns):

@@ -406,6 +406,31 @@ def _(t):
         assert radar.tech_relation("bge-m3 Q8_0 GGUF", "bge-reranker-v2-m3-ko", tech) is None
 
 
+@case("match --source: 근거의 Hugging Face 모델 repo가 기존 ADR 근거와 같으면 이름이 달라도 같은 기술 · GitHub repo는 안 쓴다 (HYO-287)")
+def _(t):
+    a = os.path.join(t, "adr")
+    adr = "---\nstatus: proposed\ntechnology: {tech}\nuse: {use}\naffected:\n  - {{repo: medical-mate, component: retrieval}}\n" \
+          "evidence:\n  - {{url: {url}, source_type: repo}}\n---\n# {tech}\n"
+    open(os.path.join(a, "0097-embeddinggemma-2.md"), "w", encoding="utf-8").write(
+        adr.format(tech="embeddinggemma-2", use="임베딩 후보", url="https://huggingface.co/google/embeddinggemma-2"))
+    open(os.path.join(a, "0098-langchain-core.md"), "w", encoding="utf-8").write(
+        adr.format(tech="langchain-core", use="체인", url="https://github.com/langchain-ai/langchain/releases/tag/langchain-core==1.0"))
+    q = ("--repo", "medical-mate", "--component", "retrieval")
+    off = {"RADAR_TECHNOLOGIES": ""}
+    # W49 실측: 거르기가 EmbeddingGemma로 줄여 써 R14가 0041 · 0075를 못 알아봤다 — 근거 repo가 같으면 잡는다
+    assert run("match", a, "--technology", "EmbeddingGemma", *q, env=off)["overlap"] == []
+    for src in ("https://huggingface.co/google/embeddinggemma-2", "https://huggingface.co/Google/EmbeddingGemma-2/tree/main"):
+        m = run("match", a, "--technology", "EmbeddingGemma", *q, "--source", src, env=off)
+        rel = {r["id"]: r for r in m["related"]}
+        assert m["overlap"] == ["0097"] and rel["0097"]["same_repo"] == ["google/embeddinggemma-2"], (src, m)
+    # 다른 판(다른 repo) · 논문 페이지는 같은 기술이 아니다
+    for src in ("https://huggingface.co/google/embeddinggemma-300m", "https://huggingface.co/papers/2610.37364"):
+        assert run("match", a, "--technology", "EmbeddingGemma", *q, "--source", src, env=off)["overlap"] == [], src
+    # GitHub repo는 한 repo에 여러 패키지 — langchain 릴리스가 langchain-core ADR과 같은 기술이 되면 안 된다
+    m = run("match", a, "--technology", "langchain", *q, "--source", "https://github.com/langchain-ai/langchain/releases/tag/langchain==1.0", env=off)
+    assert m["overlap"] == [] and all("same_repo" not in r for r in m["related"]), m
+
+
 @case("validate: 기술 분류 파일 검사 — 따옴표 빠진 YAML 1.1 값 · 모르는 키 · 없는 대상 · 없는 자리 · 이름 겹침 · 순환. ADR 오류와 따로 (HYO-285)")
 def _(t):
     a = os.path.join(t, "adr")
