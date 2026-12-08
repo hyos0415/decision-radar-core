@@ -3,9 +3,7 @@
 실제 ADR repo(hyos0415/adr)는 건드리지 않는다. 사본은 `<data>/`(기본 desktop/.dev-data, gitignore)에 있고 git도 아니다.
 대기 항목은 스텁 모델로 capture 1턴을 돌려 만든다 — 코어가 실제로 멈춘 thread라서 승인도 코어 경로 그대로 돈다.
 스냅숏(detect 소식·revisit 출처)은 eval 러너의 픽스처 조립(`run_case.build`)을 빌려 `<data>/snapshots`에 둔다 — 웹에 나가지 않는다.
-
-프로필(`RADAR_DEVDATA=<이름>` · `--profile`): default는 위와 같다. 다른 이름은 `desktop/backend/profiles/<이름>/`의 파일로 같은 모양의 데이터를
-`desktop/.dev-data-<이름>/`에 만든다 (devprofiles.py). 프로필 데이터는 전부 예시다 — eval 픽스처는 건드리지 않는다.
+(10/08~12/08엔 다른 스택의 예시 데이터를 고르는 프로필(`RADAR_DEVDATA`)이 있었다 — 혼자 일하게 되어 뺐다, HYO-300)
 """
 
 import datetime as dt
@@ -15,7 +13,6 @@ import shutil
 import sys
 import tempfile
 
-import devprofiles
 from service import REPO, RadarService
 
 FIX = os.path.join(REPO, "eval", "fixture")
@@ -29,15 +26,11 @@ def is_seeded(data_dir):
     return os.path.isdir(os.path.join(data_dir, "adr-fixture", "docs", "adr"))
 
 
-def ensure_snapshots(data_dir, profile=None):
+def ensure_snapshots(data_dir):
     """없으면 만든다 (앞 버전에서 만든 개발 데이터에도 붙는다). 만들었으면 True."""
     dst = os.path.join(data_dir, "snapshots")
     if os.path.isdir(dst):
         return False
-    profile = profile or devprofiles.read_marker(data_dir)
-    if profile != devprofiles.DEFAULT:  # 프로필의 소식·출처 사본 — 웹에 나가지 않는다
-        shutil.copytree(devprofiles.path(profile, "snapshots"), dst)
-        return True
     sys.path.insert(0, os.path.join(REPO, "eval", "runner"))
     import run_case
     work = tempfile.mkdtemp(prefix="radar-dev-snap-")
@@ -90,11 +83,9 @@ CHECK_FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_
 
 
 def ensure_check(data_dir):
-    """자리 질의 「확인 필요」 예시 (HYO-245) — default 프로필이고 `<data>/lists/<주차>/check.json`이 하나도 없으면 합성 예시(check_example.json,
+    """자리 질의 「확인 필요」 예시 (HYO-245) — `<data>/lists/<주차>/check.json`이 하나도 없으면 합성 예시(check_example.json,
     전부 [예시], 자리 repo는 픽스처 대상 repo)를 목록 예시 주차에 둔다. 만들었으면 True. 시드(seed)에는 넣지 않는다 — 회귀의 Inbox 건수를 흔들지 않게
     서버가 뜰 때만 더한다. 모양은 `pipeline.detect_feed`의 check.json과 같다 (test_backend가 대조한다)."""
-    if devprofiles.read_marker(data_dir) != devprofiles.DEFAULT:
-        return False
     root = os.path.join(data_dir, "lists")
     if os.path.isdir(root) and any(os.path.exists(os.path.join(root, n, "check.json")) for n in os.listdir(root)):
         return False
@@ -133,10 +124,8 @@ EXPERIMENT_CHECKS = {"_comment": "개발 예시 (HYO-116) — 스텁은 사본 �
 
 
 def ensure_experiment(data_dir):
-    """「실험해 보기」 예시 (HYO-116) — default 프로필이고 의존성 릴리스 대응 결정이 없으면 예시 결정 하나(다음 번호)와 검사 설정
+    """「실험해 보기」 예시 (HYO-116) — 의존성 릴리스 대응 결정이 없으면 예시 결정 하나(다음 번호)와 검사 설정
     (adr-fixture/radar-checks.json)을 더한다. 만들었으면 True. 시드에는 넣지 않는다 — 회귀의 결정 건수(5개)를 흔들지 않게 서버가 뜰 때만."""
-    if devprofiles.read_marker(data_dir) != devprofiles.DEFAULT:
-        return False
     root = os.path.join(data_dir, "adr-fixture")
     adr_dir = os.path.join(root, "docs", "adr")
     names = sorted(n for n in os.listdir(adr_dir) if n.endswith(".md")) if os.path.isdir(adr_dir) else []
@@ -152,32 +141,9 @@ def ensure_experiment(data_dir):
     return True
 
 
-def seed_profile(data_dir, profile):
-    """프로필 폴더 → 데이터 폴더. ADR 사본(adr-fixture) · 대상 repo 사본 · 스냅숏 · 스텁 capture 대기 항목."""
-    meta = devprofiles.load_json(profile, "profile.json")
-    os.makedirs(data_dir, exist_ok=True)
-    shutil.copytree(devprofiles.path(profile, "adr"), os.path.join(data_dir, "adr-fixture"))  # radar-targets.json이 ../<repo>로 가리킨다
-    for r in meta["repos"]:
-        shutil.copytree(devprofiles.path(profile, "repos", r), os.path.join(data_dir, r))
-    devprofiles.write_marker(data_dir, profile)  # 서비스가 어느 프로필 대본을 쓸지 — 폴더가 기억한다
-    ensure_snapshots(data_dir, profile)
-    ensure_topics(data_dir)
-    ensure_lists(data_dir)
-    svc = RadarService(data_dir)
-    convs = devprofiles.load_json(profile, "conversations.json")
-    out = []
-    for stub, conv, days_ago in meta["seed"]:
-        since = (dt.datetime.now().astimezone() - dt.timedelta(days=days_ago)).isoformat(timespec="seconds")
-        item_id, rep = svc.capture(convs[conv], stub=stub, since=since)
-        out.append({"stub": stub, "item": item_id, "awaiting": rep.get("awaiting_approval")})
-    return out
-
-
-def seed(data_dir, profile=devprofiles.DEFAULT, examples=False):
+def seed(data_dir, examples=False):
     """examples=True(서버 · 명령줄)면 「실험해 보기」 예시 결정을 capture 씨앗 **앞에** 더한다 — 뒤에 더하면 씨앗 항목이 멈출 때 찍은
     지문(ADR 목록)과 달라져 처음부터 전부 ⚠ 바뀐 점(stale)으로 뜬다 (HYO-248). 회귀(test_backend)는 기본 False — 결정 건수 5개 그대로."""
-    if profile != devprofiles.DEFAULT:
-        return seed_profile(data_dir, profile)
     os.makedirs(data_dir, exist_ok=True)
     shutil.copytree(os.path.join(FIX, "adr-fixture"), os.path.join(data_dir, "adr-fixture"))
     for r in ("finance-verifier", "medical-mate"):  # radar-targets.json이 ../<repo>로 가리킨다
@@ -201,16 +167,11 @@ if __name__ == "__main__":
     import argparse
     import sys
     ap = argparse.ArgumentParser()
-    ap.add_argument("--profile", default=os.environ.get("RADAR_DEVDATA"), help=f"개발 데이터 프로필 {devprofiles.available()} (기본: RADAR_DEVDATA, 없으면 default)")
-    ap.add_argument("--data-dir", default=None, help="기본: 프로필의 데이터 폴더 (default → desktop/.dev-data, 그 밖 → desktop/.dev-data-<이름>)")
+    ap.add_argument("--data-dir", default=None, help="기본: desktop/.dev-data")
     ap.add_argument("--reset", action="store_true", help="있던 개발 데이터를 지우고 다시 만든다")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
-    try:
-        a.profile = devprofiles.resolve(a.profile)
-    except ValueError as e:
-        sys.exit(str(e))
-    a.data_dir = a.data_dir or devprofiles.data_dir_for(a.profile)
+    a.data_dir = a.data_dir or os.path.join(REPO, "desktop", ".dev-data")
     if a.reset and os.path.isdir(a.data_dir):
         if not is_seeded(a.data_dir):  # 개발 데이터가 아닌 폴더를 지우지 않는다
             sys.exit(f"개발 데이터 폴더가 아니다 — 지우지 않았다: {a.data_dir}")
@@ -218,4 +179,4 @@ if __name__ == "__main__":
     if is_seeded(a.data_dir):
         print(f"이미 있다: {a.data_dir} (--reset으로 다시 만든다)")
     else:
-        print(json.dumps(seed(a.data_dir, a.profile, examples=True), ensure_ascii=False, indent=1))
+        print(json.dumps(seed(a.data_dir, examples=True), ensure_ascii=False, indent=1))

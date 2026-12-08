@@ -49,7 +49,6 @@ function App(): React.JSX.Element {
   const [decisionId, setDecisionId] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const [mode, setMode] = useState<string | null>(null)
-  const [profile, setProfile] = useState<string | null>(null)
   const [flows, setFlows] = useState<Flow[]>([])
   const [info, setInfo] = useState<RadarInfo | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
@@ -148,7 +147,6 @@ function App(): React.JSX.Element {
       .health()
       .then((h) => {
         setMode(h.mode)
-        setProfile(h.profile)
         setFlows(h.flows)
       })
       .catch(() => {})
@@ -396,7 +394,6 @@ function App(): React.JSX.Element {
         onView={setView}
         pending={items?.length ?? 0}
         stub={mode === 'stub'}
-        profile={profile}
         info={info}
         run={
           {
