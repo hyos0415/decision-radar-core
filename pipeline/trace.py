@@ -127,6 +127,9 @@ def cap_step(entry, cap):
         q = entry.get("query") or "?"
         if entry.get("shown"):
             return step("3", True, "「항상」 칸 — detect로" if entry.get("always") else f"기술 질의 {q} {entry.get('rank')}위 — detect로")
+        if entry.get("listed") and entry.get("prerelease"):    # HYO-298
+            return step("3", False, "목록에만 — 프리릴리스(알파 · 베타 · rc)는 detect로 보내지 않는다"
+                        + (f" · 같은 줄 안정판 → {entry['folded_into']}" if entry.get("folded_into") else ""))
         if entry.get("listed"):
             adv = (entry.get("gate") or {}).get("advisory")     # OSV 공지 (HYO-170 다)
             if adv and policy.quiet_advisory({"advisory": adv}):
@@ -243,6 +246,8 @@ def item_record(it, ctx):
         steps.append(s4)
     if iid in ctx["detect"]:
         steps.append(step("5", True, f"detect 입력 ({ctx['detect'][iid]})" + detect_result(it, ctx["report"])))
+    elif any(s["pass"] and s["stage"] in ("3", "4") for s in steps) and policy.is_prerelease_item(it):
+        steps.append(step("5", False, "프리릴리스(알파 · 베타 · rc) — detect로 보내지 않는다 (HYO-298)"))
     elif any(s["pass"] and s["stage"] in ("3", "4") for s in steps):
         steps.append(step("5", False, "이 주 detect 입력(feed.json)에 없다 — 대 본 run · slots가 그 주 detect 입력을 만든 실행과 다르다")
                      if ctx["has_feed"] else step("5", None, "이 주 detect 입력(feed.json)이 없어 detect까지 갔는지 모른다"))
@@ -395,8 +400,8 @@ def replay(items, gate, profile, stack_terms, *, strategies=("kw", "kw+aliases")
     res = profile_filter.run_filter(items, profile, list(strategies), stack_terms, gate=gate)
     manifest = {"counts": res["counts"], "stack": {"terms": list(stack_terms)},
                 "lane_a_gate": {"model": "replay", **res["gate_summary"]}}
-    chosen = detect_feed.choose(res["lane_a"], slots)
     by_id = {it["id"]: it for it in items}
+    chosen = detect_feed.choose(res["lane_a"], slots, by_id=by_id)
     feed = [{"id": e["id"], "kind": ("model_release" if e.get("slot") else "security_alert" if e.get("alarm") else
                                      detect_feed.feed_entry(by_id[e["id"]])["kind"])} for e in chosen if e["id"] in by_id]
     wl = detect_feed.week_list(res["lane_a"], slots, {e["id"] for e in chosen}, res.get("alarm"))

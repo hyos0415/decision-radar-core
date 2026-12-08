@@ -197,7 +197,8 @@ def cap_lane_a(entries, limit=policy.WEEKLY_LIMIT, mode=None):
     mode = mode or policy.CAP_MODE
     kept = [{"id": e["id"], "kept_by": e["gate"]["kept_by"], "title": e.get("title"), "release_line": _release_line(e),
              "alarm": e.get("alarm"), "technologies": e["gate"].get("technologies"),
-             "popularity": alarm.popularity(e) if e.get("alarm") else None, "advisory": e["gate"].get("advisory")}
+             "popularity": alarm.popularity(e) if e.get("alarm") else None, "advisory": e["gate"].get("advisory"),
+             "prerelease": e.get("prerelease")}     # 목록에만 · detect로는 안 간다 (HYO-298)
             for e in entries if (e.get("gate") or {}).get("keep")]
 
     def brief(x):
