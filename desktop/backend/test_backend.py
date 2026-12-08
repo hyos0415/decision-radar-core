@@ -637,6 +637,28 @@ def _scenario_real(tmp, stub_scripts, StubChat):
     idx = json.load(open(os.path.join(svc.revisit_dir, "index.json"), encoding="utf-8"))
     check("revisit/<주>/에 source_hint 문서가 들어 있다", (idx.get(hint) or {}).get("file", "").startswith("pages/"), idx.get(hint))
     check("실사용 detect는 여전히 detect 입력을 본다", svc._input_dir("detect") == svc.snapshot_dir and svc.snapshot_dir.replace("\\", "/").endswith("detect/2026-W44"))
+    # HYO-296 — revisit도 새 주 출처가 오면 돈다: 실행 기록에 출처 주 · 같은 출처면 기다림(기록 없음) · 마감이 지나면 가진 것으로 돈다
+    check("revisit 실행 기록에 출처 주 (input)", svc.runs(limit=1)[0].get("input") == "2026-W44" and svc._ran_input("2026-W44", "revisit")
+          and not svc._ran_input("2026-W45", "revisit"), svc.runs(limit=1)[0].get("input"))
+    check("예전 revisit 기록(input 없음)은 요약 「재검토 출처 <주>」로 본다",
+          svc._ran_input.__func__(type("S", (), {"runs": lambda self, limit=500: [{"flow": "revisit", "ok": True, "summary": ["재검토 출처 2026-W43"]}]})(),
+                                  "2026-W43", "revisit"))
+    n_runs = len(svc.runs(limit=500))
+    wait = scheduling.INPUT_WAIT["revisit"]
+    try:
+        scheduling.INPUT_WAIT["revisit"] = dt.timedelta(days=8)  # 언제 돌려도 「아직 기다릴 때」
+        sk = svc.run("revisit", trigger="schedule")
+        check("실사용 정기 revisit: 이미 돌린 출처면 건너뜀 · 실행 기록 안 남김 (사슬이 새 출처를 게시하면 그 확인에 돈다)",
+              sk.get("skipped") == "same_input" and len(svc.runs(limit=500)) == n_runs and "2026-W44" in sk["summary"][-1], sk)
+        hand = c.post("/runs/revisit", json={}).json()
+        check("손 revisit은 같은 출처여도 돈다", hand["ok"] and len(svc.runs(limit=500)) == n_runs + 1, hand.get("summary"))
+        scheduling.INPUT_WAIT["revisit"] = dt.timedelta(0)  # 마감이 지났다 — 사슬이 실패해 새 출처가 오지 않았다
+        late = svc.run("revisit", trigger="schedule")
+        check("마감이 지나면 정기 revisit은 가진 출처로 돈다 (날짜 조건은 매주 본다) · 그렇다고 말한다",
+              late["ok"] and not late.get("skipped") and len(svc.runs(limit=500)) == n_runs + 2
+              and any("오지 않아 2026-W44로 다시 돈다" in x for x in late["summary"]), late.get("summary"))
+    finally:
+        scheduling.INPUT_WAIT["revisit"] = wait
     # 사람이 다른 clone에서 push해 원격이 앞섬 → 다음 실행이 따라잡고(ff) capture 승인도 그 위에 push한다 (기록 커밋이 막히는 경우는 test_export.py)
     human = os.path.join(root, "human")
     _clone(adr_remote, human)
@@ -999,12 +1021,17 @@ def scenario_m2(data):
     import datetime as dt
     import scheduling
     kst = dt.timezone(dt.timedelta(hours=9))
-    tue = dt.datetime(2026, 10, 6, 9, 0, tzinfo=kst)  # 화 09:00 — revisit 칸(월 09:00)은 지났고 detect 칸(화 18:00)은 아직
-    check("칸: revisit 지난 칸 = 월 09:00", scheduling.last_slot("revisit", tue) == dt.datetime(2026, 10, 5, 9, 0, tzinfo=kst))
-    check("칸: detect 지난 칸 = 지난주 화", scheduling.last_slot("detect", tue) == dt.datetime(2026, 9, 29, 18, 0, tzinfo=kst))
-    check("칸 경계: 정각은 그 칸", scheduling.last_slot("revisit", dt.datetime(2026, 10, 5, 9, 0, tzinfo=kst)).day == 5)
-    old = [{"flow": "revisit", "at": "2026-10-04T12:00:00+09:00"}, {"flow": "detect", "at": "2026-09-30T08:00:00+09:00"}]
+    tue = dt.datetime(2026, 10, 6, 9, 0, tzinfo=kst)  # 화 09:00 — 이번 주 칸(화 16:00)은 아직, 지난 칸은 지난주 화 16:00
+    check("칸: detect · revisit 지난 칸 = 지난주 화 16:00 (HYO-296)",
+          scheduling.last_slot("detect", tue) == scheduling.last_slot("revisit", tue) == dt.datetime(2026, 9, 29, 16, 0, tzinfo=kst))
+    check("칸 경계: 정각은 그 칸", scheduling.last_slot("revisit", dt.datetime(2026, 10, 6, 16, 0, tzinfo=kst)).day == 6)
+    old = [{"flow": "revisit", "at": "2026-09-28T12:00:00+09:00"}, {"flow": "detect", "at": "2026-09-30T08:00:00+09:00"}]
     check("차례: 칸 뒤 실행 없으면 due", scheduling.due("revisit", tue, old) and not scheduling.due("detect", tue, old))
+    check("같은 확인에서 둘 다 차례면 detect 먼저 (SLOTS 순서)", list(scheduling.SLOTS) == ["detect", "revisit"])
+    slot = dt.datetime(2026, 10, 6, 16, 0, tzinfo=kst)
+    check("revisit은 칸 뒤 48시간 동안 새 출처를 기다린다 · detect는 기다림 마감이 없다",
+          scheduling.waiting("revisit", slot) and scheduling.waiting("revisit", slot + dt.timedelta(hours=47))
+          and not scheduling.waiting("revisit", slot + dt.timedelta(hours=48)) and not scheduling.waiting("detect", slot))
     # HYO-281 — 칸을 쓰지 않는 기록: 엔진 검사에 막힘 · 놓침 · 다시 돌기. 로그인 오류는 LOGIN_RETRY_MAX번째부터 쓴다. 그냥 실패는 예전처럼 쓴다
     wed = dt.datetime(2026, 10, 7, 9, 0, tzinfo=kst)
     at = "2026-10-06T18:05:00+09:00"
@@ -1023,8 +1050,10 @@ def scenario_m2(data):
     check("tick: 실행 기록에 trigger=schedule", all(r["trigger"] == "schedule" for r in s3.runs()))
     info = TestClient(server.create_app(s3)).get("/schedule").json()
     check("GET /schedule: 기본 꺼짐 + 두 흐름", info["enabled"] is False and {f["flow"] for f in info["flows"]} == {"revisit", "detect"}, info)
-    check("detect 칸은 수집(화 16:00) 뒤", scheduling.last_slot("detect", dt.datetime(2026, 10, 6, 17, 0, tzinfo=kst)).day == 29
-          and scheduling.last_slot("detect", dt.datetime(2026, 10, 6, 18, 0, tzinfo=kst)).day == 6)
+    check("detect 칸은 사슬 시작(화 16:00)에 열린다 — 게시 전에는 같은 입력이라 건너뛴다",
+          scheduling.last_slot("detect", dt.datetime(2026, 10, 6, 15, 59, tzinfo=kst)).day == 29
+          and scheduling.last_slot("detect", dt.datetime(2026, 10, 6, 16, 5, tzinfo=kst)).day == 6)
+    check("GET /schedule 칸 문구: 새 주 입력이 오면", all("새 주 입력이 오면" in f["slot"] for f in info["flows"]), info["flows"])
 
     # 수집 스냅숏에서 만든 입력(pipeline.detect_feed)이면 실행 요약 첫 줄이 깔때기 건수다 (HYO-84)
     funnel = {"items": 2290, "lane_a": 222, "kept": 8, "cap": "5/8", "to_detect": 5}

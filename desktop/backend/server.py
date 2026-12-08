@@ -301,7 +301,7 @@ def serve(svc, a):
         print(notice, flush=True)
     if scheduler_on:
         scheduling.Scheduler(svc).start()
-        print(f"정기 실행 켜짐 ({', '.join(f['slot'] + ' ' + f['flow'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"
+        print(f"정기 실행 켜짐 ({', '.join(f['flow'] + ' ' + f['slot'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"
               ", 지난 칸은 따라잡는다)", flush=True)
     svc.usage.start()  # 구독 사용량 (HYO-271) — 시작 때 한 번, 30분마다, 작업이 끝난 뒤. 백그라운드
     import uvicorn
