@@ -224,7 +224,8 @@ MoSCoW = **M**ust(없으면 실패) · **S**hould(중요하지만 없어도 성�
 | | trend-radar 급증 통계 → M2 (주간 z-score — 기본 수집 위에 얹는다) | 통합 |
 | | capture via MCP · 최소 실험 제안(M6) · 실제 페이지 소음 스냅숏 | G3·G4 |
 | | 역할별 멀티 모델 + 최적화 모드 실험 (§14) | G5 |
-| **Could** | ChatGPT 저장 경로 · GitHub Actions 실험 실행 · Agentic retrieval · 블로그 연재 · 규제 출처 (HYO-68 — 신호만, 판단은 사람) | |
+| | 규제 신호 (HYO-68 — 감시 목록 · 변화 감지 · 법무 메모, 판단은 사람 · `regulation.md`) — Could에서 올림 (2026-12-08, 사용자: 프로젝트를 멈추게 하는 기술 외 요인은 규제다) | |
+| **Could** | ChatGPT 저장 경로 · GitHub Actions 실험 실행 · Agentic retrieval · 블로그 연재 · ~~규제 출처 (HYO-68)~~ → Should로 (2026-12-08) | |
 | **Won't** | multi-user·인증·SaaS · symbol 단위 영향 분석 · 한국어 뉴스 코퍼스(NIKL) · MS GraphRAG·Graphiti · SHACL을 넘는 OWL 추론 · retriever·라우터 학습(fine-tuning) · 로컬 LLM 그래프 추출 · 엔진 간 비교 · ~~desktop 앱~~ → Must로 (2026-10-06 변경, 위 「최소 웹」 줄 — 재판정 c3 「재미있어서 착수」가 아니라 필요 4가지를 근거로 남김) · 데스크톱 앱의 패키징·서명·자동 업데이트 | |
 
 ## 10. 일정 제약 (2개월)
