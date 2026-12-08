@@ -230,6 +230,25 @@ def test_topk_always_then_per_technology():
     assert policy.release_of({"title": "pydantic/pydantic v2.14.2 2026-10-29"}) == ("pydantic", (2, 14, 2))
 
 
+def test_topk_prerelease_list_only_and_stable_keeps_rep():
+    # HYO-298 (사용자 12/08 「확실히 검증된 라인업만」): 프리릴리스는 목록에만 — 「항상」 대표가 되지 않고(같은 줄 안정판이 대표로 남는다)
+    # detect 몫도 쓰지 않는다. 예전에는 같은 줄의 베타가 버전 숫자가 더 커서 대표가 됐고 안정판 보안 수정이 접혀 detect에서 사라질 수 있었다
+    ele = "electron/electron electron v"
+    es = [_rcand("s1", ele + "45.4.2", "L1", "security", "electron", "ours"),
+          _rcand("b1", ele + "45.5.0-beta.1", "L1", "security", "electron", "ours"),
+          _rcand("a1", ele + "46.0.0-alpha.3", "L1", "security", "electron", "other")]
+    es += [_tcand("eb-a", "L5", "breaking", "electron-builder"), _tcand("eb-s", "L5", "breaking", "electron-builder")]
+    for e in es:
+        if e["id"] in ("b1", "a1", "eb-a"):
+            e["prerelease"] = True
+    r = policy.apply_topk(es, k=1)
+    detect, listed = {e["id"] for e in r["detect"]}, {e["id"] for e in r["listed"]}
+    assert detect == {"s1", "eb-s"}, sorted(detect)
+    assert r["folded"] == {"b1": "s1"}, r["folded"]          # 같은 줄 베타 → 안정판으로 접힘 · 다른 줄 알파는 대표 없이 목록에만
+    assert {"b1", "a1", "eb-a", "eb-s"} <= listed and r["cut"] == [], (sorted(listed), r["cut"])   # 몫 1을 알파가 썼어도 안정판은 목록 · detect
+    assert {e["id"] for e in policy.apply_topk([dict(x, prerelease=None) for x in es], k=1)["detect"]} == {"b1", "a1", "eb-a"}   # 표시가 없으면 예전 그대로
+
+
 # ---------------------------------------------------------------- 등급: 신호 · 검증 · 저장
 
 def _write(p, text):
@@ -1161,6 +1180,13 @@ def test_lane_a_gate_wiring_and_cap():
     assert sum(1 for e in a.values() if e["shown"] is True) == 5 and sum(1 for e in a.values() if e["shown"] is False) == 4
     assert {c["id"] for c in summ5["truncated"]} <= {e["id"] for e in a.values() if e["shown"] is False}
     assert [(k["tier"]) for k in a["s"]["gate"]["kept_by"]] == ["L3", "L5"]                  # 두 등급 모두 기록
+    # HYO-298 — 수집 항목의 프리릴리스(태그 · GitHub 표시)가 레인 A 항목에 실려 관문 몫까지 간다: 목록에만, detect로는 안 감
+    beta = _item("d2", "pydantic 2 beta", tech="pydantic")
+    beta["meta"] = dict(beta.get("meta") or {}, tag="v3.0.0-beta.1")
+    resp = profile_filter.run_filter([beta if it["id"] == "d2" else it for it in items], _profile(), ["kw"], gate=gate_mod.Gate(be, st))
+    ap = {e["id"]: e for e in resp["lane_a"]}
+    assert ap["d2"].get("prerelease") is True and ap["d2"]["listed"] is True and ap["d2"]["shown"] is False, ap["d2"]
+    assert ap["d1"].get("prerelease") is None and ap["d1"]["shown"] is True
     # 관문 없이는 예전 그대로
     res0 = profile_filter.run_filter(items, _profile(), ["kw"])
     assert all(e["gate"] is None and e["gate_status"] == "not-implemented" for e in res0["lane_a"]) and "gate_summary" not in res0

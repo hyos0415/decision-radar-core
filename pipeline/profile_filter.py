@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from . import alarm, judging, keyword_match, lanes, page_entries
+from .importance import policy
 from .interest_profile import ProfileError, load_profile
 
 REPO = Path(__file__).resolve().parents[1]
@@ -90,6 +91,8 @@ def run_filter(items, profile, strategies, stack_terms=(), only_new=False, gate=
         if alarm_terms:
             e["alarm"] = alarm_terms
             e["signals"] = it.get("signals") or {}       # 같은 기술 경보 글 중 대표를 인기 순으로 (alarm.popularity)
+        if policy.is_prerelease_item(it):                # 알파 · 베타 · rc — 목록에만, detect로는 안 간다 (HYO-298)
+            e["prerelease"] = True
         return e
 
     # 경보 그물 (HYO-170 가): 레인 B 중 스택 · 런타임 이름 + 사고 낱말 → 관문에도 (레인 B 순위에도 그대로 남는다).

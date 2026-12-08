@@ -235,6 +235,17 @@ def release_of(entry):
     return pkg.lower(), tuple(int(x) for x in found[-1].split("."))
 
 
+def is_prerelease_item(item):
+    """수집 항목이 알파 · 베타 · rc 같은 프리릴리스 릴리스인가 (HYO-298, 사용자 12/08 「확실히 검증된 라인업만」 — 초안으로 올리지 않는다).
+    GitHub 릴리스의 prerelease 표시 또는 태그(item_tag)가 is_prerelease 모양. 제목은 보지 않는다 — 태그 없는 항목(모델 · 글 · 공지 ·
+    벤더 문서)은 프리릴리스가 아니다(「Nightly builds …」 같은 소식 제목이 걸리지 않게)."""
+    item = item or {}
+    if (item.get("meta") or {}).get("prerelease") is True:
+        return True
+    tag = item_tag(item)
+    return bool(tag) and is_prerelease(tag)
+
+
 def quiet_advisory(entry):
     """우리 버전이 해당 안 되는 OSV 공지(악성 기록 MAL- 빼고) — 목록에만, detect로는 안 보낸다 (리뷰 2026-11-04, 사용자 나안).
     이미 고쳐진 버전 · 다른 줄이라 결정할 게 없다. 악성 기록은 `^` 범위가 다음 설치에 끌어올 수 있어 버전과 상관없이 detect로.
@@ -265,6 +276,7 @@ def apply_topk(entries, k=None):
     「항상」(보안 · 우리 버전 EOL · 모델 은퇴)은 몫 밖에서 전부 목록, detect로는 fold_key마다 가장 새 버전 1건(경보 글은 가장 인기 있는 글 — "popularity", 같으면 정렬 순서 앞).
     OSV 공지는 패키지마다 1건(악성 기록 먼저), 우리 버전 해당 없는 공지(quiet_advisory)는 목록에만.
     나머지는 기술(cap_technology)마다 정렬 순서로 k개까지 목록 · DETECT_TOPK개까지 detect. k를 안 주면 TOPK — None이면 상한 없음 (2026-11-13부터).
+    프리릴리스(entry["prerelease"], HYO-298)는 목록에만 — 「항상」 대표가 되지 않고(같은 줄 안정판이 대표로 남는다) detect 몫도 쓰지 않는다.
     → {"always", "listed"(항상 포함, 정렬 순서), "detect", "cut", "rank": {id: 기술 안 순위}, "query": {id: 기술}, "folded": {접힌 id: 대표 id}}"""
     k = TOPK if k is None else k
     k = float("inf") if k is None else k
@@ -275,6 +287,8 @@ def apply_topk(entries, k=None):
     for e in always:
         if quiet_advisory(e):        # 우리 버전 해당 없는 공지 — 목록에만 (목록에서도 패키지마다 한 줄로 접는다 — W44 electron 9건)
             quiet_reps.setdefault(fold_key(e), e)
+            continue
+        if e.get("prerelease"):      # 프리릴리스 — 대표가 되지 않는다 (HYO-298). 같은 줄 안정판이 있으면 그리로 접히고, 없으면 목록에만
             continue
         key, cur = fold_key(e), reps.get(fold_key(e))
         if cur is None:
@@ -288,9 +302,9 @@ def apply_topk(entries, k=None):
             better = bool(new and old and new[1] > old[1])
         if better:
             reps[key] = e
-    rep_of = {e["id"]: (quiet_reps if quiet_advisory(e) else reps)[fold_key(e)]["id"] for e in always}
+    rep_of = {e["id"]: ((quiet_reps if quiet_advisory(e) else reps).get(fold_key(e)) or e)["id"] for e in always}
     folded = {i: r for i, r in rep_of.items() if r != i}
-    used, rank, query, listed_ids, detect_ids = {}, {}, {}, {e["id"] for e in always}, {e["id"] for e in reps.values()}
+    used, dused, rank, query, listed_ids, detect_ids = {}, {}, {}, {}, {e["id"] for e in always}, {e["id"] for e in reps.values()}
     for e in ordered:
         t = cap_technology(e)
         query[e["id"]] = t if isinstance(t, str) else None
@@ -301,8 +315,13 @@ def apply_topk(entries, k=None):
         rank[e["id"]] = n
         if n <= k:
             listed_ids.add(e["id"])
-        if n <= dk:
+        if e.get("prerelease"):      # 목록에만 — detect 몫은 안정판에 (HYO-298)
+            continue
+        dn = dused.get(t, 0) + 1
+        dused[t] = dn
+        if dn <= dk:
             detect_ids.add(e["id"])
+            listed_ids.add(e["id"])  # 프리릴리스가 앞 순위를 차지했어도 detect로 가는 안정판은 목록에도 (프리릴리스가 없으면 dn == n이라 예전과 같다)
     return {"always": always, "listed": [e for e in ordered if e["id"] in listed_ids],
             "detect": [e for e in ordered if e["id"] in detect_ids], "cut": [e for e in ordered if e["id"] not in listed_ids],
             "rank": rank, "query": query, "folded": folded}

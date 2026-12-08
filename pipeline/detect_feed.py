@@ -29,6 +29,8 @@
 + run 폴더에 slots.json(pipeline.slots)이 있으면 자리마다 top-k 전부 (kind model_release)
 + interest.json(pipeline.interest, HYO-187)이 있으면 관심사 질의 주 10건 (kind new_technology). `--all-kept`면 관문이 남긴 것 전부.
 버린 이유(결정표의 행)는 여기 옮기지 않는다 — `lane_a.json`·`gate-calls.jsonl`에 이미 있다 (깔때기 화면은 만들지 않는다, 10/8).
+프리릴리스(알파 · 베타 · rc …)는 어느 길로 왔든 detect에 넣지 않는다 (HYO-298, 사용자 12/08 「확실히 검증된 라인업만」) — 이번 주 목록에는 남고
+깔때기 줄에 「프리릴리스 뺌 N」, 탈락 추적에 이유가 남는다. 판정은 `policy.is_prerelease_item` (GitHub `prerelease` 표시 또는 태그가 관문의 프리릴리스 모양 — 제목은 안 본다).
 
 1차 출처 링크 (HYO-174, doc-pipeline.md ④ 「글의 링크」): HN · Reddit 글은 근거가 아니라서(R2) detect가 1차 출처를 찾아야 하는데, 모델은
 스냅숏만 연다. W45 Terra 글이 가리킨 공식 모델 문서가 `404 not in snapshot index`였다. 그래서 글의 링크 중 1차 출처
@@ -74,6 +76,9 @@ _FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
 _IMAGE_LINE = re.compile(r"^\s*(?:(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)|!\[[^\]]*\]\([^)]*\))\s*)+$")   # 그림 · 배지만 있는 줄
 _TAG_LINE = re.compile(r"^\s*(?:<[^<>]+>\s*)+$")                                                          # HTML 태그만 있는 줄
+
+
+is_prerelease = policy.is_prerelease_item   # HYO-298 — 관문 몫은 policy.apply_topk가 이미 뺐다. 여기서는 자리 · 관심사 · 경보로 온 것까지 막는다
 
 
 def url_key(url):
@@ -414,7 +419,8 @@ def funnel_line(f):
         kept += (f" (모르는 기술 {gc['unknown']} · 분류 불가 {gc['unresolved']} · 팀원 스택 {gc['other_stack']}"
                  + (f" · 스택에서 뺌 {gc['retired']}" if gc.get("retired") else "") + (f" · 오류 {gc['error']}" if gc.get("error") else "") + ")")
     stale = f" (한 달 넘은 changelog 블록 뺌 {f['stale']})" if f.get("stale") else ""
-    line = f"수집 {f.get('items')}{stale} → 레인 A {f.get('lane_a')} → {kept} → detect 입력 {f.get('to_detect')}{cap}"
+    pre = f" · 프리릴리스 뺌 {f['prerelease']}" if f.get("prerelease") else ""   # 알파 · 베타 · rc — 목록에만 (HYO-298)
+    line = f"수집 {f.get('items')}{stale} → 레인 A {f.get('lane_a')} → {kept}{pre} → detect 입력 {f.get('to_detect')}{cap}"
     if f.get("slots"):
         s = f["slots"]
         line += (f" · 자리 질의 후보 {s['candidates']} → 출시 {s['releases']} → 목록 {s['listed']} (detect {s['to_detect']}"
@@ -592,9 +598,23 @@ def check_input(rec, out_dir):
     return entry
 
 
-def choose(lane_a, slots, all_kept=False, interest=None):
+def choose(lane_a, slots, all_kept=False, interest=None, by_id=None):
     """detect로 갈 항목 — 관문 몫(select) + 자리 질의 top-k + 관심사 질의 주 10건 + 경보 그물의 관문이 모르는 기술.
-    탈락 추적의 재생(pipeline.trace --now)도 이 함수를 쓴다."""
+    by_id(항목 id → 수집 항목)가 있으면 프리릴리스를 뺀다 (HYO-298). 탈락 추적의 재생(pipeline.trace --now)도 이 함수를 쓴다."""
+    chosen = _choose(lane_a, slots, all_kept, interest)
+    if by_id is None:
+        return chosen
+    return [e for e in chosen if not is_prerelease(by_id.get(e["id"]))]
+
+
+def prerelease_ids(lane_a, slots, by_id, all_kept=False, interest=None):
+    """프리릴리스라 detect에 안 넣은 항목 id (HYO-298) — 관문이 남긴 것(목록에만 남김) + 다른 길로 detect에 갈 뻔한 것. 깔때기가 센다."""
+    kept = [e["id"] for e in lane_a if e.get("prerelease") and (e.get("gate") or {}).get("keep")]
+    picked = [e["id"] for e in _choose(lane_a, slots, all_kept, interest) if is_prerelease(by_id.get(e["id"]))]
+    return list(dict.fromkeys(kept + picked))
+
+
+def _choose(lane_a, slots, all_kept=False, interest=None):
     chosen = select(lane_a, all_kept)
     taken = {e["id"] for e in chosen}
     for sid, (slot, x) in slot_picks(slots).items():   # 자리 질의 top-k (HYO-168) — 관문이 이미 넣은 항목이면 한 번만
@@ -624,7 +644,8 @@ def build(run_dir, out_dir, snapshot=None, all_kept=False, fetcher=None):
     snap = Path(snapshot or manifest["snapshot"])
     from . import union  # 합집합(HYO-167 D6) — 관문 · 자리 질의가 읽은 스킬만 항목. 꺼져 있으면 빈 목록
     by_id = {it["id"]: it for it in read_items(snap) + union.extra_items(run_dir)}
-    chosen = choose(lane_a, slots, all_kept, interest)
+    chosen = choose(lane_a, slots, all_kept, interest, by_id)
+    pre = prerelease_ids(lane_a, slots, by_id, all_kept, interest)
     alarm_info = json.loads((run_dir / ALARM).read_text(encoding="utf-8")) if (run_dir / ALARM).exists() else None
     missing = [e["id"] for e in chosen if e["id"] not in by_id]
     if missing:
@@ -682,6 +703,8 @@ def build(run_dir, out_dir, snapshot=None, all_kept=False, fetcher=None):
         if hits:  # 이 소식을 후보로 고른 자리 전부 (관문으로 온 소식이 자리에도 들었으면 같이) — detect가 읽는다 (HYO-205)
             why[item["url"]]["slots"] = hits
     f = funnel(manifest, lane_a, chosen, slots, alarm_info, interest)
+    if pre:
+        f["prerelease"] = len(pre)
     if links:
         f["links"] = {"total": len(links), "fetched": sum(1 for r in links if r["status"] == 200)}
     if cards and fetcher:

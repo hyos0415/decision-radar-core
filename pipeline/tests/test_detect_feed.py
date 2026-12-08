@@ -444,6 +444,47 @@ def test_link_type():
     assert detect_feed.link_type("https://notopenai.com/x", d) is None   # 끝 두 마디가 다르면 아니다
 
 
+def test_is_prerelease_tags():
+    """HYO-298 — 알파 · 베타 · rc는 프리릴리스, llama.cpp 빌드 번호(b12859) · 보통 버전은 아니다. GitHub prerelease 표시도 본다"""
+    pre = ["electron-builder@27.0.0-alpha.16", "v1.0.0-alpha.2", "v45.0.0-beta.6", "3.0.0-beta", "v1.0.0-rc.1", "1.0.0rc1", "2.0b3", "1.0a1",
+           "v4.0.0-preview.2", "v2.1.0-dev.3", "v5.0.0-nightly.20261201", "0.9.0-canary.4"]
+    stable = ["v2.18.0", "0.13.10", "b12859", "v1.1.0", "electron-v45.4.1", "langchain-core==1.7.4", "1.2.3.post1", "release-2026-12-01",
+              "v2.0.0-predeploy", "pre-commit-v3.0.0"]
+    tag = lambda t: {"meta": {"tag": t}}  # noqa: E731
+    assert [t for t in pre if not detect_feed.is_prerelease(tag(t))] == []
+    assert [t for t in stable if detect_feed.is_prerelease(tag(t))] == []
+    assert detect_feed.is_prerelease({"meta": {"tag": "v3.0.0", "prerelease": True}})          # 태그는 멀쩡해도 GitHub가 프리릴리스라 했다
+    assert not detect_feed.is_prerelease({"meta": {}}) and not detect_feed.is_prerelease(None)  # 모델 · 글 · 공지는 아니다
+
+
+def test_prerelease_not_sent_to_detect_but_counted():
+    """HYO-298 (사용자 12/08 「확실히 검증된 라인업만」) — 관문이 남긴 프리릴리스(목록에만) · 자리 질의로 온 프리릴리스 둘 다 detect에 안 간다.
+    깔때기 줄에 「프리릴리스 뺌 N」"""
+    tmp = Path(tempfile.mkdtemp(prefix="detect-feed-pre-"))
+    run = make_run(tmp)
+    pre_gate = {"id": "pre-1", "source": "github", "channels": ["dependency-releases"], "title": "acme/sdk v3.0.0-beta.1",
+                "url": "https://github.com/acme/sdk/releases/tag/v3.0.0-beta.1", "text": "beta", "meta": {"dependency": "acme-sdk", "tag": "v3.0.0-beta.1"}}
+    pre_slot = {"id": "pre-2", "source": "github", "channels": ["vendor-releases"], "title": "acme/agents v1.0.0-alpha.2",
+                "url": "https://github.com/acme/agents/releases/tag/v1.0.0-alpha.2", "text": "alpha", "meta": {"tag": "v1.0.0-alpha.2", "prerelease": True}}
+    with (tmp / "snap" / "items.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(pre_gate) + "\n" + json.dumps(pre_slot) + "\n")
+    lane = LANE_A + [{"id": "pre-1", "gate": gate(True), "shown": False, "listed": True, "prerelease": True}]
+    (run / "lane_a.json").write_text(json.dumps(lane), encoding="utf-8")
+    slots = {"per_slot": {"agent-engine": [{"id": "pre-2", "rank": 1, "fit": 2, "reason": "새 판", "title": "t", "url": pre_slot["url"], "source": "github"}]},
+             "slot_names": {"agent-engine": "에이전트 엔진"}, "candidates": 1, "releases": 1, "to_detect": ["pre-2"]}
+    (run / "slots.json").write_text(json.dumps(slots, ensure_ascii=False), encoding="utf-8")
+    out = tmp / "out"
+    f = detect_feed.build(run, out)
+    ids = {e["id"] for e in json.loads((out / "feed.json").read_text(encoding="utf-8"))}
+    assert not ids & {"pre-1", "pre-2"} and {"rel-1", "news-1", "diff-1"} <= ids, ids
+    assert f["prerelease"] == 2 and f["to_detect"] == len(ids), f
+    assert "프리릴리스 뺌 2" in detect_feed.funnel_line(f), detect_feed.funnel_line(f)
+    wl = json.loads((out / detect_feed.LIST).read_text(encoding="utf-8"))
+    assert all(not x["to_detect"] for g in wl["slots"] for x in g["items"] if x["id"] == "pre-2")   # 목록에는 남고 detect 표시는 없다
+    lane_only = detect_feed.choose(lane, slots)          # by_id 없이 부르면(예전 호출) 자리 몫은 거르지 못한다 — build는 늘 by_id를 준다
+    assert "pre-2" in {e["id"] for e in lane_only} and "pre-1" not in {e["id"] for e in lane_only}
+
+
 TESTS = [(n, f) for n, f in globals().items() if n.startswith("test_")]
 
 
@@ -462,7 +503,10 @@ def mutations():
         p.write_text(json.dumps({u: {**v, "slots": []} for u, v in why.items()}), encoding="utf-8")
         return e
     orig_card, orig_csum, orig_cstat = detect_feed.hf_card, detect_feed.card_summary, detect_feed.card_status
+    orig_pre = detect_feed.is_prerelease
     return [
+        ("프리릴리스를 안 가림 (HYO-298)", lambda: setattr(detect_feed, "is_prerelease", lambda item: False),
+         lambda: setattr(detect_feed, "is_prerelease", orig_pre)),
         ("모델 카드를 안 받음 (HYO-259 — 제목만)", lambda: setattr(detect_feed, "hf_card", lambda item, fetcher: None),
          lambda: setattr(detect_feed, "hf_card", orig_card)),
         ("모델 정보를 요약에 안 넣음", lambda: setattr(detect_feed, "card_summary", lambda item, card: ""), lambda: setattr(detect_feed, "card_summary", orig_csum)),
