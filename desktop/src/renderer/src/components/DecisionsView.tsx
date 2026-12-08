@@ -4,7 +4,9 @@ import { api, type Decision, type DecisionDetail, type ExperimentResult } from '
 import { cn } from '@renderer/lib/utils'
 import { dateOnly, resultLabel, revisitParts, statusLabel } from '@renderer/lib/format'
 import { adrStatusKey, resultKey, type StatusKey } from '@renderer/lib/status'
+import { matchesAffected } from '@renderer/lib/repo'
 import { Markdown } from './Markdown'
+import { RepoFilter } from './RepoFilter'
 import { ProposalsView } from './ProposalsView'
 import { PageHeader, Status } from './Status'
 import { Button } from './ui/button'
@@ -273,11 +275,17 @@ function Panel({ id, onClose }: { id: string; onClose: () => void }): React.JSX.
 export function DecisionsView({
   selectedId,
   onSelect,
-  refreshKey
+  refreshKey,
+  repos,
+  repoFilter,
+  onRepoFilter
 }: {
   selectedId: string | null
   onSelect: (id: string | null) => void
   refreshKey: number
+  repos: string[]
+  repoFilter: string | null
+  onRepoFilter: (v: string | null) => void
 }): React.JSX.Element {
   const [items, setItems] = useState<Decision[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -310,14 +318,16 @@ export function DecisionsView({
         (status === 'all' ||
           d.status === status ||
           (status === 'adopted' && d.status === 'accepted')) &&
+        matchesAffected(d.affected, repoFilter) &&
         (!needle || `${d.id} ${d.title} ${d.technology}`.toLowerCase().includes(needle))
     )
-  }, [items, q, status])
+  }, [items, q, status, repoFilter])
 
   return (
     <div className={cn('page decisions-page', selectedId && 'panel-open')}>
       <PageHeader title={COPY.term.decisions} count={items?.length}>
         <div className="page-tools">
+          <RepoFilter repos={repos} value={repoFilter} onChange={onRepoFilter} />
           <div className="segmented">
             {FILTERS.map((f) => (
               <button

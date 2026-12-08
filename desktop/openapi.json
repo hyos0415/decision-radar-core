@@ -4780,6 +4780,14 @@
                 "type": "null"
               }
             ]
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repos",
+            "description": "레이더 대상 repo 이름 (radar-targets.json, 이름순) — 화면의 repo 보기 칩. 못 읽으면 빈 목록 (HYO-302)"
           }
         },
         "type": "object",
@@ -8177,6 +8185,14 @@
             "title": "Points",
             "description": "HN 점수 (우리 스택 아님만, Reddit은 null)"
           },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repos",
+            "description": "이 줄이 속한 대상 repo (HYO-302) — 기술 · 자리 묶음에서 읽을 때 붙인다. 「항상」 · 경보 · 우리 스택 아님은 빈 목록(repo에 묶이지 않음)"
+          },
           "detect": {
             "anyOf": [
               {
@@ -8254,6 +8270,14 @@
             "title": "Current",
             "description": "지금 그 자리에 있는 모델 · 서비스"
           },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repos",
+            "description": "그 자리가 속한 대상 repo (HYO-302) — radar-slots.yaml의 repo. 모르면 빈 목록"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/WeekListItem"
@@ -8276,6 +8300,14 @@
             "type": "string",
             "title": "Query",
             "description": "기술 이름 (관문의 기술 — 등급 파일 이름)"
+          },
+          "repos": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Repos",
+            "description": "이 기술을 쓰는 대상 repo (HYO-302) — 관문 기준(basis.json) · CLAUDE.md 의존성 표 · 외부 모델·서비스 표 중 하나라도 닿으면. 모르면 빈 목록"
           },
           "items": {
             "items": {

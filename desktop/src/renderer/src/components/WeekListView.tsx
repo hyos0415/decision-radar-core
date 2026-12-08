@@ -3,7 +3,9 @@ import { ChevronRight } from 'lucide-react'
 import { api, type WeekList, type WeekListItem } from '@renderer/lib/api'
 import { weekLabel } from '@renderer/lib/format'
 import { cn } from '@renderer/lib/utils'
+import { matchesRepos } from '@renderer/lib/repo'
 import { PageHeader } from './Status'
+import { RepoFilter } from './RepoFilter'
 import { COPY } from '../../../copy'
 
 const T = COPY.weekList
@@ -199,7 +201,17 @@ function Section({
   )
 }
 
-export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.Element {
+export function WeekListView({
+  refreshKey,
+  repos,
+  repoFilter,
+  onRepoFilter
+}: {
+  refreshKey: number
+  repos: string[]
+  repoFilter: string | null
+  onRepoFilter: (v: string | null) => void
+}): React.JSX.Element {
   const [data, setData] = useState<WeekList | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notOursOpen, setNotOursOpen] = useState(false)
@@ -228,8 +240,11 @@ export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.
   }, [load, refreshKey])
 
   const current = data?.week ?? null
-  const techCount = data?.tech.reduce((n, t) => n + t.items.length, 0) ?? 0
-  const slotCount = data?.slots.reduce((n, s) => n + s.items.length, 0) ?? 0
+  // repo 보기 (HYO-302): 기술 · 자리 묶음만 거른다 — repos가 비면(모름) 항상 보인다. 항상 · 경보 · 우리 스택 아님은 repo에 묶이지 않는다
+  const techShown = data?.tech.filter((t) => matchesRepos(t.repos, repoFilter)) ?? []
+  const slotsShown = data?.slots.filter((s) => matchesRepos(s.repos, repoFilter)) ?? []
+  const techCount = techShown.reduce((n, t) => n + t.items.length, 0)
+  const slotCount = slotsShown.reduce((n, s) => n + s.items.length, 0)
   const total = data
     ? data.always.length + data.alarm.length + techCount + slotCount + data.not_ours.length
     : 0
@@ -244,22 +259,25 @@ export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.
         title={COPY.term.weekList}
         subtitle={toDetect !== undefined ? `${T.toDetect(toDetect)} · ${runNote}` : undefined}
       >
-        {data && data.weeks.length > 0 && (
-          <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-            {T.week}
-            <select
-              className="h-7 rounded-md border bg-background px-1.5 text-xs text-foreground"
-              value={current ?? ''}
-              onChange={(e) => void load(e.target.value)}
-            >
-              {data.weeks.map((w) => (
-                <option key={w} value={w}>
-                  {weekLabel(w)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <div className="page-tools">
+          <RepoFilter repos={repos} value={repoFilter} onChange={onRepoFilter} />
+          {data && data.weeks.length > 0 && (
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {T.week}
+              <select
+                className="h-7 rounded-md border bg-background px-1.5 text-xs text-foreground"
+                value={current ?? ''}
+                onChange={(e) => void load(e.target.value)}
+              >
+                {data.weeks.map((w) => (
+                  <option key={w} value={w}>
+                    {weekLabel(w)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       </PageHeader>
 
       {health && health.problems.length > 0 && (
@@ -291,10 +309,13 @@ export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.
             )}
 
             <Section title={T.sections.tech} count={techCount}>
-              {data.tech.map((t) => (
+              {techShown.map((t) => (
                 <div key={t.query}>
                   <SubHead>
                     <span className="mono font-medium text-foreground">{t.query}</span>
+                    {repoFilter === null && t.repos && t.repos.length > 0 && (
+                      <span className="mono text-muted-foreground">{t.repos.join(' · ')}</span>
+                    )}
                   </SubHead>
                   <FoldedRows items={t.items} />
                 </div>
@@ -302,11 +323,14 @@ export function WeekListView({ refreshKey }: { refreshKey: number }): React.JSX.
             </Section>
 
             <Section title={T.sections.slots} count={slotCount}>
-              {data.slots.map((s) => (
+              {slotsShown.map((s) => (
                 <div key={s.slot}>
                   <SubHead>
                     <span className="font-medium text-foreground">{s.name ?? s.slot}</span>
                     {s.name && <span className="mono text-muted-foreground">{s.slot}</span>}
+                    {repoFilter === null && s.repos && s.repos.length > 0 && (
+                      <span className="mono text-muted-foreground">{s.repos.join(' · ')}</span>
+                    )}
                     <span className="min-w-0 truncate text-muted-foreground">
                       {T.current(s.current ?? [])}
                     </span>

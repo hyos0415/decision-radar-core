@@ -67,6 +67,7 @@ from radar.stub_model import StubChat  # noqa: E402
 from common import ops  # noqa: E402
 from pipeline.detect_feed import check_input, funnel_line, slot_entry, url_key  # noqa: E402
 from pipeline import basis  # noqa: E402
+from pipeline.importance.signals import norm, read_runtime_versions  # noqa: E402  — repo 보기: 기술 이름 정규화 · 언어 런타임 (HYO-302)
 from pipeline import experiment  # noqa: E402  — 실험해 보기 (HYO-116)
 from pipeline import tryout  # noqa: E402  — 제안의 고정 버전 읽기 (HYO-247)
 from pipeline import topic_hier  # noqa: E402
@@ -422,7 +423,8 @@ class RadarService:
 
     def health(self):
         h = {"ok": True, "mode": self.mode, "data_dir": self.data_dir, "adr_dir": self.adr_dir,
-             "model": self.model_name, "flows": list(self.flows), "engine": self.engine}
+             "model": self.model_name, "flows": list(self.flows), "engine": self.engine,
+             "repos": sorted(self._target_paths())}
         if self.demo_info:
             h["demo"] = {**self.demo_info, "funnel": self._funnel_line()}
         if self.real_info:
@@ -1434,11 +1436,84 @@ class RadarService:
         out = {"week": week, "weeks": weeks, **empty, **{k: f.get(k) or [] for k in LIST_KEYS}, "counts": f.get("counts") or {}}
         out["source_health"] = self._source_health(week)
         out["detect_run"], verdicts = self._week_detect(week)
+        self._attach_repos(out, week)
         rows = out["always"] + out["alarm"] + out["not_ours"] + [x for g in out["tech"] + out["slots"] for x in g.get("items") or []]
         for x in rows:  # 파일은 그대로 두고 읽을 때 붙인다 — list.json은 수집 PC, detect는 이 기기 (나안, 11/5)
             if x.get("to_detect") and out["detect_run"]:
                 x["detect"] = verdicts.get(x.get("url")) or {"verdict": "unjudged", "reason": None, "adr": None}
         return out
+
+    # ── repo 보기 (HYO-302) — 목록 줄이 어느 대상 repo 것인지. 파일은 그대로 두고 읽을 때 붙인다 ──
+
+    def _target_paths(self):
+        """{repo: 절대 경로} — radar-targets.json (상대 경로는 그 파일 폴더 기준). 못 읽으면 빈 dict."""
+        try:
+            rows = json.load(open(self.targets, encoding="utf-8"))
+            base = os.path.dirname(self.targets)
+            return {t["repo"]: os.path.abspath(os.path.join(base, t["path"])) for t in rows}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
+    def _repo_sources(self, week):
+        """repo마다 기술 이름이 닿는 근거 — basis(관문 기준 versions) · 언어 런타임(`.python-version` · `.nvmrc` · CI의 python/node-version —
+        관문과 같은 read_runtime_versions, basis에는 없다) · CLAUDE.md 의존성 표 첫 칸 · 외부 모델·서비스 표 첫 칸.
+        어느 근거든 없거나 못 읽으면 그 근거만 건너뛴다 (목록 전체를 막지 않는다)."""
+        basis_by = {}
+        try:
+            b = json.load(open(os.path.join(self._list_root(), week, basis.BASIS), encoding="utf-8"))
+            for r in b.get("repos") or []:
+                basis_by[r.get("repo")] = {norm(k) for k in (r.get("versions") or {})}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        out = {}
+        for repo, path in self._target_paths().items():
+            deps, services = set(), []
+            try:
+                rows = hitl.stack_rows(open(os.path.join(path, "CLAUDE.md"), encoding="utf-8").read())
+            except OSError:
+                rows = {"deps": [], "services": []}
+            for key in ("deps", "services"):
+                for line in rows[key]:
+                    if not line.startswith("|"):
+                        continue
+                    cells = [x.strip() for x in line.strip().strip("|").split("|")]
+                    if not cells or not cells[0]:
+                        continue
+                    if key == "deps":
+                        deps |= {detect_ops._key(n) for n in detect_ops.names_of(cells[0])}
+                    else:
+                        services.append(detect_ops._key(cells[0]))
+            try:  # decision-radar는 python을 CI python-version에만 적는다 — basis · CLAUDE.md 표에는 없다
+                runtimes = {norm(k) for k in read_runtime_versions(path)}
+            except Exception:  # noqa: BLE001 — 근거 하나가 깨져도 목록은 산다
+                runtimes = set()
+            out[repo] = ((basis_by.get(repo) or set()) | runtimes, deps - {""}, services)
+        return out
+
+    def _slot_repos(self):
+        """{자리 id: repo} — ADR repo radar-slots.yaml (radar-targets.json 옆). 없거나 못 읽으면 빈 dict."""
+        try:
+            doc = yaml.safe_load(open(os.path.join(os.path.dirname(self.targets), "radar-slots.yaml"), encoding="utf-8"))
+            return {x["id"]: x["repo"] for x in doc.get("slots") or [] if x.get("id") and x.get("repo")}
+        except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError):
+            return {}
+
+    def _attach_repos(self, out, week):
+        """tech · slots 묶음과 그 줄에 repos를 붙인다 (HYO-302). 「항상」 · 경보 · 우리 스택 아님은 repo에 묶이지 않아 빈 목록.
+        실제 대상 repo만 낸다."""
+        sources, slot_repo, targets = self._repo_sources(week), self._slot_repos(), set(self._target_paths())
+        for g in out["tech"]:
+            q, k = norm(g.get("query") or ""), detect_ops._key(g.get("query"))
+            g["repos"] = sorted(r for r, (bs, deps, services) in sources.items()
+                                if (q and q in bs) or (k and k in deps) or (k and any(k in c for c in services)))
+        for g in out["slots"]:
+            r = slot_repo.get(g.get("slot"))
+            g["repos"] = [r] if r in targets else []
+        for g in out["tech"] + out["slots"]:
+            for x in g.get("items") or []:
+                x["repos"] = list(g["repos"])
+        for x in out["always"] + out["alarm"] + out["not_ours"]:
+            x["repos"] = []
 
     def _source_health(self, week):
         """출처 건강 검사 결과 (HYO-172) — 수집 PC가 얼린 `<주차>/source-health.json`. 실사용은 radar-snapshots의 주차 폴더,
