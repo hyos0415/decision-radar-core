@@ -330,6 +330,52 @@ def test_model_card_missing_is_said_not_empty():
     assert "README는 받았지만 본문이 없다" in entry["summary"], entry
 
 
+TENCENT_LICENSE = ("Tencent is pleased to support the open source community by making X available.\n\nX is licensed under Apache-2.0, "
+                   "except for the third-party components listed below. X does not impose any additional restrictions beyond those specified "
+                   "in the original licenses.\n\nTerms of Apache-2.0:\nApache License\n Version 2.0, January 2004\n"
+                   "   Licensed under the Apache License, Version 2.0 (the \"License\");\n   you may not use this file except in compliance with the License.\n")
+LLAMA_LIKE = "LICENSE AGREEMENT\nIf the monthly active users of the products exceed 700 million ... You will not use the Materials ... Acceptable Use Policy"
+
+
+def _other_model(model, card_head="license: other\nlicense_name: acme-license\n"):
+    item = {**HF_MODEL, "id": f"hf-model:{model}", "url": f"https://huggingface.co/{model}",
+            "meta": {"pipeline_tag": "text-ranking", "library": "transformers", "tags": ["license:other"]}}
+    return item, f"https://huggingface.co/{model}/raw/main/README.md", f"---\n{card_head}---\n# M\n\nA reranker.\n"
+
+
+def test_license_other_reads_license_body_not_metadata():
+    """HYO-297 — 표시값이 other면 LICENSE 파일을 본다: Tencent Yuanbao 0.4B/2B처럼 회사 양식으로 감싼 Apache-2.0은 그렇다고, 사용자 수 ·
+    사용 정책 같은 제한 문구는 있다고, 못 받으면 미확인이라고 적는다. 표시값이 apache-2.0 같은 흔한 것이면 LICENSE를 받지 않는다"""
+    item, card_url, raw = _other_model("tencent/yb-0.4b")
+    lic_url = detect_feed.LICENSE_URL.format(model="tencent/yb-0.4b")
+    card = detect_feed.hf_card(item, FakeFetcher({card_url: (200, raw.encode()), lic_url: (200, TENCENT_LICENSE.encode())}))
+    line = dict(detect_feed.model_facts(item, card))["라이선스"]
+    assert line.startswith("other (acme-license)") and "LICENSE 본문: Apache-2.0 원문 · 제한 문구 없음" in line, line
+    card = detect_feed.hf_card(item, FakeFetcher({card_url: (200, raw.encode()), lic_url: (200, LLAMA_LIKE.encode())}))
+    line = dict(detect_feed.model_facts(item, card))["라이선스"]
+    assert "흔한 원문 아님" in line and "monthly active users" in line and "acceptable use" in line, line
+    card = detect_feed.hf_card(item, FakeFetcher({card_url: (200, raw.encode())}))
+    assert "LICENSE 파일 못 받음" in dict(detect_feed.model_facts(item, card))["라이선스"]
+    f = FakeFetcher({CARD: (200, CARD_RAW.encode("utf-8"))})
+    detect_feed.hf_card(HF_MODEL, f)
+    assert not any(u.endswith("/LICENSE") for u in f.calls), f.calls        # apache-2.0 표시 — LICENSE를 받지 않는다
+
+
+def test_gated_card_still_gets_api_facts():
+    """HYO-297 — MedGemma 2 E4B 모양: 카드 · LICENSE는 401(동의 필요)인데 API 표시값은 열린다 → 받기 조건 · 실제 파라미터 수 · 약관 링크를 적는다"""
+    item, card_url, _ = _other_model("google/med-e4b")
+    api = {"gated": "auto", "safetensors": {"total": 7996156490},
+           "cardData": {"license": "other", "license_name": "health-ai-developer-foundations", "license_link": "https://developers.google.com/terms"}}
+    f = FakeFetcher({card_url: (401, b""), detect_feed.HF_API_URL.format(model="google/med-e4b"): (200, json.dumps(api).encode()),
+                     detect_feed.LICENSE_URL.format(model="google/med-e4b"): (401, b"")})
+    card = detect_feed.hf_card(item, f)
+    facts = dict(detect_feed.model_facts(item, card))
+    assert card["status"] == 401 and facts["파라미터(safetensors 합계)"] == "8.00B" and "gated: auto" in facts["받기"], facts
+    assert facts["라이선스"].startswith("other (health-ai-developer-foundations) · 약관 https://developers.google.com/terms") and "못 받음(401)" in facts["라이선스"], facts
+    assert "받지 못했다: 401" in detect_feed.card_summary(item, card)
+    assert detect_feed.hf_api("x/y", FakeFetcher({detect_feed.HF_API_URL.format(model="x/y"): (200, b"<html>")})) is None   # 깨진 응답은 없는 것으로
+
+
 def test_model_card_cut_broken_head_and_bad_id():
     long = "---\nlanguage: [unclosed\n---\n" + "あ" * (detect_feed.CARD_CHARS + 50)
     out, _, entry = model_run(FakeFetcher({CARD: (200, long.encode("utf-8"))}))

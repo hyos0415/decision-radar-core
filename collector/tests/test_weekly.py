@@ -144,6 +144,31 @@ def test_slots_step_runs_when_profile_exists_and_failure_continues():
     assert [s["ok"] for s in w2.summary()["steps"] if s["name"] == "slots"] == [False]
 
 
+STALE_SLOTS = ("version: 2\nslots:\n  - id: gate-classifier\n    current: [OpenAI gpt-6.1-sol]\n    now_via: [OpenAI API 종량제]\n"
+               "  - id: agent-engine\n    current: [Anthropic claude-sonnet-5-5]\n    now_via: [Claude 구독 claude -p]\n")
+
+
+def test_slots_step_checks_slot_data_against_code():
+    """HYO-297 — 자리 파일의 「지금 맡은 것 · 방식」이 코드와 어긋나면 slots 단계 줄에 적고(경고) Linear 알림 단계를 부른다 (W50: 관문이
+    gpt-6.1-sol로 적혀 관문 후보 초안 4건이 틀린 대상과 비교). 맞으면 알림 단계를 안 부른다. 「이미 만듦」 주에도 본다"""
+    w = World()
+    (w.tmp / "adr").mkdir()
+    (w.tmp / "adr" / "radar-slots.yaml").write_text(STALE_SLOTS, encoding="utf-8")
+    rc, _ = w.go("--no-push")
+    assert rc == 0 and "pipeline.slots_drift" in w.mods(), w.mods()
+    dr = next(c for c in w.calls if c[0] == "pipeline.slots_drift")
+    assert arg(dr, "--alert-week") == WEEK and arg(dr, "--slots") == str(w.tmp / "adr" / "radar-slots.yaml")
+    st = next(s for s in w.summary()["steps"] if s["name"] == "slots")
+    assert "자리 데이터 어긋남 gate-classifier current" in st["detail"] and "gate-classifier now_via" in st["detail"] and "agent-engine" not in st["detail"], st
+    assert st.get("warn") is True, st
+    fresh = STALE_SLOTS.replace("OpenAI gpt-6.1-sol", "Anthropic claude-haiku-5-5").replace("OpenAI API 종량제", "Claude Pro 구독 claude -p")
+    w2 = World()
+    (w2.tmp / "adr").mkdir()
+    (w2.tmp / "adr" / "radar-slots.yaml").write_text(fresh, encoding="utf-8")
+    rc, _ = w2.go("--no-push")
+    assert rc == 0 and "pipeline.slots_drift" not in w2.mods() and "어긋남" not in next(s for s in w2.summary()["steps"] if s["name"] == "slots")["detail"]
+
+
 def test_interest_step_runs_when_profile_exists_and_failure_continues():
     """HYO-187 — 관심사 프로필(radar-profile.yaml)이 있으면 자리 질의 다음 · feed 앞에 관심사 질의를 같은 run 폴더로 돌린다.
     실패해도(구독 claude -p) detect 입력은 게시한다. 프로필이 없으면 건너뛴다 (위 test_order_and_args — World 기본은 프로필 없음)."""

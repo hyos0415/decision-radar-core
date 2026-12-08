@@ -6,7 +6,7 @@
 
 ## 스택 · 평가셋 · 알려진 병목
 
-기술 결정 기록(결정 기록 repo)의 `jhs-decisions` 스킬이 이 절을 읽고, 이 스택에 영향을 주는 새 릴리스·모델만 골라낸다. 의존성이나 모델을 바꾸면 이 절도 같이 고친다.
+기술 결정 기록(결정 기록 repo)의 `jhs-decisions` 스킬이 이 절을 읽고, 이 스택에 영향을 주는 새 릴리스·모델만 골라낸다. 의존성이나 모델을 바꾸면 이 절도 같이 고친다. 관문 · 등급 재분류 · eval judge · 앱 엔진의 모델이나 부르는 방식을 바꾸면 ADR repo `radar-slots.yaml`의 그 자리 `current` · `now_via`도 고친다 — 주간 사슬 `slots` 단계가 코드와 대 보고 어긋나면 Linear에 알린다(`pipeline/slots_drift.py`, HYO-297).
 
 **지금 코드에 있는 것만** 적는다 (2026-10-02, 사용자 결정) — 아직 설계에만 있는 것(Gemini 임베딩 변형, BGE-M3, SPLADE 등)은 코드에 들어올 때 추가한다. manifest: `requirements.txt` · `product/requirements.txt` · `arena/requirements.txt` · `registry/requirements.txt` · `infra/compose.yaml` · `desktop/package.json`.
 

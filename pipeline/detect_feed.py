@@ -38,6 +38,9 @@
 모델 카드 (HYO-259, doc-pipeline.md §4-4): Hugging Face 모델 항목은 수집 본문이 비어 있어 detect 입력이 제목뿐이었다 (W48 초안 11건이 「모델
 페이지에 본문이 없다」고 적었는데 카드는 있었다). 요약에는 수집한 표시값 한 줄(종류 · 라이선스 · 언어 · 기반 모델)을, 항목 본문에는 그것과
 `README.md` 앞 CARD_CHARS자를 담는다. 못 받으면 못 받았다고 적는다 — 비어 있는 것과 가린다. `--no-fetch`면 받지 않는다 (표시값 줄은 남는다).
+카드 밖의 사실 (HYO-297): HF API 표시값(받기 조건 gated · safetensors 파라미터 합계 · 라이선스 이름 · 약관 링크)은 카드가 401이어도 연다
+(W50 MedGemma 2 E4B — 초안에 확인된 사실이 0이었다. API로는 8.00B · gated auto). 라이선스가 other · 표시 없음이면 LICENSE 파일로 흔한 원문인지 ·
+제한 문구가 있는지 판별해 라이선스 줄에 붙인다(W50 Tencent Yuanbao — 표시값 other, 본문은 Apache-2.0).
 """
 import argparse
 import datetime as dt
@@ -67,6 +70,18 @@ _GH_RELEASES = re.compile(r"^github\.com/[^/]+/[^/]+/releases(/|$)", re.I)
 
 # 모델 카드 (HYO-259)
 CARD_URL = "https://huggingface.co/{model}/raw/main/README.md"
+# 카드 밖의 사실 (HYO-297) — 카드가 401(동의가 필요한 모델)이어도 API 표시값은 열린다: gated · 파라미터 수 · 라이선스 이름 · 약관 링크.
+# 라이선스가 other · 표시 없음이면 LICENSE 파일을 받아 흔한 원문인지 · 제한 문구가 있는지만 본다 (Tencent Yuanbao 0.4B/2B는 other였지만 본문은 Apache-2.0)
+HF_API_URL = "https://huggingface.co/api/models/{model}"
+LICENSE_URL = "https://huggingface.co/{model}/raw/main/LICENSE"
+LICENSE_BYTES = 65536
+_LICENSE_KINDS = (("Apache-2.0", re.compile(r"Apache License[,\s]+Version 2\.0|licensed under (?:the )?Apache[- ](?:License[,\s]*)?(?:Version )?2\.0", re.I)),
+                  ("MIT", re.compile(r"\bMIT License\b|Permission is hereby granted, free of charge", re.I)),
+                  ("BSD", re.compile(r"Redistribution and use in source and binary forms", re.I)),
+                  ("Creative Commons", re.compile(r"Creative Commons", re.I)))
+# 「you may not use this file except in compliance with the License」는 Apache 원문 부록 문장이라 넣지 않는다 (실제 Tencent LICENSE에서 오탐)
+_LICENSE_LIMITS = re.compile(r"acceptable use|prohibited use|monthly active users|non-?commercial|research (?:purposes? )?only|"
+                             r"you (?:will|shall) not use|use restrictions?|territor(?:y|ies)", re.I)
 CARD_CHARS = 8000       # 항목 본문에 담는 카드 길이 — detect가 snapshot_fetch로 열 때만 읽는다 (요약에는 안 넣는다)
 LANGS_SHOWN = 15
 _HF_MODEL_ID = re.compile(r"^hf-model:([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)$")   # 이 모양만 URL에 넣는다
@@ -149,13 +164,24 @@ def parse_card(raw):
 
 
 def hf_card(item, fetcher):
-    """모델 카드를 받는다 → {status, head?, text?, truncated?}. status: "ok" · "empty"(README는 있는데 본문 없음) · "not_fetched"(받지 않음) ·
-    HTTP 코드 · "fetch_error". Hugging Face 모델 항목이 아니면 None. 예외는 삼킨다 — 카드 하나 때문에 detect 입력이 멈추지 않게."""
+    """모델 카드를 받는다 → {status, head?, text?, truncated?, api?, license_text?}. status: "ok" · "empty"(README는 있는데 본문 없음) ·
+    "not_fetched"(받지 않음) · HTTP 코드 · "fetch_error". Hugging Face 모델 항목이 아니면 None. 예외는 삼킨다 — 카드 하나 때문에 detect 입력이 멈추지 않게.
+    카드를 못 받아도 api(HF API 표시값)와 license_text(라이선스가 other · 표시 없음일 때 LICENSE 판별)는 따로 본다 (HYO-297)."""
     model = hf_model_id(item)
     if not model:
         return None
     if fetcher is None:
         return {"status": "not_fetched"}
+    card = _readme(model, fetcher)
+    api = hf_api(model, fetcher)
+    if api:
+        card["api"] = api
+    if _license_unclear(item, card):
+        card["license_text"] = license_text(model, fetcher)
+    return card
+
+
+def _readme(model, fetcher):
     try:
         code, body = fetcher.get(CARD_URL.format(model=model))
         if code != 200:
@@ -166,10 +192,68 @@ def hf_card(item, fetcher):
         head, text = parse_card(raw)
     except Exception:  # noqa: BLE001
         return {"status": "fetch_error"}
-    keep = {k: head[k] for k in ("license", "license_name", "language") if k in head}
+    keep = {k: head[k] for k in ("license", "license_name", "license_link", "language") if k in head}
     if not text:
         return {"status": "empty", "head": keep}
     return {"status": "ok", "head": keep, "text": text[:CARD_CHARS], "truncated": len(text) > CARD_CHARS}
+
+
+def hf_api(model, fetcher):
+    """HF API 표시값 (HYO-297) → {gated?, params?, license_name?, license_link?} | None. 동의가 필요한 모델도 열린다(MedGemma 2 E4B: 카드 401 · API 200)."""
+    try:
+        code, body = fetcher.get(HF_API_URL.format(model=model))
+        if code != 200:
+            return None
+        d = json.loads(body.decode("utf-8", errors="replace"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(d, dict):
+        return None
+    cd = d.get("cardData") if isinstance(d.get("cardData"), dict) else {}
+    out = {}
+    if d.get("gated"):
+        out["gated"] = str(d["gated"])          # auto(동의 뒤 바로) · manual(심사)
+    total = (d.get("safetensors") or {}).get("total") if isinstance(d.get("safetensors"), dict) else None
+    if isinstance(total, (int, float)) and total > 0:
+        out["params"] = int(total)
+    for k in ("license_name", "license_link"):
+        if _words(cd.get(k)):
+            out[k] = _words(cd.get(k))[0]
+    return out
+
+
+def _license_unclear(item, card):
+    """표시값 라이선스가 other · 표시 없음인가 — 그때만 LICENSE 파일을 본다."""
+    tags = [t for t in (item.get("meta") or {}).get("tags") or [] if isinstance(t, str)]
+    lic = [t.split(":", 1)[1] for t in tags if t.startswith("license:")] or _words((card.get("head") or {}).get("license"))
+    return not lic or lic[0].lower() in ("other", "unknown")
+
+
+def license_text(model, fetcher):
+    """LICENSE 파일 → {status, kind?, limits?}. kind = 흔한 원문(Apache-2.0 · MIT · BSD · Creative Commons) | None, limits = 제한 문구(사용 정책 ·
+    상업 금지 · 사용자 수 …). 판별만 한다 — 법적 판단은 사람 몫. 못 받으면 status에 HTTP 코드 · fetch_error."""
+    try:
+        code, body = fetcher.get(LICENSE_URL.format(model=model))
+        if code != 200:
+            return {"status": code if isinstance(code, int) else "fetch_error"}
+        text = body[:LICENSE_BYTES].decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return {"status": "fetch_error"}
+    if text.lstrip()[:9].lower().startswith("<!doctype") or not text.strip():
+        return {"status": "fetch_error"}
+    kind = next((name for name, rx in _LICENSE_KINDS if rx.search(text)), None)
+    limits = sorted({m.group(0).lower() for m in _LICENSE_LIMITS.finditer(text)})
+    return {"status": "ok", "kind": kind, "limits": limits}
+
+
+def license_note(lt):
+    """LICENSE 판별 → 라이선스 줄 꼬리. 본문을 못 봤으면 못 봤다고 — 「자체 라이선스 · 제한」으로 단정하지 않게 (HYO-297)."""
+    if not lt:
+        return ""
+    if lt["status"] != "ok":
+        return f" — LICENSE 파일 못 받음({lt['status']}), 본문 미확인"
+    head = f"LICENSE 본문: {lt['kind']} 원문" if lt.get("kind") else "LICENSE 본문: 흔한 원문 아님"
+    return f" — {head}" + (f" · 제한 문구 있음({', '.join(lt['limits'])})" if lt.get("limits") else " · 제한 문구 없음")
 
 
 def _words(v):
@@ -179,19 +263,27 @@ def _words(v):
 
 def model_facts(item, card):
     """Hugging Face 표시값 → [(이름, 값)]. 수집한 meta가 기준이고, 라이선스 · 언어는 카드 머리로 보탠다 (수집 tags는 30개에서 잘린다)."""
-    meta, head = item.get("meta") or {}, (card or {}).get("head") or {}
+    meta, head, api = item.get("meta") or {}, (card or {}).get("head") or {}, (card or {}).get("api") or {}
     tags = [t for t in meta.get("tags") or [] if isinstance(t, str)]
     d = derive_fields(item)
     lic = [t.split(":", 1)[1] for t in tags if t.startswith("license:")] or _words(head.get("license"))
-    if lic and lic[0] == "other" and _words(head.get("license_name")):
-        lic = [f"other ({_words(head.get('license_name'))[0]})"]
+    lname = (_words(head.get("license_name")) or [api.get("license_name")])[0]
+    if lic and lic[0] == "other" and lname:
+        lic = [f"other ({lname})"]
+    link = (_words(head.get("license_link")) or [api.get("license_link")])[0]
+    lic_line = (lic[0] if lic else "표시 없음") + (f" · 약관 {link}" if link and str(link).startswith("http") else "") + license_note((card or {}).get("license_text"))
     langs = list(dict.fromkeys(d["langs"] + [x.strip().lower() for x in _words(head.get("language"))]))
     if "ko" in langs:       # 한국어 표시는 잘리지 않게 앞에
         langs.insert(0, langs.pop(langs.index("ko")))
     shown = ", ".join(langs[:LANGS_SHOWN]) + (f" 외 {len(langs) - LANGS_SHOWN}개" if len(langs) > LANGS_SHOWN else "")
+    extra = []
+    if api.get("params"):       # 이름의 크기(E4B · 1B)와 다를 수 있다 — 실제 가중치 합 (HYO-297)
+        extra.append(("파라미터(safetensors 합계)", f"{api['params'] / 1e9:.2f}B"))
+    if api.get("gated"):
+        extra.append(("받기", f"동의가 필요한 모델 (gated: {api['gated']}) — 카드 · 파일은 로그인 · 동의 뒤에 열린다"))
     return [("종류(pipeline_tag)", meta.get("pipeline_tag") or "표시 없음"), ("라이브러리", meta.get("library") or "표시 없음"),
-            ("라이선스", lic[0] if lic else "표시 없음"), ("언어", shown or "표시 없음"),
-            *([("기반 모델", d["base_model"])] if d["base_model"] else [])]
+            ("라이선스", lic_line), ("언어", shown or "표시 없음"),
+            *([("기반 모델", d["base_model"])] if d["base_model"] else []), *extra]
 
 
 def card_status(card):

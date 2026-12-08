@@ -31,7 +31,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from collector import health, snapshot  # noqa: E402
-from pipeline import agent, basis, union  # noqa: E402
+from pipeline import agent, basis, slots_drift, union  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 STEP_LOG = "last-weekly-steps.log"  # 예약 작업 콘솔 로그(last-weekly.log)와 달라야 한다 — 위 머리말
@@ -174,6 +174,19 @@ def publish(repo, week, no_push):
     return True, msg
 
 
+def slots_drift_note(slots_path, week, env, runner, log, out_dir):
+    """자리 데이터 ↔ 코드 대조 (HYO-297, pipeline.slots_drift) → 단계 줄 꼬리 (어긋남 없으면 ""). 대조는 여기서(모델 · 네트워크 없음),
+    어긋나면 Linear 알림은 단계로(runner — 주마다 한 번, LINEAR_API_KEY 없으면 건너뜀). 대조가 죽어도 자리 질의는 돈다."""
+    try:
+        rows = slots_drift.check(slots_path, env)
+    except Exception as e:  # noqa: BLE001
+        return f" · 자리 데이터 대조 못 함 ({type(e).__name__}: {str(e)[:120]})"
+    if not rows:
+        return ""
+    rc = runner("pipeline.slots_drift", ["--slots", str(slots_path), "--alert-week", week, "--state", str(Path(out_dir) / "slots-drift-state.json")], log)
+    return slots_drift.line(rows) + (" — Linear 알림" if rc == 0 else f" — Linear 알림 실패, 종료 코드 {rc} ({log})")
+
+
 def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None, materialize=basis.materialize):
     p = paths(env, root)
     out_dir = Path(out_dir or Path(root) / "collector" / "out")
@@ -287,14 +300,16 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
                 elif state["targets"]:  # 관문이 읽은 기준 — detect_feed가 detect/<주>/로 옮긴다
                     basis.write(state["basis"], run_out / basis.BASIS)
             elif name == "slots":
-                if state["done"]:
-                    record(name, True, "이미 만듦", skipped=True)
-                    continue
                 if not p["slots"].exists():
                     record(name, True, f"자리 프로필이 없다: {p['slots']} — 자리 질의 없이 간다", skipped=True)
                     continue
+                drift = slots_drift_note(p["slots"], week, env, runner, log, out_dir)   # 자리 데이터 ↔ 코드 (HYO-297) — 「이미 만듦」이어도 본다
+                if state["done"]:
+                    record(name, True, "이미 만듦" + drift, skipped=True, warn=bool(drift))
+                    continue
                 rc = runner("pipeline.slots", ["run", "--snapshot", str(p["snapshots"] / week), "--slots", str(p["slots"]), "--out", str(run_out)], log)
-                record(name, rc == 0, "자리 질의 (구독 claude -p)" if rc == 0 else f"종료 코드 {rc} — 계속 (detect 입력은 관문 몫만, {log})", t0=t0)
+                record(name, rc == 0, ("자리 질의 (구독 claude -p)" if rc == 0 else f"종료 코드 {rc} — 계속 (detect 입력은 관문 몫만, {log})") + drift,
+                       t0=t0, warn=bool(drift))
             elif name == "interest":         # 관심사 질의 (HYO-187) — BM25 상위 60 → 구독 claude -p 관심사마다 한 세션. 실패해도 계속
                 if state["done"]:
                     record(name, True, "이미 만듦", skipped=True)
