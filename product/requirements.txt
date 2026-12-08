@@ -9,7 +9,9 @@ openai==3.22.1  # 관문의 GPT 비교 경로 (pipeline/importance/openai_backen
 # 런타임 2 — 직접 쓴 흐름(asyncio) + 에이전트 루프(radar/loop.py) + Anthropic SDK (ADR 0030, HYO-220)
 # 처음(0009)엔 LangGraph + LangChain이었다 — langgraph · langgraph-checkpoint · langgraph-checkpoint-sqlite · langchain ·
 # langchain-core · langchain-anthropic를 뺐다(2026-11-21). spike/langgraph_spike는 그때의 기록이라 이 패키지 없이는 돌지 않는다
-anthropic==1.9.0
+# 1.9.0 → 2.18.0 (2026-12-08, HYO-299): 2.0은 API 버전 2026-10-21 · 키를 Authorization: Bearer로 · 라이선스 Apache-2.0(1.x는 MIT).
+# 우리 코드는 고칠 곳 없음 — 샘플링 인자 · MessageParam 호출 · X-Api-Key 없음. transform_schema는 enum 칸의 "type": "string"만 빠진다
+anthropic==2.18.0
 
 # litellm — 기각 (2026-11-04, 사용자): Agents SDK의 Claude 경로(LiteLLM 어댑터)는 런타임 스파이크용이었다 — ADR 0006 기각 · 0008 SDK는 OpenAI 모델로.
 # 설치하지 않는다. 예전 준비 단계는 spike/agents_sdk/README.md에 기록으로만 남는다
