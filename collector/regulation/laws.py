@@ -4,9 +4,11 @@
 
 얼린 파일 하나에 판 · 조문 텍스트 · 신호(signals) · 받기 실패(errors)가 다 든다. 신호는 스크립트 규칙만 — 모델 없음.
 - current_changed : 지금 시행 중인 감시 조문의 텍스트가 지난 주와 다르다
-- upcoming_new     : 시행 예정 판이 새로 보이고, 그 판에서 감시 조문이 **바로 앞 판**과 다르다(처음 바뀌는 판만 — 뒤 판들은 같은 개정을 품는다)
+- upcoming_new     : 시행 예정 판에서 감시 조문이 **바로 앞 판**과 다르고(처음 바뀌는 판만 — 뒤 판들은 같은 개정을 품는다),
+                     그 판 · 그 조문을 지난 주에 알리지 않았다. 감시 목록에 새로 넣은 조문은 이미 본 판이어도 한 번 알린다(baseline)
 - upcoming_due     : 감시 조문을 바꾸는 시행 예정 판의 시행일이 7일 안이다
-- missing_article  : 감시 목록의 조문이 지금 판에 없다 — 목록을 고칠 일
+- missing_article  : 감시 목록의 조문이 지금 판에도 시행 예정 판에도 없다 — 목록을 고칠 일
+                     (시행 예정 판에서 새로 생기는 조문은 upcoming_new로 잡히고 missing_article이 아니다)
 받기 실패는 0건이 아니라 errors로 남기고 종료 코드 1 (출처 건강 검사와 같은 규칙).
 """
 import argparse
@@ -61,8 +63,11 @@ def diff(prev, cur, today):
     first = prev is None
     for name, e in cur["laws"].items():
         c = e["current"]
+        # 시행 예정 판에서 새로 생기는 조문(2027-03-09 개인정보 보호법 제28조의12 등)은 목록 잘못이 아니다 — upcoming_new가 잡는다.
+        # 처음 생기는 판에서 「없음 → 있음」이라 그 판의 changed에 반드시 든다
+        not_yet = {k for u in e["upcoming"] for k, a in u["changed"].items() if not a.get("missing")}
         for k, a in c["articles"].items():
-            if a.get("missing"):
+            if a.get("missing") and k not in not_yet:
                 sig.append({"kind": "missing_article", "law": name, "article": k})
         p = (prev or {}).get("laws", {}).get(name)
         if p:
@@ -71,31 +76,43 @@ def diff(prev, cur, today):
                 if a.get("hash") and pa and pa.get("hash") and a["hash"] != pa["hash"]:
                     sig.append({"kind": "current_changed", "law": name, "article": k,
                                 "from": p["current"]["effective"], "to": c["effective"]})
-        seen = {(u["mst"], u["effective"]) for u in (p or {}).get("upcoming", [])}
+        # 판마다 지난 주에 이미 알린 조문 — 판 단위로만 보면 감시 목록에 새로 넣은 조문의 예정 변경이 묻힌다
+        # (2026-12-08 개인정보 보호법 2027-03-09 판: 제2조만 알렸고, 뒤에 넣은 제28조의12 · 제37조의2는 신호가 없었다)
+        told = {(u["mst"], u["effective"]): set(u["changed"]) for u in (p or {}).get("upcoming", [])}
+        watched_before = set((p or {}).get("current", {}).get("articles", {}))
         for u in e["upcoming"]:
             if not u["changed"]:
                 continue
             arts = sorted(u["changed"])
-            if (u["mst"], u["effective"]) not in seen:
+            new = sorted(set(arts) - told.get((u["mst"], u["effective"]), set()))
+            if new:
+                # baseline: 첫 실행이거나 이번에 감시를 시작한 조문뿐 — 「이번 주에 생긴 개정」이 아니다
                 sig.append({"kind": "upcoming_new", "law": name, "effective": u["effective"],
-                            "promulgated": u["promulgated"], "articles": arts, "baseline": first})
+                            "promulgated": u["promulgated"], "articles": new,
+                            "baseline": first or not (set(new) & watched_before)})
             if 0 <= (_ymd(u["effective"]) - today).days <= DUE_DAYS:
                 sig.append({"kind": "upcoming_due", "law": name, "effective": u["effective"], "articles": arts})
     return sig
+
+
+def art_label(key):
+    """「28의12」 → 「제28조의12」, 「2」 → 「제2조」 — 법령 표기대로."""
+    no, _, branch = str(key).partition("의")
+    return f"제{no}조의{branch}" if branch else f"제{no}조"
 
 
 def summary_lines(snap):
     lines = []
     for s in snap["signals"]:
         if s["kind"] == "current_changed":
-            lines.append(f"바뀜 · {s['law']} 제{s['article']}조 (시행 {s['from']} → {s['to']})")
+            lines.append(f"바뀜 · {s['law']} {art_label(s['article'])} (시행 {s['from']} → {s['to']})")
         elif s["kind"] == "upcoming_new":
-            tag = " (첫 실행 — 기준선)" if s.get("baseline") else ""
-            lines.append(f"시행 예정 · {s['law']} {s['effective']} 시행 — 감시 조문 {', '.join('제' + a + '조' for a in s['articles'])} 바뀜{tag}")
+            tag = " (기준선 — 이번에 감시 시작)" if s.get("baseline") else ""
+            lines.append(f"시행 예정 · {s['law']} {s['effective']} 시행 — 감시 조문 {', '.join(map(art_label, s['articles']))} 바뀜{tag}")
         elif s["kind"] == "upcoming_due":
-            lines.append(f"곧 시행 · {s['law']} {s['effective']} — 제{', 제'.join(s['articles'])}조")
+            lines.append(f"곧 시행 · {s['law']} {s['effective']} — {', '.join(map(art_label, s['articles']))}")
         elif s["kind"] == "missing_article":
-            lines.append(f"감시 목록 확인 · {s['law']} 제{s['article']}조가 지금 판에 없다")
+            lines.append(f"감시 목록 확인 · {s['law']} {art_label(s['article'])}가 지금 판에도 시행 예정 판에도 없다")
     for e in snap["errors"]:
         lines.append(f"받기 실패 · {e['law']}: {e['reason']}")
     return lines

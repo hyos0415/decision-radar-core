@@ -225,6 +225,37 @@ def test_missing_article_and_failure_counted():
     assert any(line.startswith("받기 실패 · 고장법") for line in lines)
 
 
+def test_article_not_yet_in_force_is_not_missing():
+    """시행 예정 판에서 새로 생기는 조문은 missing_article이 아니라 upcoming_new (2027-03-09 개인정보 보호법 제28조의12)."""
+    watch = {"laws": [{"name": "의료기기법", "articles": ["2", "6의2", "99"]}]}
+    c = FakeClient(
+        current=[v("의료기기법", "291321", "20261020")],
+        upcoming=[v("의료기기법", "289781", "20270316")],
+        texts={("291321", "20261020"): {"2": "A"},
+               ("289781", "20270316"): {"2": "A", "6의2": "신설"}})
+    snap = laws.snapshot(watch, c, TODAY)
+    sig = [(s["kind"], s.get("article") or tuple(s.get("articles", []))) for s in laws.diff(None, snap, TODAY)]
+    assert sig == [("missing_article", "99"), ("upcoming_new", ("6의2",))], sig
+    snap["signals"] = laws.diff(None, snap, TODAY)
+    assert any("감시 조문 제6조의2 바뀜" in line for line in laws.summary_lines(snap)), laws.summary_lines(snap)
+
+
+def test_newly_watched_article_in_known_version_signals_once():
+    """감시 목록에 조문을 더하면, 지난 주에 본 판이어도 새 조문의 예정 변경을 한 번 알린다 (2026-12-08 개인정보 보호법 제37조의2)."""
+    prev = laws.snapshot(WATCH, week1_client(), TODAY)          # 2 · 6 감시 — 12/10 판에서 제2조만 바뀜
+    prev["signals"] = laws.diff(None, prev, TODAY)
+    watch2 = {"laws": [{"name": "의료기기법", "articles": ["2", "6", "7"]}]}
+    c2 = week1_client()
+    c2._texts[("291321", "20261020")]["7"] = "제7조 옛"
+    c2._texts[("286715", "20261210")]["7"] = "제7조 새"           # 같은 12/10 판에서 제7조도 바뀐다
+    c2._texts[("289781", "20270316")]["7"] = "제7조 새"
+    cur = laws.snapshot(watch2, c2, TODAY)
+    new = [s for s in laws.diff(prev, cur, TODAY) if s["kind"] == "upcoming_new"]
+    assert [(s["effective"], s["articles"], s["baseline"]) for s in new] == [("20261210", ["7"], True)], new
+    # 그다음 주엔 다시 알리지 않는다
+    assert not [s for s in laws.diff(cur, cur, TODAY) if s["kind"] == "upcoming_new"]
+
+
 def test_cli_writes_snapshot_and_exit_codes():
     with tempfile.TemporaryDirectory() as d:
         w = Path(d) / "watch.yaml"
