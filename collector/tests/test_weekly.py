@@ -431,6 +431,65 @@ def test_revisit_fail_still_publishes_detect():
         assert [s["ok"] for s in w.summary()["steps"] if s["name"] == "revisit"] == [False]
 
 
+def _with_watch(w, reg_rc=0, make_index=True):
+    """ADR repo 자리에 감시 목록 하나 · 가짜 규제 러너 (HYO-294)."""
+    d = w.tmp / "adr" / "regulation" / "medical-mate-ai"
+    d.mkdir(parents=True)
+    (d / "watch.yaml").write_text("target: medical-mate-ai\n", encoding="utf-8")
+    base = w.runner
+
+    def runner(module, args, log):
+        rc = base(module, args, log)
+        if module == "collector.regulation.run":
+            if make_index:
+                out = Path(args[args.index("--snapshots") + 1]) / "regulation" / args[args.index("--week") + 1]
+                (out / "medical-mate-ai").mkdir(parents=True, exist_ok=True)
+                (out / "medical-mate-ai" / "laws.json").write_text("{}", encoding="utf-8")
+                (out / "index.json").write_text("{}", encoding="utf-8")
+            return reg_rc
+        return rc
+    return runner
+
+
+def test_regulation_step_runs_after_revisit_and_publishes():
+    """HYO-294 — 감시 목록이 있으면 revisit 다음에 규제 감지를 돌리고 detect와 한 커밋으로 게시한다."""
+    w = World()
+    rc, out = w.go(runner=_with_watch(w))
+    assert rc == 0, out
+    assert w.mods()[-2:] == ["pipeline.revisit_feed", "collector.regulation.run"], w.mods()
+    reg = w.calls[-1]
+    assert arg(reg, "--watch-root") == str(w.tmp / "adr" / "regulation") and arg(reg, "--snapshots") == str(w.snaps) and arg(reg, "--week") == WEEK
+    files = w.remote_files()
+    assert f"regulation/{WEEK}/index.json" in files and f"detect/{WEEK}/feed.json" in files, files
+    assert f"regulation/{WEEK}/ — 규제 감지 (HYO-294)" in git(w.remote, "log", "-1", "--format=%b", "main")
+    # 다시 돌리면 이미 만듦
+    w.calls.clear()
+    rc, _ = w.go("--from", "gate", "--week", WEEK)
+    assert rc == 0 and "collector.regulation.run" not in w.mods(), w.mods()
+
+
+def test_regulation_fail_continues_and_publishes_what_it_made():
+    """받기 실패(종료 코드 1)여도 사슬은 계속 · 만든 index.json은 게시한다. index도 없으면 detect만."""
+    w = World()
+    rc, _ = w.go(runner=_with_watch(w, reg_rc=1))
+    assert rc == 0 and f"regulation/{WEEK}/index.json" in w.remote_files()
+    assert [s["ok"] for s in w.summary()["steps"] if s["name"] == "regulation"] == [False]
+    w2 = World()
+    rc, _ = w2.go(runner=_with_watch(w2, reg_rc=1, make_index=False))
+    files = w2.remote_files()
+    assert rc == 0 and f"detect/{WEEK}/feed.json" in files and not any(f.startswith("regulation/") for f in files), files
+
+
+def test_regulation_only_week_commit_message():
+    """detect가 이미 게시된 주에 규제만 더하면 커밋 제목이 규제 감지다."""
+    w = World()
+    assert w.go()[0] == 0
+    w.calls.clear()
+    rc, out = w.go("--from", "regulation", "--week", WEEK, runner=_with_watch(w))
+    assert rc == 0 and w.mods() == ["collector.regulation.run"], (w.mods(), out)
+    assert git(w.remote, "log", "-1", "--format=%s", "main").strip() == f"규제 감지 {WEEK} (감시 목록 → 법령 · 게시판)"
+
+
 def test_revisit_added_to_published_week():
     """detect만 게시된 주 — 다시 돌리면 유료 관문 없이 revisit 출처만 받아 따로 커밋한다 (HYO-159 도입 주, 또는 지난번 revisit 실패)."""
     w = World(revisit_index=False)

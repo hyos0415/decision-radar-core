@@ -1,6 +1,6 @@
-"""주간 사슬 한 줄 — 수집 → 얼림 → 출처 건강 알림 → 등급 → 관문 → detect 입력 → revisit 출처 → 게시 (HYO-99 3단계 · HYO-159). Windows·macOS 같은 코드다.
+"""주간 사슬 한 줄 — 수집 → 얼림 → 출처 건강 알림 → 등급 → 관문 → detect 입력 → revisit 출처 → 규제 감지 → 게시 (HYO-99 3단계 · HYO-159 · HYO-294). Windows·macOS 같은 코드다.
 
-  python -m collector.weekly [--from {collect,freeze,health,tiers,skill,gate,slots,interest,feed,revisit,publish}] [--week YYYY-Www] [--gate 백엔드] [--no-push] [--dry-run]
+  python -m collector.weekly [--from {collect,freeze,health,tiers,skill,gate,slots,interest,feed,revisit,regulation,publish}] [--week YYYY-Www] [--gate 백엔드] [--no-push] [--dry-run]
 
 실패 규칙: 수집 실패 → 그래도 얼린다(죽은 출처도 manifest에 남는다) · 얼림 실패 → 멈춤 · 등급 실패 → 계속 (키 없음은 weekly-tiers가 이미 건너뜀)
           · 출처 건강(HYO-172 — 검사는 얼릴 때 <주>/source-health.json, 이 단계는 Linear 알림) 실패 · LINEAR_API_KEY 없음 → 계속
@@ -35,8 +35,8 @@ from pipeline import agent, basis, union  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 STEP_LOG = "last-weekly-steps.log"  # 예약 작업 콘솔 로그(last-weekly.log)와 달라야 한다 — 위 머리말
-STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "topics", "revisit", "publish"]
-PUBLISHED = {"detect": "feed.json", "revisit": "index.json"}  # 게시하는 폴더 → 다 만들어졌다는 표시 파일
+STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "topics", "revisit", "regulation", "publish"]
+PUBLISHED = {"detect": "feed.json", "revisit": "index.json", "regulation": "index.json"}  # 게시하는 폴더 → 다 만들어졌다는 표시 파일
 TOPICS_DIR = "topics"  # radar-snapshots/topics/<주차>.json — 레인 C 화제 (HYO-127). 실사용 앱이 읽는다 (#399)
 DEFAULT_GATE = "claude-cli/claude-haiku-5-5"  # W48(11/24)부터 구독 claude -p, 묶음 10 (HYO-169 — 11/22 뒤 Claude Pro만). W47까지 gpt-6.1-sol API
 
@@ -84,6 +84,7 @@ def paths(env=None, root=REPO):
         "adr_dir": Path(env.get("RADAR_ADR_DIR") or parent / "adr" / "docs" / "adr"),
         "tiers": Path(env.get("RADAR_TIERS") or parent / "radar-snapshots" / "tiers.json"),
         "slots": Path(env.get("RADAR_SLOTS") or parent / "adr" / "radar-slots.yaml"),
+        "regulation": Path(env.get("RADAR_REGULATION") or parent / "adr" / "regulation"),   # 감시 대상별 watch.yaml (HYO-294)
     }
 
 
@@ -155,9 +156,12 @@ def publish(repo, week, no_push):
         return True, "바뀐 것 없음"
     msg = (f"detect 입력 {week} (corpus@{week} → 관문 → detect_feed)" if "detect" in kinds
            else f"revisit 출처 {week} (ADR source_hint → revisit_feed)" if "revisit" in kinds
-           else f"화제 {week} (레인 C, pipeline.topics)")
+           else f"화제 {week} (레인 C, pipeline.topics)" if TOPICS_DIR in kinds
+           else f"규제 감지 {week} (감시 목록 → 법령 · 게시판)")
+    first = "detect" if "detect" in kinds else "revisit" if "revisit" in kinds else TOPICS_DIR if TOPICS_DIR in kinds else "regulation"
     extra = [f"revisit/{week}/ — 재검토 출처 (HYO-159)" if "detect" in kinds and "revisit" in kinds else None,
-             f"{topics_rel(week)} — 화제 (HYO-127)" if TOPICS_DIR in kinds and ("detect" in kinds or "revisit" in kinds) else None]
+             f"{topics_rel(week)} — 화제 (HYO-127)" if TOPICS_DIR in kinds and ("detect" in kinds or "revisit" in kinds) else None,
+             f"regulation/{week}/ — 규제 감지 (HYO-294)" if "regulation" in kinds and first != "regulation" else None]
     body = "\n".join(x for x in extra if x) or None
     p = _git(repo, "commit", "-q", "-m", msg, *(["-m", body] if body else []))
     if p.returncode != 0:
@@ -330,6 +334,20 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
                                                       "--out", str(revisit_out)], log)
                 ok = rc == 0 and (revisit_out / "index.json").exists()
                 record(name, ok, str(revisit_out) if ok else f"종료 코드 {rc} — 계속 (detect 입력은 게시한다, 데스크톱 revisit은 지난 주 출처를 본다)", t0=t0)
+            elif name == "regulation":
+                # 감시 목록(ADR repo regulation/<대상>/watch.yaml)이 없으면 건너뜀 · 실패해도 계속 — 받기 실패도 index.json에 남겨 게시한다
+                reg_out = p["snapshots"] / "regulation" / week
+                if not any(p["regulation"].glob("*/watch.yaml")):
+                    record(name, True, f"감시 목록 없음: {p['regulation']}", skipped=True)
+                    continue
+                if committed(p["snapshots"], week, "regulation"):
+                    record(name, True, f"이미 만듦: regulation/{week}/", skipped=True)
+                    continue
+                rc = runner("collector.regulation.run", ["--watch-root", str(p["regulation"]), "--snapshots", str(p["snapshots"]),
+                                                         "--week", week], log)
+                made = (reg_out / "index.json").exists()
+                record(name, rc == 0 and made, str(reg_out) if rc == 0 and made else
+                       f"종료 코드 {rc} — 계속 ({'받기 실패도 index.json에 남겨 게시한다' if made else 'index.json 없음'}, {log})", t0=t0)
             else:
                 if committed(p["snapshots"], week) and not unpublished(p["snapshots"], week):
                     record(name, True, f"이미 만듦: detect/{week}/" + (f" · revisit/{week}/" if committed(p["snapshots"], week, "revisit") else ""), skipped=True)
@@ -365,7 +383,8 @@ def dry_run(a, env=None, root=REPO):
         "feed": f"{py} -m pipeline.detect_feed --run {run_out} --out {p['snapshots'] / 'detect' / wk}",
         "topics": f"{py} -m pipeline.topics run --snapshot {p['snapshots'] / wk} --week {wk} --out {p['snapshots'] / TOPICS_DIR}",
         "revisit": f"{py} -m pipeline.revisit_feed --adr-dir {p['adr_dir']} --snapshots {p['snapshots']} --week {wk} --out {p['snapshots'] / 'revisit' / wk}",
-        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} {topics_rel(wk)}; commit; " + ("(push 없음)" if a.no_push else "push"),
+        "regulation": f"{py} -m collector.regulation.run --watch-root {p['regulation']} --snapshots {p['snapshots']} --week {wk}",
+        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} regulation/{wk} {topics_rel(wk)}; commit; " + ("(push 없음)" if a.no_push else "push"),
     }
     codex = agent.current(env) == "codex"
     if codex:
