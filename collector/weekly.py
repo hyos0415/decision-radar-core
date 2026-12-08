@@ -1,6 +1,6 @@
-"""주간 사슬 한 줄 — 수집 → 얼림 → 출처 건강 알림 → 등급 → 관문 → detect 입력 → revisit 출처 → 규제 감지 → 게시 (HYO-99 3단계 · HYO-159 · HYO-294). Windows·macOS 같은 코드다.
+"""주간 사슬 한 줄 — 수집 → 얼림 → 출처 건강 알림 → 등급 → 관문 → detect 입력 → revisit 출처 → 규제 감지 → 법무 메모 → 게시 (HYO-99 3단계 · HYO-159 · HYO-294 · HYO-305). Windows·macOS 같은 코드다.
 
-  python -m collector.weekly [--from {collect,freeze,health,tiers,skill,gate,slots,interest,feed,revisit,regulation,publish}] [--week YYYY-Www] [--gate 백엔드] [--no-push] [--dry-run]
+  python -m collector.weekly [--from {collect,freeze,health,tiers,skill,gate,slots,interest,feed,revisit,regulation,legal,publish}] [--week YYYY-Www] [--gate 백엔드] [--no-push] [--dry-run]
 
 실패 규칙: 수집 실패 → 그래도 얼린다(죽은 출처도 manifest에 남는다) · 얼림 실패 → 멈춤 · 등급 실패 → 계속 (키 없음은 weekly-tiers가 이미 건너뜀)
           · 출처 건강(HYO-172 — 검사는 얼릴 때 <주>/source-health.json, 이 단계는 Linear 알림) 실패 · LINEAR_API_KEY 없음 → 계속
@@ -10,6 +10,8 @@
           · 스킬 줄(합집합 HYO-167 — 기본 꺼짐, RADAR_UNION=on) → 관문 앞에서 skill@v1 라이브 detect → 원문 받기 → 합치기.
             실패하면 계속 — 관문 · 자리 질의 · detect 입력은 수집 항목만 (union-pipeline.md D6)
           · revisit 출처 실패(네트워크) → 계속 — detect 입력은 게시한다. 데스크톱 revisit은 가장 새 revisit/<주>/를 본다
+          · 법무 메모(HYO-305 — 규제 신호 → 법무 역할 구독 claude -p → check_memo → Linear, 주 3건) 실패 → 계속. 규제 결과가 없으면 건너뜀.
+            검사에 걸린 메모는 실패가 아니다(사람에게 안 보내고 버린 것). legal/<주>/를 같이 게시한다
           · 게시: radar-snapshots에 detect/<주>/가 이미 커밋돼 있으면 「이미 만듦」 — 덮어쓰지 않는다 (얼린 주를 고치지 않는 것과 같다).
             관문(유료 API)도 그 경우엔 돌리지 않는다. revisit/<주>/도 같다 — 이미 커밋돼 있으면 다시 받지 않고, detect만 커밋된 주에는 revisit만 더한다.
 게시 경로 radar-snapshots/detect/<YYYY-Www>/feed.json 은 데스크톱 앱(desktop/backend/service.py _latest_feed)과의 고정 계약이다.
@@ -35,8 +37,10 @@ from pipeline import agent, basis, slots_drift, union  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 STEP_LOG = "last-weekly-steps.log"  # 예약 작업 콘솔 로그(last-weekly.log)와 달라야 한다 — 위 머리말
-STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "topics", "revisit", "regulation", "publish"]
-PUBLISHED = {"detect": "feed.json", "revisit": "index.json", "regulation": "index.json"}  # 게시하는 폴더 → 다 만들어졌다는 표시 파일
+STEPS = ["collect", "freeze", "health", "tiers", "skill", "gate", "slots", "interest", "feed", "topics", "revisit", "regulation", "legal",
+         "publish"]
+PUBLISHED = {"detect": "feed.json", "revisit": "index.json", "regulation": "index.json",
+             "legal": "index.json"}  # 게시하는 폴더 → 다 만들어졌다는 표시 파일
 TOPICS_DIR = "topics"  # radar-snapshots/topics/<주차>.json — 레인 C 화제 (HYO-127). 실사용 앱이 읽는다 (#399)
 DEFAULT_GATE = "claude-cli/claude-haiku-5-5"  # W48(11/24)부터 구독 claude -p, 묶음 10 (HYO-169 — 11/22 뒤 Claude Pro만). W47까지 gpt-6.1-sol API
 
@@ -147,7 +151,8 @@ def publish(repo, week, no_push):
     p = _git(repo, "add", "--", *(x.rstrip("/") for x in prefixes)) if prefixes else None
     if p is not None and p.returncode != 0:
         return False, f"git add 실패: {p.stderr.strip()}"
-    staged = [x for x in _git(repo, "diff", "--cached", "--name-only").stdout.splitlines() if x]
+    # -z: 한글 경로(legal/<주>/<대상>/01-개인정보보호법/ 등)를 git이 따옴표 · 8진수로 감싸 「밖의 경로」로 오인하지 않게 (HYO-305)
+    staged = [x for x in _git(repo, "diff", "--cached", "--name-only", "-z").stdout.split("\0") if x]
     stray = [x for x in staged if not x.startswith(prefixes)] if prefixes else staged
     if stray:
         _git(repo, "reset", "-q")
@@ -157,11 +162,13 @@ def publish(repo, week, no_push):
     msg = (f"detect 입력 {week} (corpus@{week} → 관문 → detect_feed)" if "detect" in kinds
            else f"revisit 출처 {week} (ADR source_hint → revisit_feed)" if "revisit" in kinds
            else f"화제 {week} (레인 C, pipeline.topics)" if TOPICS_DIR in kinds
-           else f"규제 감지 {week} (감시 목록 → 법령 · 게시판)")
-    first = "detect" if "detect" in kinds else "revisit" if "revisit" in kinds else TOPICS_DIR if TOPICS_DIR in kinds else "regulation"
+           else f"규제 감지 {week} (감시 목록 → 법령 · 게시판)" if "regulation" in kinds
+           else f"법무 메모 {week} (규제 신호 → 법무 역할 → check_memo)")
+    first = next(k for k in ("detect", "revisit", TOPICS_DIR, "regulation", "legal") if k in kinds)
     extra = [f"revisit/{week}/ — 재검토 출처 (HYO-159)" if "detect" in kinds and "revisit" in kinds else None,
              f"{topics_rel(week)} — 화제 (HYO-127)" if TOPICS_DIR in kinds and ("detect" in kinds or "revisit" in kinds) else None,
-             f"regulation/{week}/ — 규제 감지 (HYO-294)" if "regulation" in kinds and first != "regulation" else None]
+             f"regulation/{week}/ — 규제 감지 (HYO-294)" if "regulation" in kinds and first != "regulation" else None,
+             f"legal/{week}/ — 법무 메모 (HYO-305)" if "legal" in kinds and first != "legal" else None]
     body = "\n".join(x for x in extra if x) or None
     p = _git(repo, "commit", "-q", "-m", msg, *(["-m", body] if body else []))
     if p.returncode != 0:
@@ -363,6 +370,20 @@ def run(a, runner=run_step, env=None, root=REPO, out_dir=None, pipeline_out=None
                 made = (reg_out / "index.json").exists()
                 record(name, rc == 0 and made, str(reg_out) if rc == 0 and made else
                        f"종료 코드 {rc} — 계속 ({'받기 실패도 index.json에 남겨 게시한다' if made else 'index.json 없음'}, {log})", t0=t0)
+            elif name == "legal":
+                # 법무 메모 (HYO-305) — 규제 신호 → 법무 역할(roles/legal.yaml, 구독 claude -p) → check_memo → Linear. 규제 결과가 없으면 건너뜀 · 실패해도 계속.
+                # 이미 게시한 주는 다시 돌리지 않는다. 게시 전에 다시 돌리면 memo가 index.json으로 한 일을 건너뛴다(실행 실패만 다시 시도)
+                if not (p["snapshots"] / "regulation" / week / "index.json").exists():
+                    record(name, True, f"규제 결과 없음: regulation/{week}/", skipped=True)
+                    continue
+                if committed(p["snapshots"], week, "legal"):
+                    record(name, True, f"이미 만듦: legal/{week}/", skipped=True)
+                    continue
+                rc = runner("collector.regulation.memo", ["--watch-root", str(p["regulation"]), "--snapshots", str(p["snapshots"]),
+                                                          "--week", week], log)
+                made = (p["snapshots"] / "legal" / week / "index.json").exists()
+                record(name, rc == 0, (f"legal/{week}/" if made else "신호 없음 — 쓴 것 없음") if rc == 0 else
+                       f"종료 코드 {rc} — 계속 (메모 실행 · Linear 실패 — legal/{week}/index.json, {log})", t0=t0)
             else:
                 if committed(p["snapshots"], week) and not unpublished(p["snapshots"], week):
                     record(name, True, f"이미 만듦: detect/{week}/" + (f" · revisit/{week}/" if committed(p["snapshots"], week, "revisit") else ""), skipped=True)
@@ -399,7 +420,9 @@ def dry_run(a, env=None, root=REPO):
         "topics": f"{py} -m pipeline.topics run --snapshot {p['snapshots'] / wk} --week {wk} --out {p['snapshots'] / TOPICS_DIR}",
         "revisit": f"{py} -m pipeline.revisit_feed --adr-dir {p['adr_dir']} --snapshots {p['snapshots']} --week {wk} --out {p['snapshots'] / 'revisit' / wk}",
         "regulation": f"{py} -m collector.regulation.run --watch-root {p['regulation']} --snapshots {p['snapshots']} --week {wk}",
-        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} regulation/{wk} {topics_rel(wk)}; commit; " + ("(push 없음)" if a.no_push else "push"),
+        "legal": f"{py} -m collector.regulation.memo --watch-root {p['regulation']} --snapshots {p['snapshots']} --week {wk}",
+        "publish": f"git -C {p['snapshots']} pull --ff-only; add detect/{wk} revisit/{wk} regulation/{wk} legal/{wk} {topics_rel(wk)}; commit; "
+                   + ("(push 없음)" if a.no_push else "push"),
     }
     codex = agent.current(env) == "codex"
     if codex:

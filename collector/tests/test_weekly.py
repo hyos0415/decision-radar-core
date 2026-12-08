@@ -96,7 +96,7 @@ class World:
         return json.loads((self.out / "last-weekly.json").read_text(encoding="utf-8"))
 
     def remote_files(self):
-        return git(self.remote, "ls-tree", "-r", "--name-only", "main").split()
+        return [x for x in git(self.remote, "ls-tree", "-r", "--name-only", "-z", "main").split("\0") if x]   # -z: 한글 경로를 감싸지 않게
 
 
 def arg(call, flag):
@@ -456,10 +456,10 @@ def test_revisit_fail_still_publishes_detect():
         assert [s["ok"] for s in w.summary()["steps"] if s["name"] == "revisit"] == [False]
 
 
-def _with_watch(w, reg_rc=0, make_index=True):
-    """ADR repo 자리에 감시 목록 하나 · 가짜 규제 러너 (HYO-294)."""
+def _with_watch(w, reg_rc=0, make_index=True, legal_rc=0, make_legal=False):
+    """ADR repo 자리에 감시 목록 하나 · 가짜 규제 러너 (HYO-294) · 가짜 법무 메모 러너 (HYO-305)."""
     d = w.tmp / "adr" / "regulation" / "medical-mate-ai"
-    d.mkdir(parents=True)
+    d.mkdir(parents=True, exist_ok=True)
     (d / "watch.yaml").write_text("target: medical-mate-ai\n", encoding="utf-8")
     base = w.runner
 
@@ -472,17 +472,24 @@ def _with_watch(w, reg_rc=0, make_index=True):
                 (out / "medical-mate-ai" / "laws.json").write_text("{}", encoding="utf-8")
                 (out / "index.json").write_text("{}", encoding="utf-8")
             return reg_rc
+        if module == "collector.regulation.memo":
+            if make_legal:
+                out = Path(args[args.index("--snapshots") + 1]) / "legal" / args[args.index("--week") + 1]
+                (out / "medical-mate-ai" / "01-개인정보보호법").mkdir(parents=True, exist_ok=True)
+                (out / "medical-mate-ai" / "01-개인정보보호법" / "memo.json").write_text("{}", encoding="utf-8")
+                (out / "index.json").write_text("{}", encoding="utf-8")
+            return legal_rc
         return rc
     return runner
 
 
 def test_regulation_step_runs_after_revisit_and_publishes():
-    """HYO-294 — 감시 목록이 있으면 revisit 다음에 규제 감지를 돌리고 detect와 한 커밋으로 게시한다."""
+    """HYO-294 — 감시 목록이 있으면 revisit 다음에 규제 감지를 돌리고 detect와 한 커밋으로 게시한다. 그 뒤 법무 메모(HYO-305)."""
     w = World()
     rc, out = w.go(runner=_with_watch(w))
     assert rc == 0, out
-    assert w.mods()[-2:] == ["pipeline.revisit_feed", "collector.regulation.run"], w.mods()
-    reg = w.calls[-1]
+    assert w.mods()[-3:] == ["pipeline.revisit_feed", "collector.regulation.run", "collector.regulation.memo"], w.mods()
+    reg = w.calls[-2]
     assert arg(reg, "--watch-root") == str(w.tmp / "adr" / "regulation") and arg(reg, "--snapshots") == str(w.snaps) and arg(reg, "--week") == WEEK
     files = w.remote_files()
     assert f"regulation/{WEEK}/index.json" in files and f"detect/{WEEK}/feed.json" in files, files
@@ -511,8 +518,47 @@ def test_regulation_only_week_commit_message():
     assert w.go()[0] == 0
     w.calls.clear()
     rc, out = w.go("--from", "regulation", "--week", WEEK, runner=_with_watch(w))
-    assert rc == 0 and w.mods() == ["collector.regulation.run"], (w.mods(), out)
+    assert rc == 0 and w.mods() == ["collector.regulation.run", "collector.regulation.memo"], (w.mods(), out)
     assert git(w.remote, "log", "-1", "--format=%s", "main").strip() == f"규제 감지 {WEEK} (감시 목록 → 법령 · 게시판)"
+
+
+def test_legal_step_publishes_memos_with_regulation():
+    """HYO-305 — 규제 다음에 법무 메모를 돌리고 legal/<주>/를 같은 커밋에 게시한다. 다시 돌리면 이미 만듦."""
+    w = World()
+    rc, out = w.go(runner=_with_watch(w, make_legal=True))
+    assert rc == 0, out
+    memo = w.calls[-1]
+    assert memo[0] == "collector.regulation.memo" and arg(memo, "--watch-root") == str(w.tmp / "adr" / "regulation")
+    assert arg(memo, "--snapshots") == str(w.snaps) and arg(memo, "--week") == WEEK
+    files = w.remote_files()
+    assert f"legal/{WEEK}/index.json" in files and f"legal/{WEEK}/medical-mate-ai/01-개인정보보호법/memo.json" in files, files
+    assert f"legal/{WEEK}/ — 법무 메모 (HYO-305)" in git(w.remote, "log", "-1", "--format=%b", "main")
+    w.calls.clear()
+    rc, _ = w.go("--from", "legal", "--week", WEEK, runner=_with_watch(w, make_legal=True))
+    assert rc == 0 and "collector.regulation.memo" not in w.mods(), w.mods()
+    assert [s["detail"] for s in w.summary()["steps"] if s["name"] == "legal"] == [f"이미 만듦: legal/{WEEK}/"]
+
+
+def test_legal_step_skips_without_regulation_and_failure_continues():
+    """규제 결과가 없으면 법무 메모는 건너뜀 · 메모 실패(종료 코드 1)여도 사슬은 계속하고 만든 것은 게시한다."""
+    w = World()
+    rc, _ = w.go(runner=_with_watch(w, make_index=False))
+    assert rc == 0 and "collector.regulation.memo" not in w.mods(), w.mods()
+    assert [s["skipped"] for s in w.summary()["steps"] if s["name"] == "legal"] == [True]
+    w2 = World()
+    rc, _ = w2.go(runner=_with_watch(w2, legal_rc=1, make_legal=True))
+    assert rc == 0 and f"legal/{WEEK}/index.json" in w2.remote_files()
+    assert [s["ok"] for s in w2.summary()["steps"] if s["name"] == "legal"] == [False]
+
+
+def test_legal_only_week_commit_message():
+    """규제까지 게시된 주에 법무 메모만 더하면 커밋 제목이 법무 메모다 (사슬 뒤 손으로 다시 돌린 경우)."""
+    w = World()
+    assert w.go(runner=_with_watch(w))[0] == 0
+    w.calls.clear()
+    rc, out = w.go("--from", "legal", "--week", WEEK, runner=_with_watch(w, make_legal=True))
+    assert rc == 0 and w.mods() == ["collector.regulation.memo"], (w.mods(), out)
+    assert git(w.remote, "log", "-1", "--format=%s", "main").strip() == f"법무 메모 {WEEK} (규제 신호 → 법무 역할 → check_memo)"
 
 
 def test_revisit_added_to_published_week():

@@ -86,12 +86,19 @@ keywords: [민감정보, 국외 이전, 처리방침, 생성형, 디지털의료
 - 검사 실패는 이슈 대신 수집 보고에 실패로 남긴다
 - **한 주 상한 3건** — 넘으면 남은 신호는 목록만 이슈에 적고 메모는 사람이 고른다(구독 사용량)
 - Linear 쓰기는 A2(남도 보지만 되돌릴 수 있음) — 사람 승인 없이 한다. 질의 발송 · 대상 레포 변경은 A3 — 사람
+- 구현 (2026-12-09, HYO-305): `collector/regulation/memo.py` + 역할 정책 `roles/legal.yaml`(실행기 `roles/policy.py`). 정한 것:
+  - **메모를 쓰는 신호는 법령뿐** — 조문 원문이 `laws.json`에 있다. current_changed(같은 법은 메모 하나, 지난 주 얼린 이전 판을 같이) · upcoming_new(현행 판 + 시행 예정 판) · upcoming_due(곧 시행 — 앞선 주에 같은 판을 메모했으면 목록만)
+  - **메모 없이 목록만**: 기준선(첫 실행 · 이번에 감시를 시작한 조문 — 손으로 `--include-baseline`) · missing_article(감시 목록 확인) · 게시판 신호(첨부 원문을 아직 받지 않는다 — §8) · 사실 프로필 없음 · 한 주 상한을 넘은 것
+  - 보관: `radar-snapshots/legal/<주>/index.json` + `<대상>/<NN>-<법>/`(실행 루트 사본 — scope.md · fact-profile.md · sources/ · memo.json). 게시 단계가 같이 커밋한다
+  - Linear: 통과한 메모마다 이슈 하나 · 메모 없이 볼 것(기준선 제외)이 있으면 그 주 요약 이슈 하나. 키는 `.env`의 `LINEAR_API_KEY`(출처 건강 알림과 같은 클라이언트) — 예약 실행에서 Orca가 꺼져 있어도 된다
+  - 다시 돌리면 index.json에 있는 것은 다시 돌리지도 다시 올리지도 않는다. 실행 실패(로그인 · 한도 · 시간)만 다시 시도한다
 
 ## 7. 일정
 
 화 16:00 `collector.weekly` 사슬의 **마지막 단계**(revisit 출처 뒤). 수집 PC 한 곳에서만 돈다(두 곳이 같은 주를 얼리면 두 번째는 거부 — 기존 규칙). 앱 detect · revisit은 사슬이 게시(publish)한 뒤에 돌므로 게시 앞 단계와 겹치지 않는다(2026-12-08 HYO-296 전까지는 detect 화 18:00 · revisit 월 09:00 고정). 메모가 실패해도 사슬의 앞 단계 결과는 그대로다.
 
-- 구현 (2026-12-08, HYO-294): `collector.weekly`의 `regulation` 단계 — revisit 뒤 · publish 앞(얼린 결과를 detect와 한 커밋으로 게시하려고). `python -m collector.regulation.run`이 ADR repo `regulation/*/watch.yaml`마다 laws · boards를 돌려 `radar-snapshots/regulation/<주>/<대상>/` · `index.json`(신호 줄 · 실패). 앞 주 = 이 주보다 앞선 가장 최근 폴더. 감시 목록이 없으면 건너뜀 · 실패해도 계속(받기 실패도 index.json에 남겨 게시). 법무 메모 · Linear는 아직
+- 구현 (2026-12-08, HYO-294): `collector.weekly`의 `regulation` 단계 — revisit 뒤 · publish 앞(얼린 결과를 detect와 한 커밋으로 게시하려고). `python -m collector.regulation.run`이 ADR repo `regulation/*/watch.yaml`마다 laws · boards를 돌려 `radar-snapshots/regulation/<주>/<대상>/` · `index.json`(신호 줄 · 실패). 앞 주 = 이 주보다 앞선 가장 최근 폴더. 감시 목록이 없으면 건너뜀 · 실패해도 계속(받기 실패도 index.json에 남겨 게시)
+- 구현 (2026-12-09, HYO-305): `legal` 단계 — `regulation` 뒤 · publish 앞. 규제 결과(`regulation/<주>/index.json`)가 없으면 건너뜀 · 이미 게시한 주는 다시 안 돎 · 실패해도 계속. 게시 단계가 `legal/<주>/`를 같이 커밋한다(표시 파일 index.json). 한글 경로를 게시하려고 게시 단계가 스테이징 목록을 `-z`로 읽는다
 
 ## 8. 하지 않는 것 · 열린 것
 
