@@ -72,6 +72,19 @@ python -m collector.health alert --week 2026-W46 --dry-run
 python collector/tests/test_health.py
 ```
 
+## 규제 원문 · 변화 감지 (HYO-68 · HYO-291)
+
+설계 `docs/design/regulation.md`. 감시 목록(`watch.yaml` — 법령 · 조문)의 조문을 **국가법령정보 Open API**로 받아 조문 단위로 얼리고, 지난 주 얼린 파일과 비교해 신호를 낸다. 모델은 쓰지 않는다. 키는 `.env`의 `LAW_OC`(`.env.example`) — 요청 주소에 들어가므로 오류 · 출력 어디에도 주소를 남기지 않는다(`collector/regulation/drf.py`).
+
+- **판은 시행일로 고른다** — `target=eflaw`의 `nw=3`(지금 시행 중) · `nw=2`(시행 예정), 본문은 `efYd=<시행일>`. `target=law`는 가장 최근 공포판을 주어 아직 시행 전 조항이 섞인다
+- **신호**: `current_changed`(시행 중 조문이 바뀜) · `upcoming_new`(감시 조문을 바꾸는 시행 예정 판이 새로 보임 — **바로 앞 판과 비교**해 한 개정은 한 번만) · `upcoming_due`(그 판의 시행일이 7일 안) · `missing_article`(목록의 조문이 없다). 받기 실패는 `errors`, 종료 코드 1
+- 아직 주간 사슬에 붙이지 않았다 — 게시판 · 사슬 연결 · 메모는 다음 하위 이슈. 붙일 때 `registry/sources.ttl`에도 적는다
+
+```bash
+python -m collector.regulation.laws --watch watch.yaml --out laws.json [--prev 지난주.json]
+python collector/tests/test_regulation.py
+```
+
 ## 기준은 설정 파일에 있다
 
 | 파일 | 무엇 |

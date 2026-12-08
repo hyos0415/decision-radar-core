@@ -72,6 +72,7 @@ jobs:
       - run: python product/radar/test_tech_classify.py   # 기술 분류 제안 — 코드 검사 · 분류 파일 줄 단위 반영 · detect classify 단계 (HYO-286)
       - run: python collector/tests/test_weekly.py    # 주간 사슬 · launchd plist — 가짜 러너 · 임시 git (HYO-99)
       - run: python collector/tests/test_health.py    # 출처 건강 검사 · 가짜 Linear (HYO-172) — radar-snapshots 재검사는 없으면 건너뜀
+      - run: python collector/tests/test_regulation.py    # 규제 원문 받기 · 변화 감지 — 가짜 국가법령정보 응답, 키가 오류에 안 남는지 (HYO-291)
       - name: 계약(openapi.json)이 백엔드 모델과 같은가 (HYO-91)
         run: python desktop/backend/export_openapi.py --check
 
@@ -101,6 +102,7 @@ jobs:
       - run: python product/radar/test_tech_classify.py
       - run: python collector/tests/test_weekly.py
       - run: python collector/tests/test_health.py
+      - run: python collector/tests/test_regulation.py
       - run: python desktop/backend/export_openapi.py --check
 
   backend-mac:
@@ -128,3 +130,4 @@ jobs:
       - run: python product/radar/test_tech_classify.py
       - run: python collector/tests/test_weekly.py
       - run: python collector/tests/test_health.py
+      - run: python collector/tests/test_regulation.py
