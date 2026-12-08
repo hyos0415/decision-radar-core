@@ -1305,6 +1305,11 @@ export interface components {
       adr_dir: string
       demo?: components['schemas']['DemoInfo'] | null
       real?: components['schemas']['RealInfo'] | null
+      /**
+       * Repos
+       * @description 레이더 대상 repo 이름 (radar-targets.json, 이름순) — 화면의 repo 보기 칩. 못 읽으면 빈 목록 (HYO-302)
+       */
+      repos?: string[]
     }
     /** InboxDetail */
     InboxDetail: {
@@ -2818,6 +2823,11 @@ export interface components {
        * @description HN 점수 (우리 스택 아님만, Reddit은 null)
        */
       points?: number | null
+      /**
+       * Repos
+       * @description 이 줄이 속한 대상 repo (HYO-302) — 기술 · 자리 묶음에서 읽을 때 붙인다. 「항상」 · 경보 · 우리 스택 아님은 빈 목록(repo에 묶이지 않음)
+       */
+      repos?: string[]
       /** @description to_detect인 줄만 — 그 주 입력으로 돈 detect가 있으면 판정. 아직 안 돌았으면 null */
       detect?: components['schemas']['WeekListDetect'] | null
     }
@@ -2859,6 +2869,11 @@ export interface components {
        */
       current?: string[]
       /**
+       * Repos
+       * @description 그 자리가 속한 대상 repo (HYO-302) — radar-slots.yaml의 repo. 모르면 빈 목록
+       */
+      repos?: string[]
+      /**
        * Items
        * @description 새 후보 top-k (적합도 문턱 이상) — 없으면 빈 목록 = 「없음」
        */
@@ -2871,6 +2886,11 @@ export interface components {
        * @description 기술 이름 (관문의 기술 — 등급 파일 이름)
        */
       query: string
+      /**
+       * Repos
+       * @description 이 기술을 쓰는 대상 repo (HYO-302) — 관문 기준(basis.json) · CLAUDE.md 의존성 표 · 외부 모델·서비스 표 중 하나라도 닿으면. 모르면 빈 목록
+       */
+      repos?: string[]
       /**
        * Items
        * @description 그 기술의 top-k, 순위대로

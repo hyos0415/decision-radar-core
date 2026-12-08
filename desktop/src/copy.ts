@@ -62,6 +62,11 @@ export const COPY = {
     reload: '다시 불러오기'
   },
 
+  repo: {
+    label: 'repo 보기',
+    all: '전체'
+  },
+
   inbox: {
     detailFailed: (msg: string) => `항목을 불러오지 못했어요: ${msg}`,
     empty: '확인할 항목이 없어요',

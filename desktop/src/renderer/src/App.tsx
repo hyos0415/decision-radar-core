@@ -19,6 +19,8 @@ import { WeekListView } from './components/WeekListView'
 import { RunsView } from './components/RunsView'
 import { NotificationsPanel } from './components/NotificationsPanel'
 import { PageHeader } from './components/Status'
+import { RepoFilter } from './components/RepoFilter'
+import { loadRepoFilter, matchesAffected, saveRepoFilter } from './lib/repo'
 import { Sidebar, type RunState, type View } from './components/Sidebar'
 import type { NavTarget, RadarInfo } from '../../shared'
 import { COPY } from '../../copy'
@@ -56,6 +58,13 @@ function App(): React.JSX.Element {
   const [runsError, setRunsError] = useState<string | null>(null)
   const [schedule, setSchedule] = useState<Schedule | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  // repo 보기 (HYO-302) — null = 전체. 마지막 선택은 localStorage에 남긴다
+  const [repos, setRepos] = useState<string[]>([])
+  const [repoFilter, setRepoFilterState] = useState<string | null>(loadRepoFilter)
+  const setRepoFilter = useCallback((v: string | null) => {
+    setRepoFilterState(v)
+    saveRepoFilter(v)
+  }, [])
   const sentOpened = useRef(false)
   const selectedRef = useRef<string | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
@@ -148,6 +157,14 @@ function App(): React.JSX.Element {
       .then((h) => {
         setMode(h.mode)
         setFlows(h.flows)
+        const hr = h.repos ?? []
+        setRepos(hr)
+        // 저장된 값이 지금 대상 repo가 아니면 버린다
+        setRepoFilterState((cur) => {
+          if (cur === null || hr.includes(cur)) return cur
+          saveRepoFilter(null)
+          return null
+        })
       })
       .catch(() => {})
   }, [ready])
@@ -286,17 +303,35 @@ function App(): React.JSX.Element {
     panelRef.current?.focus()
   }, [detail, selectedId])
 
-  const index = items && selectedId ? items.findIndex((i) => i.id === selectedId) : -1
+  // 사이드바 건수는 전체 그대로 — 보이는 목록만 거른다 (HYO-302)
+  const shownItems = items && items.filter((i) => matchesAffected(i.affected, repoFilter))
+  const index = shownItems && selectedId ? shownItems.findIndex((i) => i.id === selectedId) : -1
   const step = (d: -1 | 1): (() => void) | null => {
-    const next = items?.[index + d]
+    const next = shownItems?.[index + d]
     return index >= 0 && next ? () => setSelectedId(next.id) : null
   }
 
   let body: React.ReactNode
   if (ready && view === 'decisions') {
-    body = <DecisionsView selectedId={decisionId} onSelect={setDecisionId} refreshKey={tick} />
+    body = (
+      <DecisionsView
+        selectedId={decisionId}
+        onSelect={setDecisionId}
+        refreshKey={tick}
+        repos={repos}
+        repoFilter={repoFilter}
+        onRepoFilter={setRepoFilter}
+      />
+    )
   } else if (ready && view === 'weekList') {
-    body = <WeekListView refreshKey={tick} />
+    body = (
+      <WeekListView
+        refreshKey={tick}
+        repos={repos}
+        repoFilter={repoFilter}
+        onRepoFilter={setRepoFilter}
+      />
+    )
   } else if (ready && view === 'topics') {
     body = <TopicsView refreshKey={tick} />
   } else if (ready && view === 'runs') {
@@ -335,19 +370,25 @@ function App(): React.JSX.Element {
     const loading = !detail || detail.id !== selectedId
     body = (
       <div className={`inbox-workspace ${open ? 'is-open' : ''}`}>
-        <PageHeader title={COPY.term.inbox} count={items?.length} />
+        <PageHeader title={COPY.term.inbox} count={items?.length}>
+          {repos.length > 1 && (
+            <div className="page-tools">
+              <RepoFilter repos={repos} value={repoFilter} onChange={setRepoFilter} />
+            </div>
+          )}
+        </PageHeader>
         {loadError && !items ? (
           <Centered>{loadError}</Centered>
-        ) : !items ? (
+        ) : !shownItems ? (
           <Centered>{COPY.term.loading}</Centered>
-        ) : items.length === 0 ? (
+        ) : shownItems.length === 0 ? (
           <Centered>
             <InboxIcon size={22} />
             <strong>{COPY.inbox.empty}</strong>
           </Centered>
         ) : (
           <InboxList
-            items={items}
+            items={shownItems}
             selectedId={selectedId}
             onSelect={(id) => (id === selectedId ? closeItem() : setSelectedId(id))}
           />
