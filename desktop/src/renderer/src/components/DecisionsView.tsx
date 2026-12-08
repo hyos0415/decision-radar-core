@@ -4,9 +4,9 @@ import { api, type Decision, type DecisionDetail, type ExperimentResult } from '
 import { cn } from '@renderer/lib/utils'
 import { dateOnly, resultLabel, revisitParts, statusLabel } from '@renderer/lib/format'
 import { adrStatusKey, resultKey, type StatusKey } from '@renderer/lib/status'
-import { matchesAffected } from '@renderer/lib/repo'
+import { countByAffected, matchesAffected } from '@renderer/lib/repo'
 import { Markdown } from './Markdown'
-import { RepoFilter } from './RepoFilter'
+import { RepoPicker } from './RepoPicker'
 import { ProposalsView } from './ProposalsView'
 import { PageHeader, Status } from './Status'
 import { Button } from './ui/button'
@@ -284,8 +284,8 @@ export function DecisionsView({
   onSelect: (id: string | null) => void
   refreshKey: number
   repos: string[]
-  repoFilter: string | null
-  onRepoFilter: (v: string | null) => void
+  repoFilter: string[]
+  onRepoFilter: (v: string[]) => void
 }): React.JSX.Element {
   const [items, setItems] = useState<Decision[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -322,12 +322,19 @@ export function DecisionsView({
         (!needle || `${d.id} ${d.title} ${d.technology}`.toLowerCase().includes(needle))
     )
   }, [items, q, status, repoFilter])
+  // 건수는 거르기 전 결정 수 (HYO-303)
+  const repoCounts = useMemo(() => countByAffected((items ?? []).map((d) => d.affected)), [items])
 
   return (
     <div className={cn('page decisions-page', selectedId && 'panel-open')}>
       <PageHeader title={COPY.term.decisions} count={items?.length}>
         <div className="page-tools">
-          <RepoFilter repos={repos} value={repoFilter} onChange={onRepoFilter} />
+          <RepoPicker
+            repos={repos}
+            value={repoFilter}
+            counts={repoCounts}
+            onChange={onRepoFilter}
+          />
           <div className="segmented">
             {FILTERS.map((f) => (
               <button

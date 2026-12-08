@@ -1,11 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { api, type WeekList, type WeekListItem } from '@renderer/lib/api'
 import { weekLabel } from '@renderer/lib/format'
 import { cn } from '@renderer/lib/utils'
 import { matchesRepos } from '@renderer/lib/repo'
 import { PageHeader } from './Status'
-import { RepoFilter } from './RepoFilter'
+import { RepoPicker } from './RepoPicker'
 import { COPY } from '../../../copy'
 
 const T = COPY.weekList
@@ -209,8 +209,8 @@ export function WeekListView({
 }: {
   refreshKey: number
   repos: string[]
-  repoFilter: string | null
-  onRepoFilter: (v: string | null) => void
+  repoFilter: string[]
+  onRepoFilter: (v: string[]) => void
 }): React.JSX.Element {
   const [data, setData] = useState<WeekList | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -241,6 +241,14 @@ export function WeekListView({
 
   const current = data?.week ?? null
   // repo 보기 (HYO-302): 기술 · 자리 묶음만 거른다 — repos가 비면(모름) 항상 보인다. 항상 · 경보 · 우리 스택 아님은 repo에 묶이지 않는다
+  // 건수는 거르기 전 기술 · 자리 묶음의 항목 수 — repos가 빈(모름) 묶음은 어느 repo에도 세지 않는다 (HYO-303)
+  const repoCounts = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const g of [...(data?.tech ?? []), ...(data?.slots ?? [])]) {
+      for (const r of new Set(g.repos ?? [])) out[r] = (out[r] ?? 0) + g.items.length
+    }
+    return out
+  }, [data])
   const techShown = data?.tech.filter((t) => matchesRepos(t.repos, repoFilter)) ?? []
   const slotsShown = data?.slots.filter((s) => matchesRepos(s.repos, repoFilter)) ?? []
   const techCount = techShown.reduce((n, t) => n + t.items.length, 0)
@@ -260,7 +268,12 @@ export function WeekListView({
         subtitle={toDetect !== undefined ? `${T.toDetect(toDetect)} · ${runNote}` : undefined}
       >
         <div className="page-tools">
-          <RepoFilter repos={repos} value={repoFilter} onChange={onRepoFilter} />
+          <RepoPicker
+            repos={repos}
+            value={repoFilter}
+            counts={repoCounts}
+            onChange={onRepoFilter}
+          />
           {data && data.weeks.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               {T.week}
@@ -313,7 +326,7 @@ export function WeekListView({
                 <div key={t.query}>
                   <SubHead>
                     <span className="mono font-medium text-foreground">{t.query}</span>
-                    {repoFilter === null && t.repos && t.repos.length > 0 && (
+                    {repoFilter.length === 0 && t.repos && t.repos.length > 0 && (
                       <span className="mono text-muted-foreground">{t.repos.join(' · ')}</span>
                     )}
                   </SubHead>
@@ -328,7 +341,7 @@ export function WeekListView({
                   <SubHead>
                     <span className="font-medium text-foreground">{s.name ?? s.slot}</span>
                     {s.name && <span className="mono text-muted-foreground">{s.slot}</span>}
-                    {repoFilter === null && s.repos && s.repos.length > 0 && (
+                    {repoFilter.length === 0 && s.repos && s.repos.length > 0 && (
                       <span className="mono text-muted-foreground">{s.repos.join(' · ')}</span>
                     )}
                     <span className="min-w-0 truncate text-muted-foreground">
