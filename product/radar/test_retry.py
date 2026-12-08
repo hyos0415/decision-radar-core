@@ -15,7 +15,7 @@ sys.path[0] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # pro
 sys.stdout.reconfigure(encoding="utf-8")
 
 import anthropic  # noqa: E402
-import httpx2 as httpx  # noqa: E402  — anthropic 1.x는 httpx2 위에 있다 (httpx는 langchain을 따라 들어왔었다 — ADR 0030 뒤 없다)
+import httpx2 as httpx  # noqa: E402  — anthropic 1.x부터(2.x도) httpx2 위에 있다 (httpx는 langchain을 따라 들어왔었다 — ADR 0030 뒤 없다)
 
 from radar import llm_log, models, retry  # noqa: E402
 from radar.loop import Request  # noqa: E402
