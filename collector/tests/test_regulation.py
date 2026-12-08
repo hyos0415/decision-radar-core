@@ -403,6 +403,48 @@ def test_board_failures_are_counted():
     assert "16039" in snap["boards"]["mfds.go.kr/m_1060"]["posts"] and "앞 쪽까지만" in snap["errors"][0]["reason"]
 
 
+# --- run.py (주간 사슬 규제 단계, HYO-294) ---
+
+from collector.regulation import run as reg_run  # noqa: E402
+
+
+def test_run_targets_prev_and_index():
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        watch = d / "adr" / "regulation"
+        for t in ("mm", "other"):
+            (watch / t).mkdir(parents=True)
+            (watch / t / "watch.yaml").write_text("laws: []\n", encoding="utf-8")
+        (watch / "notes").mkdir()                                  # watch.yaml 없는 폴더는 대상이 아니다
+        snaps = d / "radar-snapshots"
+        for w in ("2026-W48", "2026-W49", "2026-W51"):
+            (snaps / "regulation" / w / "mm").mkdir(parents=True)
+        (snaps / "regulation" / "2026-W48" / "mm" / "laws.json").write_text("{}", encoding="utf-8")
+        (snaps / "regulation" / "2026-W49" / "mm" / "boards.json").write_text("{}", encoding="utf-8")
+        seen = []
+
+        def fake(kind, rc):
+            def main(argv):
+                seen.append((kind, argv))
+                Path(argv[argv.index("--out") + 1]).write_text("{}", encoding="utf-8")
+                print(f"{kind} 한 줄")
+                if rc == "boom":
+                    raise RuntimeError("죽음")
+                return rc
+            return main
+
+        rc, index = reg_run.run(watch, snaps, "2026-W50", mains={"laws": fake("laws", 0), "boards": fake("boards", "boom")})
+        assert rc == 1 and sorted(index["targets"]) == ["mm", "other"], index
+        mm = index["targets"]["mm"]
+        # 앞 주는 종류마다 따로 · 이 주보다 앞선 것만(W51은 무시)
+        assert mm["laws"]["prev"] == "2026-W48/mm/laws.json" and mm["boards"]["prev"] == "2026-W49/mm/boards.json", mm
+        assert index["targets"]["other"]["laws"]["prev"] is None
+        assert mm["laws"]["lines"] == ["laws 한 줄"] and mm["boards"]["rc"] == 1 and "죽음" in mm["boards"]["lines"][-1], mm
+        assert (snaps / "regulation" / "2026-W50" / "index.json").exists()
+        assert (snaps / "regulation" / "2026-W50" / "mm" / "laws.json").exists()
+        assert len(seen) == 4
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
