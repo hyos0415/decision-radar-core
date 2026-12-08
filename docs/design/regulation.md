@@ -89,7 +89,7 @@ keywords: [민감정보, 국외 이전, 처리방침, 생성형, 디지털의료
 
 ## 7. 일정
 
-화 16:00 `collector.weekly` 사슬의 **마지막 단계**(revisit 출처 뒤). 수집 PC 한 곳에서만 돈다(두 곳이 같은 주를 얼리면 두 번째는 거부 — 기존 규칙). 앱 detect(화 18:00)와 겹치지 않는다. 메모가 실패해도 사슬의 앞 단계 결과는 그대로다.
+화 16:00 `collector.weekly` 사슬의 **마지막 단계**(revisit 출처 뒤). 수집 PC 한 곳에서만 돈다(두 곳이 같은 주를 얼리면 두 번째는 거부 — 기존 규칙). 앱 detect · revisit은 사슬이 게시(publish)한 뒤에 돌므로 게시 앞 단계와 겹치지 않는다(2026-12-08 HYO-296 전까지는 detect 화 18:00 · revisit 월 09:00 고정). 메모가 실패해도 사슬의 앞 단계 결과는 그대로다.
 
 - 구현 (2026-12-08, HYO-294): `collector.weekly`의 `regulation` 단계 — revisit 뒤 · publish 앞(얼린 결과를 detect와 한 커밋으로 게시하려고). `python -m collector.regulation.run`이 ADR repo `regulation/*/watch.yaml`마다 laws · boards를 돌려 `radar-snapshots/regulation/<주>/<대상>/` · `index.json`(신호 줄 · 실패). 앞 주 = 이 주보다 앞선 가장 최근 폴더. 감시 목록이 없으면 건너뜀 · 실패해도 계속(받기 실패도 index.json에 남겨 게시). 법무 메모 · Linear는 아직
 

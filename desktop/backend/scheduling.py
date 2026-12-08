@@ -1,8 +1,11 @@
 """정기 실행 — 앱이 떠 있으면 앱이 백엔드에 시킨다 (desktop-app.md §2). 꺼져 있던 동안 지난 칸은 켜질 때 한 번 따라잡는다.
 
-  revisit  매주 월 09:00 (스킬 routine과 같은 요일 — HYO-21)
-  detect   매주 화 18:00 (수집기가 화 16:00에 모으고 스냅숏을 얼린 뒤 — collector/README.md. 10:00이면 지난주 스냅숏을 읽었다, HYO-84)
-           관문 → detect 입력(`pipeline.detect_feed`)을 만드는 단계는 아직 이 예약에 없다 — 데모(HYO-85·88)는 손으로 만든다
+  detect   매주 화 16:00 칸 + 새 주 입력이 오면 바로 (HYO-296). 화 16:00 주간 사슬(collector.weekly)이 detect/<주>/를 게시한다.
+           칸이 열리면 5분 확인마다 pull해 보고, 이미 돌린 입력이면 기록 없이 건너뛴다(service `same_input`, HYO-142) → 게시된 확인에서 돈다.
+           예전에는 화 18:00 고정이었다 (HYO-84 — 10:00이면 지난주 스냅숏을 읽었다. 사슬은 30~40분이라 한 시간 반을 그냥 기다렸다)
+  revisit  detect와 같은 칸 · 같은 방식 — 새 revisit/<주>/(같은 사슬이 만든다)가 오면 돈다. 예전에는 월 09:00이라 화요일 출처를 엿새 뒤 읽었다.
+           revisit 조건엔 날짜 조건도 있어 매주 한 번은 돌아야 한다 — 칸 뒤 INPUT_WAIT까지 새 출처가 없으면(사슬 실패) 가진 것으로 돈다
+  같은 확인에서 둘 다 차례면 detect 먼저 (SLOTS 순서)
 
 기본은 꺼짐 — `RADAR_SCHEDULE=on`일 때만 돈다. 개발 데이터가 저절로 바뀌면(detect 초안 → 대기 항목이 낡음) 화면을 볼 때 헷갈린다.
 실사용 모드(`RADAR_APP_MODE=real`)만 기본 켜짐 — 주간 실행은 앱이 한다 (사용자 10/26, server.serve). 실행 전 radar-snapshots pull은 service.run이 한다.
@@ -20,7 +23,8 @@
 import datetime as dt
 import threading
 
-SLOTS = {"revisit": (0, 9, 0), "detect": (1, 18, 0)}  # (요일 월=0, 시, 분)
+SLOTS = {"detect": (1, 16, 0), "revisit": (1, 16, 0)}  # (요일 월=0, 시, 분) — 칸이 열리는 시각. 실제로는 새 주 입력이 와야 돈다 (머리말)
+INPUT_WAIT = {"revisit": dt.timedelta(hours=48)}  # 칸 뒤 이만큼 새 입력을 기다린다 — 지나면 가진 입력으로 돈다. 없는 흐름(detect)은 끝까지 기다린다
 DAY = "월화수목금토일"
 CHECK_SECONDS = 300
 LOGIN_RETRY_MAX = 2  # 엔진 검사는 로그인됐다는데 판정이 로그인 오류로 끝나는 실행 — 같은 칸에서 이만큼 돌면 멈춘다 (5분마다 돌지 않게)
@@ -33,6 +37,12 @@ def last_slot(flow, now):
     wd, h, m = SLOTS[flow]
     cand = now.replace(hour=h, minute=m, second=0, microsecond=0) - dt.timedelta(days=(now.weekday() - wd) % 7)
     return cand if cand <= now else cand - dt.timedelta(days=7)
+
+
+def waiting(flow, now):
+    """이번 칸에서 아직 새 입력을 기다릴 때인가 — INPUT_WAIT가 있는 흐름만, 칸 뒤 그 시간 안이면 True."""
+    w = INPUT_WAIT.get(flow)
+    return w is not None and now < last_slot(flow, now) + w
 
 
 def run_at(r):
@@ -83,7 +93,7 @@ def describe(now, runs, enabled, only=None):
             continue
         ls = last_slot(flow, now)
         last = next((r["at"] for r in runs if r.get("flow") == flow), None)
-        flows.append({"flow": flow, "slot": f"매주 {DAY[wd]} {h:02d}:{m:02d}", "last_slot": ls.isoformat(timespec="minutes"),
+        flows.append({"flow": flow, "slot": f"매주 {DAY[wd]} {h:02d}:{m:02d} 이후 · 새 주 입력이 오면", "last_slot": ls.isoformat(timespec="minutes"),
                       "next_slot": (ls + dt.timedelta(days=7)).isoformat(timespec="minutes"), "last_run": last,
                       "due": due(flow, now, runs)})
     return {"enabled": enabled, "flows": flows}

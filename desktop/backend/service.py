@@ -2098,6 +2098,15 @@ class RadarService:
                     notes += self._prepare_real(flow)
                     ctx.env["RADAR_SNAPSHOT_DIR"] = self._input_dir(flow)  # 방금 고른 입력 — detect 입력 · revisit 출처
                     if flow == "revisit":
+                        # 어느 주 출처로 돌았나 — 정기 실행이 같은 출처를 다시 돌지 않게 (HYO-296). revisit/<주>/가 없으면(detect 입력으로 돎) 없음
+                        res["input"] = os.path.basename(self.revisit_dir) if self.revisit_dir else None
+                        if trigger == "schedule" and res["input"] and self._ran_input(res["input"], "revisit"):
+                            wait_h = scheduling.INPUT_WAIT["revisit"].total_seconds() / 3600
+                            if scheduling.waiting("revisit", dt.datetime.now().astimezone()):
+                                # 화 16:00 사슬이 아직 새 출처를 게시하지 않았다 — 기록 없이 돌아가 다음 확인(5분)에 다시 본다
+                                return {**res, "skipped": "same_input",
+                                        "summary": notes + [f"재검토 출처 {res['input']}로 이미 돌렸다 — 새 주 출처를 기다린다 (칸 뒤 {wait_h:.0f}시간까지)"]}
+                            notes.append(f"새 재검토 출처가 칸 뒤 {wait_h:.0f}시간 안에 오지 않아 {res['input']}로 다시 돈다 — 날짜 조건은 매주 본다")
                         notes.append(self._revisit_corpus(ctx.env))
                     if flow == "detect":
                         res["input"] = os.path.basename(self.snapshot_dir)
@@ -2462,9 +2471,11 @@ class RadarService:
                 return f"끝내 판정 못 한 조건 {len(res['failed_conds'])}개(모델 오류) — 실행 기록에서 보고 손으로 revisit을 다시 돌린다"
         return None
 
-    def _ran_input(self, week):
-        """이 detect 입력(주차)으로 끝까지 돈 detect가 있나 — 예전 기록은 요약 첫 줄의 「입력 <주차>」로 본다."""
-        return any(r.get("flow") == "detect" and r.get("ok") and (r.get("input") == week or f"입력 {week}" in (r.get("summary") or []))
+    def _ran_input(self, week, flow="detect"):
+        """이 입력(주차)으로 끝까지 돈 실행이 있나 — detect는 detect 입력, revisit은 재검토 출처 revisit/<주> (HYO-296).
+        예전 기록(input 칸 없음)은 요약 줄의 「입력 <주차>」 · 「재검토 출처 <주차>」로 본다."""
+        mark = "입력" if flow == "detect" else "재검토 출처"
+        return any(r.get("flow") == flow and r.get("ok") and (r.get("input") == week or f"{mark} {week}" in (r.get("summary") or []))
                    for r in self.runs(limit=500))
 
     def runs(self, limit=50):
