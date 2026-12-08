@@ -87,6 +87,15 @@ def sources_for(cand, cur, prev):
     return files
 
 
+def article_notes(cand, cur):
+    """스크립트가 laws.json으로 이미 아는 사실 — 모델이 추측하지 않게 검토 범위에 적는다 (규율 1).
+    시행 예정 판의 조문이 현행 판에 없으면 신설이다 (2026-12-09 첫 실행: 메모가 「현행 판이 없어 신설인지 대조 못 함」이라고 적었다)."""
+    if cand["kind"] not in ("upcoming_new", "upcoming_due"):
+        return []
+    arts = (((cur.get("laws") or {}).get(cand["law"]) or {}).get("current") or {}).get("articles") or {}
+    return [f"{lawmod.art_label(a)}은(는) 현행 판에 없다 — 시행 예정 판에서 새로 생기는 조문이다(신설)" for a in cand["articles"] if not _text(arts.get(a))]
+
+
 def scope_text(cand):
     law, arts = cand["law"], arts_label(cand["articles"])
     if cand["kind"] == "current_changed":
@@ -95,7 +104,9 @@ def scope_text(cand):
         what = f"{cand['effective']} 시행 예정 판(공포 {cand.get('promulgated')})이 감시 조문 {arts}을(를) 바꾼다. sources/에 현행 판과 시행 예정 판을 같이 둔다"
     else:
         what = f"{cand['effective']} 시행이 다가온다 — 감시 조문 {arts}. sources/에 현행 판과 시행 예정 판을 같이 둔다"
-    return (f"# 검토 범위\n\n- 대상: {cand['target']}\n- 법: {law}\n- 변화: {what}\n\n"
+    notes = "".join(f"  - {n}\n" for n in cand.get("notes") or [])
+    return (f"# 검토 범위\n\n- 대상: {cand['target']}\n- 법: {law}\n- 변화: {what}\n"
+            + (f"- 스크립트가 원문 목록으로 확인한 것:\n{notes}" if notes else "") + "\n"
             f"이 변화가 사실 프로필의 어느 사실에 닿는지 쟁점을 찾는다. 받아 온 원문은 이 조문들뿐이다 — 다른 조문 · 다른 법은 not_covered에 적는다.\n")
 
 
@@ -178,6 +189,7 @@ def candidates(reg_root, week, watch_root, include_baseline=False, before=None):
                 lst(t, c["kind"], line + f" — 사실 프로필 없음 ({profile})", "no_profile")
             else:
                 c["sources"] = sources_for(c, cur, prev)
+                c["notes"] = article_notes(c, cur)
                 if not c["sources"]:
                     lst(t, c["kind"], line + " — laws.json에 조문 원문이 없다", "no_source")
                 else:

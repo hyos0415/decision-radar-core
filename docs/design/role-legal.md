@@ -79,6 +79,8 @@
 - **보관**: `radar-snapshots/legal/<주>/<대상>/<NN>-<법>/` — 실행 루트 사본(scope.md · fact-profile.md · sources/ · memo.json)과 index.json(상태 · 검사 오류 · 턴 · Linear)
 - 시스템 프롬프트 `roles/legal.prompt.md`는 12/08 시험의 것에서 검토 범위를 `scope.md`로 빼고 「닿는 사실이 없으면 억지로 쟁점을 만들지 않는다」를 더했다. 출력 모양은 `roles/legal.schema.json`(`--json-schema`)
 - 회귀: `collector/tests/test_legal_memo.py` — 경계(정책 밖 파일 · 쓰기 도구 · `--restricted`) · 검사(지어낸 인용 · 결론 어휘가 Linear로 안 감) · 턴 초과 · 상한 · 다시 돌리기
+- **첫 실제 실행** (2026-12-09, 사용자 승인 · `--include-baseline --max 1`): W50 개인정보 보호법 2027-03-09 판(제2조 · 제28조의12~14 · 제37조의2) — 51초 · 12턴 · 권한 거부 0(`--restricted`에서 Read가 돈다) · 정가 환산 $0.15(구독) · 검사 통과 · 쟁점 3(앱 eval audit 자료와 신설 제28조의12 목적 외 이용 특례 「중간」 · 웹 데모 점검 기록 「낮음」 · 제37조의2 표기 변경 「낮음」) → Linear HYO-307(메모) · HYO-308(상한에 걸린 의료기기법 요약). 원자료 `<workspace>/project-jhs/regulation/2026-12-09-legal-live/`
+  - 메모가 「제28조의12~14의 현행 판 원문이 없어 신설인지 대조 못 함」이라고 적었다 → 스크립트가 laws.json으로 아는 신설 여부를 검토 범위에 적게 고쳤다(`memo.article_notes`). 이 실행은 고치기 전이다
 
 ## 6. 열린 것
 

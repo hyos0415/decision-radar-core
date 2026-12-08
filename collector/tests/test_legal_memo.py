@@ -48,8 +48,9 @@ PIPA_23 = "제23조(민감정보의 처리 제한) 개인정보처리자는 건�
 
 def laws_w51():
     return {"fetched": "2026-12-15", "errors": [], "laws": {
-        "개인정보 보호법": law("20261210", {"2": art(PIPA_2_NEW), "23": art(PIPA_23 + " 다만 별도 동의를 받은 경우는 그러하지 아니하다.")},
-                         [("20270309", {"2": art(PIPA_2_UP)})]),
+        "개인정보 보호법": law("20261210", {"2": art(PIPA_2_NEW), "23": art(PIPA_23 + " 다만 별도 동의를 받은 경우는 그러하지 아니하다."),
+                                         "28의12": {"missing": True}},   # 지금 판에 없는 조문 — 2027-03-09 판에서 신설
+                         [("20270309", {"2": art(PIPA_2_UP), "28의12": art("제28조의12(인공지능기술 개발을 위한 개인정보의 처리 특례) 목적 외로 이용할 수 있다.")})]),
         "의료기기법": law("20261020", {"2": art("제2조(정의) 의료기기란 질병을 진단하는 제품을 말한다.")},
                      [("20271021", {"2": art("제2조(정의) 의료기기란 질병을 진단 · 예측하는 제품을 말한다.")})]),
         "디지털의료제품법": law("20261008", {"2": art("제2조(정의) 디지털의료기기란 소프트웨어를 포함한다.")},
@@ -59,7 +60,8 @@ def laws_w51():
     }, "signals": [
         {"kind": "current_changed", "law": "개인정보 보호법", "article": "2", "from": "20260911", "to": "20261210"},
         {"kind": "current_changed", "law": "개인정보 보호법", "article": "23", "from": "20260911", "to": "20261210"},
-        {"kind": "upcoming_new", "law": "개인정보 보호법", "effective": "20270309", "promulgated": "20260908", "articles": ["2"], "baseline": False},
+        {"kind": "upcoming_new", "law": "개인정보 보호법", "effective": "20270309", "promulgated": "20260908", "articles": ["28의12", "2"],
+         "baseline": False},
         {"kind": "upcoming_new", "law": "의료기기법", "effective": "20271021", "promulgated": "20261020", "articles": ["2"], "baseline": True},
         {"kind": "upcoming_due", "law": "디지털의료제품법", "effective": "20261220", "articles": ["2"]},
         {"kind": "upcoming_new", "law": "인공지능 발전과 신뢰 기반 조성 등에 관한 기본법", "effective": "20270421", "promulgated": "20261020",
@@ -209,8 +211,14 @@ def test_candidates_and_listed():
                                       "sources/개인정보보호법-제2조-이전20260911.txt", "sources/개인정보보호법-제2조-현행.txt"], sorted(cur["sources"])
     assert PIPA_2_OLD in cur["sources"]["sources/개인정보보호법-제2조-이전20260911.txt"]
     up = cands[2]
-    assert sorted(up["sources"]) == ["sources/개인정보보호법-제2조-시행예정20270309.txt", "sources/개인정보보호법-제2조-현행.txt"]
+    assert up["articles"] == ["2", "28의12"]
+    assert sorted(up["sources"]) == ["sources/개인정보보호법-제28조의12-시행예정20270309.txt", "sources/개인정보보호법-제2조-시행예정20270309.txt",
+                                     "sources/개인정보보호법-제2조-현행.txt"], sorted(up["sources"])
     assert up["sources"]["sources/개인정보보호법-제2조-시행예정20270309.txt"].startswith("# 개인정보 보호법 제2조 — 시행 예정 판 · 시행 20270309")
+    # 신설 조문은 스크립트가 검토 범위에 적는다 — 모델이 「현행 판이 없어 대조 못 함」이라고 추측하지 않게
+    assert up["notes"] == ["제28조의12은(는) 현행 판에 없다 — 시행 예정 판에서 새로 생기는 조문이다(신설)"], up["notes"]
+    assert "제28조의12은(는) 현행 판에 없다" in memo.scope_text(up) and "제2조은(는)" not in memo.scope_text(up)
+    assert cur["notes"] == [] and "스크립트가 원문 목록으로 확인한 것" not in memo.scope_text(cur)
     reasons = sorted(r["reason"] for r in listed)
     assert reasons == ["baseline", "baseline", "board", "watchlist"], reasons   # 의료기기법 기준선 · 옛 글 기준선 · 새 글 · 의료법 제12조
     cands_b, _ = memo.candidates(w.snaps / "regulation", W51, w.watch, include_baseline=True)
