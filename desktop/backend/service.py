@@ -67,7 +67,7 @@ from radar.stub_model import StubChat  # noqa: E402
 from common import ops  # noqa: E402
 from pipeline.detect_feed import check_input, funnel_line, slot_entry, url_key  # noqa: E402
 from pipeline import basis  # noqa: E402
-from pipeline.importance.signals import norm  # noqa: E402  — repo 보기: 기술 이름 정규화 (HYO-302)
+from pipeline.importance.signals import norm, read_runtime_versions  # noqa: E402  — repo 보기: 기술 이름 정규화 · 언어 런타임 (HYO-302)
 from pipeline import experiment  # noqa: E402  — 실험해 보기 (HYO-116)
 from pipeline import tryout  # noqa: E402  — 제안의 고정 버전 읽기 (HYO-247)
 from pipeline import topic_hier  # noqa: E402
@@ -1455,7 +1455,8 @@ class RadarService:
             return {}
 
     def _repo_sources(self, week):
-        """repo마다 기술 이름이 닿는 근거 — basis(관문 기준 versions) · CLAUDE.md 의존성 표 첫 칸 · 외부 모델·서비스 표 첫 칸.
+        """repo마다 기술 이름이 닿는 근거 — basis(관문 기준 versions) · 언어 런타임(`.python-version` · `.nvmrc` · CI의 python/node-version —
+        관문과 같은 read_runtime_versions, basis에는 없다) · CLAUDE.md 의존성 표 첫 칸 · 외부 모델·서비스 표 첫 칸.
         어느 근거든 없거나 못 읽으면 그 근거만 건너뛴다 (목록 전체를 막지 않는다)."""
         basis_by = {}
         try:
@@ -1482,7 +1483,11 @@ class RadarService:
                         deps |= {detect_ops._key(n) for n in detect_ops.names_of(cells[0])}
                     else:
                         services.append(detect_ops._key(cells[0]))
-            out[repo] = (basis_by.get(repo) or set(), deps - {""}, services)
+            try:  # decision-radar는 python을 CI python-version에만 적는다 — basis · CLAUDE.md 표에는 없다
+                runtimes = {norm(k) for k in read_runtime_versions(path)}
+            except Exception:  # noqa: BLE001 — 근거 하나가 깨져도 목록은 산다
+                runtimes = set()
+            out[repo] = ((basis_by.get(repo) or set()) | runtimes, deps - {""}, services)
         return out
 
     def _slot_repos(self):

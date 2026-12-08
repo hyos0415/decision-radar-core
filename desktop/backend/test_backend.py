@@ -1850,6 +1850,8 @@ def scenario_hyo302(tmp):
         os.makedirs(os.path.join(root, repo))
         with open(os.path.join(root, repo, "CLAUDE.md"), "w", encoding="utf-8") as f:
             f.write(f"# x\n\n### 의존성 → component\n\n| 의존성 | component |\n|---|---|\n{deps}\n\n### 외부 모델·서비스\n\n| 모델·서비스 | component |\n|---|---|\n{services}\n")
+    with open(os.path.join(root, "repo-b", ".python-version"), "w", encoding="utf-8") as f:  # 런타임 근거 — basis · 표에는 python이 없다
+        f.write("3.12\n")
     targets = os.path.join(root, "adr", "radar-targets.json")
     json.dump([{"repo": "repo-b", "path": "../repo-b"}, {"repo": "repo-a", "path": "../repo-a"}], open(targets, "w", encoding="utf-8"))
     snaps = os.path.join(root, "snaps")
@@ -1860,7 +1862,7 @@ def scenario_hyo302(tmp):
         return {"id": i, "title": i, "url": "u-" + i, "rank": 1, "to_detect": False}
     lst = {"always": [it("al")], "alarm": [it("ar")], "not_ours": [it("no")],
            "tech": [{"query": "Numpy", "items": [it("t1")]}, {"query": "fastapi", "items": [it("t2")]},
-                    {"query": "claude-sonnet-5-5", "items": [it("t3")]}, {"query": "nobody", "items": [it("t4")]}],
+                    {"query": "claude-sonnet-5-5", "items": [it("t3")]}, {"query": "nobody", "items": [it("t4")]}, {"query": "python", "items": [it("t5")]}],
            "slots": [{"slot": "gate", "name": "관문", "current": [], "items": [it("s1")]}, {"slot": "ghost", "items": []}],
            "counts": {}}
     json.dump(lst, open(os.path.join(wk, "list.json"), "w", encoding="utf-8"))
@@ -1877,6 +1879,7 @@ def scenario_hyo302(tmp):
     check("기술: basis versions(정규화 이름)로 닿는다 — Numpy → repo-a", tech["Numpy"]["repos"] == ["repo-a"], tech["Numpy"]["repos"])
     check("기술: CLAUDE.md 의존성 표 첫 칸으로 닿는다 — fastapi → repo-b", tech["fastapi"]["repos"] == ["repo-b"], tech["fastapi"]["repos"])
     check("기술: 외부 모델·서비스 표 안 모델 id로 닿는다 — claude-sonnet-5-5 → repo-b", tech["claude-sonnet-5-5"]["repos"] == ["repo-b"], tech["claude-sonnet-5-5"]["repos"])
+    check("기술: 언어 런타임(.python-version)으로 닿는다 — python → repo-b", tech["python"]["repos"] == ["repo-b"], tech["python"]["repos"])
     check("기술: 어디에도 안 닿거나 대상이 아닌 repo(basis의 gone)는 빈 목록", tech["nobody"]["repos"] == [], tech["nobody"]["repos"])
     check("기술 줄은 묶음과 같은 repos", [x["repos"] for g in j["tech"] for x in g["items"]] == [g["repos"] for g in j["tech"] for _ in g["items"]])
     slots = {g["slot"]: g for g in j["slots"]}
