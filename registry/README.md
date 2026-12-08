@@ -9,7 +9,7 @@
 ADR의 technology를 묶는 **기술 분류 데이터는 ADR repo 루트 `radar-technologies.yaml`** (YAML-LD · SKOS)에 있다 — 내 결정에 대한 데이터라서다(설계 §5-2). 여기에는 그 스키마(`ontology.ttl`의 `Technology` · `partOf` · `Slot` · `fillsSlot`, `shapes.ttl`의 `TechnologyShape`)와 검사(`technologies.py`)만 있다.
 
 ```bash
-.venv/Scripts/python -m registry.technologies ../adr/radar-technologies.yaml   # RDF로 읽어 SHACL 검사 (자리는 같은 폴더 radar-slots.yaml)
+.venv/bin/python -m registry.technologies ../adr/radar-technologies.yaml   # RDF로 읽어 SHACL 검사 (자리는 같은 폴더 radar-slots.yaml)
 python .claude/skills/jhs-decisions/scripts/radar.py validate ../adr/docs/adr  # 같은 파일을 그냥 YAML로 — technologies 오류 · 분류에 없는 ADR 경고
 ```
 
@@ -32,8 +32,8 @@ python .claude/skills/jhs-decisions/scripts/radar.py validate ../adr/docs/adr  #
 3. 빌드하고 `registry.json`을 같이 커밋한다
 
 ```bash
-.venv/Scripts/python registry/build.py              # macOS: .venv/bin/python
-.venv/Scripts/python registry/tests/test_registry.py
+.venv/bin/python registry/build.py
+.venv/bin/python registry/tests/test_registry.py
 ```
 
 2를 빠뜨리면 다음 주 출처 건강 검사가 「등록부에 없음」으로 알린다. 조용히 안 세어지는 일은 없다.

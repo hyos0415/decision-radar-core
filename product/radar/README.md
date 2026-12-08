@@ -34,16 +34,16 @@ detect    load ─▶ triage ─▶ screen ─후보마다 병렬─▶ draft �
 ## 실행
 
 ```bash
-.venv/Scripts/python product/radar/run_eval.py --stub                       # 53케이스 + 음성 대조 13 (API 없음) — 종료 코드 0
-.venv/Scripts/python product/radar/run_eval.py --stub JHS-046 JHS-051 --k 3
-.venv/Scripts/python product/radar/run_eval.py --stub JHS-046 --controls    # 지정 케이스 + 음성 대조
-.venv/Scripts/python product/radar/run_eval.py --model anthropic JHS-011    # 실제 Claude (API 과금, .env 키) — 케이스 명시. 아직 실행하지 않았다
-.venv/Scripts/python product/radar/test_product.py                          # 구조 회귀 (모델 없음)
-.venv/Scripts/python product/radar/test_hitl.py                             # HITL 상태 회귀 — 회복·낡음·S2·edit·변이 (스텁, API 없음)
-.venv/Scripts/python product/radar/test_export.py                           # 지문 A′·B′ · git 내보내기 (임시 repo + 로컬 bare remote, 네트워크 없음) · 변이 12개
-.venv/Scripts/python product/radar/review.py --list --radar <radar.py>      # 검토 대기 항목 (--item ID --decision approve|reject [--stale-answer …]로 답)
-.venv/Scripts/python product/radar/usage.py eval/runs/<실행>                 # 호출 단위 사용량 요약
-.venv/Scripts/python product/radar/run_detect.py --snapshot <폴더> --adr ../adr --out <새 폴더>   # 실제 수집 주차로 detect 1회 (HYO-84) — ADR 사본에만 쓰고 dry-run 강제. 입력은 python -m pipeline.detect_feed
+.venv/bin/python product/radar/run_eval.py --stub                       # 53케이스 + 음성 대조 13 (API 없음) — 종료 코드 0
+.venv/bin/python product/radar/run_eval.py --stub JHS-046 JHS-051 --k 3
+.venv/bin/python product/radar/run_eval.py --stub JHS-046 --controls    # 지정 케이스 + 음성 대조
+.venv/bin/python product/radar/run_eval.py --model anthropic JHS-011    # 실제 Claude (API 과금, .env 키) — 케이스 명시. 아직 실행하지 않았다
+.venv/bin/python product/radar/test_product.py                          # 구조 회귀 (모델 없음)
+.venv/bin/python product/radar/test_hitl.py                             # HITL 상태 회귀 — 회복·낡음·S2·edit·변이 (스텁, API 없음)
+.venv/bin/python product/radar/test_export.py                           # 지문 A′·B′ · git 내보내기 (임시 repo + 로컬 bare remote, 네트워크 없음) · 변이 12개
+.venv/bin/python product/radar/review.py --list --radar <radar.py>      # 검토 대기 항목 (--item ID --decision approve|reject [--stale-answer …]로 답)
+.venv/bin/python product/radar/usage.py eval/runs/<실행>                 # 호출 단위 사용량 요약
+.venv/bin/python product/radar/run_detect.py --snapshot <폴더> --adr ../adr --out <새 폴더>   # 실제 수집 주차로 detect 1회 (HYO-84) — ADR 사본에만 쓰고 dry-run 강제. 입력은 python -m pipeline.detect_feed
 ```
 
 산출물: `eval/runs/<시각>-product-<모델>/<case>-<i>/` (transcript*.jsonl · grade.json · 작업 디렉터리 사본) + 실행 루트의 `llm_calls.jsonl`.

@@ -25,8 +25,7 @@ npm run dev          # Electron 창 + 트레이 + 백엔드 자동 기동. 처�
 - Python: `RADAR_PYTHON` → `<레포>/.venv` → 메인 worktree의 `.venv` 순으로 찾는다
 - 개발 데이터: `desktop/.dev-data/` (gitignore) — eval 픽스처(ADR 5개·대상 repo 2개) 사본 + 스텁 capture 대기 3건. 다시 만들기: `<python> desktop/backend/devdata.py --reset`
 - **개발 데이터 프로필 고르기** — 기본(default)은 위의 레포 주인 스택이다. `RADAR_DEVDATA=andbread`로 프론트 담당의 스택(Andbread_Frontend = 엔빵)을 고른다. 프로필마다 데이터 폴더가 따로라(`desktop/.dev-data-andbread/`, gitignore) 바꿔 띄워도 섞이지 않는다.
-  - Windows (PowerShell): `$env:RADAR_DEVDATA='andbread'; npm run dev` (끝나면 `Remove-Item Env:RADAR_DEVDATA`)
-  - macOS: `RADAR_DEVDATA=andbread npm run dev`
+  - `RADAR_DEVDATA=andbread npm run dev`
   - 다시 만들기: `<python> desktop/backend/devdata.py --profile andbread --reset` · 사이드바 「스텁」 옆에 프로필 이름이 뜬다(`/health`의 `profile`)
   - 내용은 `desktop/backend/profiles/andbread/`에 있다 — 대상 repo 사본(package.json + 예시 CLAUDE.md) · 예시 ADR 4개(제목이 `(예시)`) · Inbox 대기 3건(Supabase Realtime · Next.js 캐싱 · zod) · 실행 화면용 소식·출처. **전부 예시다** — 소식은 `[예시]`·`example.invalid`로 지어낸 것이고 Andbread 팀의 실제 문서·결정이 아니다. 진짜 W42 소식으로 바꾸는 건 별도 작업
   - 빠른 capture에 `profiles/andbread/conversations.json`의 `link-zustand`를 붙이면 「이미 같은 결정이 있다: 0001」(linked)이 나온다
@@ -151,7 +150,7 @@ RADAR_APP_MODE=real npm run dev           # 고치면서 볼 때 — 설치본�
 
 ```bash
 RADAR_APP_MODE=real npm run app:install   # macOS: 묶어서 /Applications/Decision Radar.app에 넣는다
-npm run app:pack                          # 묶기만 — dist/mac-arm64/Decision Radar.app (Windows: dist/win-unpacked/, 확인 안 함)
+npm run app:pack                          # 묶기만 — dist/mac-arm64/Decision Radar.app
 ```
 
 - 이 기기에서만 쓰는 개인 설치본이다 — 설치 프로그램 없이 .app 폴더, ad-hoc 서명. 남에게 주지 않는다
@@ -165,13 +164,15 @@ npm run app:pack                          # 묶기만 — dist/mac-arm64/Decisio
 - 앱 버전(`package.json` version)은 공개 사본 릴리스 번호와 맞춘다 — 설치본의 「Decision Radar 정보」에 보인다
 - 설치본 파일은 릴리스에 올리지 않는다 — 묶은 기기의 레포 위치가 들어가고 ad-hoc 서명이라 받은 사람 기기에서는 돌지 않는다. 각자 소스에서 묶는다
 
-## Mac 검증 (10/26 — Windows로 쓰다 Mac으로 옮긴다, 두 경로 다 검증)
+## Mac 검증 (10/26 — Windows로 쓰다 Mac으로 옮겼다)
 
-CI(`.github/workflows/desktop.yml`) 백엔드 검사는 Windows에서 PR마다 돈다. macOS는 켤 때만 돈다 — GitHub의 Mac 러너는 사용 시간을 10배로 센다(private repo).
+CI(`.github/workflows/desktop.yml`) 백엔드 검사는 처음엔 Windows에서 PR마다 돌았다. macOS는 켤 때만 돈다 — GitHub의 Mac 러너는 사용 시간을 10배로 센다(private repo).
 
 > **변경 (2026-11-21, 사용자 — HYO-242, 11월 무료 시간을 거의 다 씀)**: 백엔드 검사는 PR마다 **우분투**(1배)에서 돈다. Windows(2배)도 켤 때만 — PR에 `windows` 라벨 · Actions 탭 수동 실행. main push에서는 돌지 않고, draft PR은 건너뛰며(「Ready for review」로 바꿀 때 돈다), 같은 PR에 새 push가 오면 앞선 실행을 멈춘다. 주 기기가 M1이 되어 Windows는 교육장 기기에서 쓸 때 확인한다
 
-- **한 번 돌려 보기**: PR에 `mac`(또는 `windows`) 라벨을 붙이거나 Actions 탭에서 desktop → Run workflow(수동 실행은 Windows · Mac 둘 다 돈다). 끝나면 라벨을 뗀다 (붙어 있으면 push마다 돈다)
+> **변경 (2026-12-08, 사용자 — HYO-300)**: Windows 기기가 없어졌다. CI의 Windows 잡(`backend-windows`)을 뺐다. Windows는 확인하지 않는다
+
+- **한 번 돌려 보기**: PR에 `mac` 라벨을 붙이거나 Actions 탭에서 desktop → Run workflow(수동 실행은 Mac도 돈다). 끝나면 라벨을 뗀다 (붙어 있으면 push마다 돈다)
 - **M1을 러너로 등록** (차감 없음 — 그 기기가 켜져 있을 때만 돈다):
   1. GitHub → Settings → Actions → Runners → New self-hosted runner → macOS · ARM64. 나오는 명령으로 받고 `./config.sh` (라벨은 기본값 `self-hosted, macOS, ARM64` 그대로)
   2. 로그인할 때 뜨게: `./svc.sh install && ./svc.sh start`

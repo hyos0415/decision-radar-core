@@ -1,4 +1,4 @@
-"""수집기 정기 실행을 macOS launchd에 등록한다 (schedule_windows.ps1과 같은 두 작업, HYO-99 3단계).
+"""수집기 정기 실행을 macOS launchd에 등록한다 (화 주간 사슬 · 목 AWS 두 작업, HYO-99 3단계).
 
   python -m collector.schedule_mac --print                       # plist만 출력 (기본, 어느 OS에서나)
   python -m collector.schedule_mac --check [--call]              # 예약 실행과 같은 환경으로 미리 확인 (등록 안 함)

@@ -145,7 +145,6 @@ python -m pipeline.detect_feed --run collector/out/try-gate --out collector/out/
 ```bash
 python -m collector.schedule_mac --check       # macOS: 예약과 같은 환경으로 claude · 로그인 · git 원격 · 대상 폴더 확인 (등록 안 함)
 python -m collector.schedule_mac --install     # 확인이 통과하면 작업 둘을 등록
-# Windows: collector/schedule_windows.ps1 (사용법은 collector/README.md)
 ```
 
 `--install`이 등록하는 작업은 둘입니다. **화 16:00 주간 사슬**(`python -m collector.weekly`: 수집 → 얼림 → 등급 → 관문 → detect 입력 → 게시)과 **목 16:00 AWS What's New 수집**(AWS 공지만 따로 받습니다)입니다. AWS 목록은 공지가 몰리면 한 주 사이에 밀려나서, 주 1회 수집만으로는 빠지는 공지를 주중에 한 번 더 받아 줍니다. 요일 · 시각은 `--weekly-day` `--weekly-time` `--aws-day` `--aws-time`으로 바꿉니다.
@@ -162,7 +161,7 @@ python -m collector.schedule_mac --install     # 확인이 통과하면 작업 �
 **Codex로 쓰려면** — Claude Code 대신 OpenAI Codex CLI(ChatGPT 구독)를 쓰는 사람을 위한 스위치입니다. 주간 사슬의 모델 단계(관문 · 기술 등급 · 자리 질의 · 관심사 질의)를 구독 `codex exec`로 돌립니다. 켜지 않으면 예전과 같고 기본은 Claude입니다.
 
 - 준비: `codex` CLI를 설치하고 ChatGPT 계정으로 로그인합니다(`codex login`, 확인은 `codex login status`가 「Logged in using ChatGPT」). API 키 로그인이 아니라 구독 로그인이어야 합니다. 도구는 실행마다 `OPENAI_API_KEY` · `CODEX_API_KEY`를 환경에서 지워 구독으로만 돌립니다
-- 켜기: `.env`에 `RADAR_AGENT=codex`(또는 셸 환경 변수). 값은 `claude`(기본) · `codex`이고 다른 값이면 멈춥니다. 맥 예약 작업은 셸 환경 변수를 받지 못하니 `.env`에 두거나 `RADAR_AGENT=codex python -m collector.schedule_mac --install`처럼 설치할 때 줍니다(`codex` 경로를 plist에 넣습니다). Windows는 `schedule_windows.ps1 -Agent codex`
+- 켜기: `.env`에 `RADAR_AGENT=codex`(또는 셸 환경 변수). 값은 `claude`(기본) · `codex`이고 다른 값이면 멈춥니다. 맥 예약 작업은 셸 환경 변수를 받지 못하니 `.env`에 두거나 `RADAR_AGENT=codex python -m collector.schedule_mac --install`처럼 설치할 때 줍니다(`codex` 경로를 plist에 넣습니다). 
 - 모델: `RADAR_CODEX_MODEL`. 없으면 `-m`을 빼고 codex가 내장 기본 모델을 고릅니다(사용자 `config.toml`은 읽지 않습니다). 구독에서 쓸 수 있는 모델 이름은 계정마다 다릅니다
 - 단계별로 따로 고르기: `RADAR_GATE`(예 `codex-cli/<모델>` · `claude-cli/claude-haiku-5-5`) · `python -m pipeline.importance weekly-tiers --model …` · `RADAR_SLOTS_ENGINE` · `RADAR_INTEREST_ENGINE`(`claude` · `codex` · `stub`)가 스위치보다 먼저입니다
 - 미리 보기: `RADAR_AGENT=codex python -m collector.weekly --dry-run`이 단계마다 돌릴 `codex exec` 명령줄을 보여 줍니다. 예약 환경 확인은 `RADAR_AGENT=codex python -m collector.schedule_mac --check`(`codex` 경로 · `codex login status`)
