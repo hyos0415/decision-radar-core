@@ -24,16 +24,10 @@ npm run dev          # Electron 창 + 트레이 + 백엔드 자동 기동. 처�
 
 - Python: `RADAR_PYTHON` → `<레포>/.venv` → 메인 worktree의 `.venv` 순으로 찾는다
 - 개발 데이터: `desktop/.dev-data/` (gitignore) — eval 픽스처(ADR 5개·대상 repo 2개) 사본 + 스텁 capture 대기 3건. 다시 만들기: `<python> desktop/backend/devdata.py --reset`
-- **개발 데이터 프로필 고르기** — 기본(default)은 위의 레포 주인 스택이다. `RADAR_DEVDATA=andbread`로 프론트 담당의 스택(Andbread_Frontend = 엔빵)을 고른다. 프로필마다 데이터 폴더가 따로라(`desktop/.dev-data-andbread/`, gitignore) 바꿔 띄워도 섞이지 않는다.
-  - Windows (PowerShell): `$env:RADAR_DEVDATA='andbread'; npm run dev` (끝나면 `Remove-Item Env:RADAR_DEVDATA`)
-  - macOS: `RADAR_DEVDATA=andbread npm run dev`
-  - 다시 만들기: `<python> desktop/backend/devdata.py --profile andbread --reset` · 사이드바 「스텁」 옆에 프로필 이름이 뜬다(`/health`의 `profile`)
-  - 내용은 `desktop/backend/profiles/andbread/`에 있다 — 대상 repo 사본(package.json + 예시 CLAUDE.md) · 예시 ADR 4개(제목이 `(예시)`) · Inbox 대기 3건(Supabase Realtime · Next.js 캐싱 · zod) · 실행 화면용 소식·출처. **전부 예시다** — 소식은 `[예시]`·`example.invalid`로 지어낸 것이고 Andbread 팀의 실제 문서·결정이 아니다. 진짜 W42 소식으로 바꾸는 건 별도 작업
-  - 빠른 capture에 `profiles/andbread/conversations.json`의 `link-zustand`를 붙이면 「이미 같은 결정이 있다: 0001」(linked)이 나온다
-  - 폴더는 만든 프로필을 `profile.txt`에 적어 둔다 — 다른 프로필로 같은 폴더를 열려 하면 백엔드가 거부한다. `RADAR_APP_DATA`(명시한 폴더)가 있으면 그 폴더가 프로필 기본 폴더보다 먼저다
-- 백엔드만: `<python> desktop/backend/server.py --port 8765 [--profile andbread]`
+- 개발 데이터 폴더는 `RADAR_APP_DATA`(명시) > `--data-dir` > `desktop/.dev-data` 순이다. (10/08~12/08엔 다른 스택의 예시 데이터를 고르는 프로필 `RADAR_DEVDATA=andbread`가 있었다 — 혼자 일하게 되어 뺐다, HYO-300)
+- 백엔드만: `<python> desktop/backend/server.py --port 8765`
 - 회귀: `<python> desktop/backend/test_backend.py` (스텁, 임시 폴더, 네트워크 없음) · 화면은 `npm run build`(타입 검사 포함)
-- 환경 변수: `RADAR_PYTHON` · `RADAR_APP_DATA`(데이터 폴더) · `RADAR_DEVDATA`(개발 데이터 프로필, 비우면 default) · `RADAR_BACKEND_URL`(이미 떠 있는 백엔드에 붙고 띄우지 않음) · `RADAR_SCREENSHOT=<png>`(백엔드 준비 뒤 화면을 저장하고 종료 — 확인용, `RADAR_SCREENSHOT_DELAY_MS`)
+- 환경 변수: `RADAR_PYTHON` · `RADAR_APP_DATA`(데이터 폴더) · `RADAR_BACKEND_URL`(이미 떠 있는 백엔드에 붙고 띄우지 않음) · `RADAR_SCREENSHOT=<png>`(백엔드 준비 뒤 화면을 저장하고 종료 — 확인용, `RADAR_SCREENSHOT_DELAY_MS`)
 - 창을 닫으면 트레이로 숨는다. 끝내기는 트레이 메뉴 「종료」 — 백엔드 자식 프로세스도 같이 끈다(Windows는 `taskkill /T`)
 - 백엔드는 localhost 출처만 CORS로 허용한다(개발 화면 `localhost:5173`이 다른 포트라서). `npm start`(빌드본, file://)는 아직 확인하지 않았다
 
@@ -66,7 +60,7 @@ edit의 `draft`만 모양 검사 없이(dict) 받는다 — 모델로 받으면 
 
 | | 무엇 | 감싸는 코어 |
 |---|---|---|
-| `GET /health` | `{ok, mode(stub · demo), profile, model, flows, data_dir, adr_dir, demo?}` — `profile`은 개발 데이터 프로필(`default` · `andbread`), `flows`는 이 모드에서 돌릴 수 있는 흐름(데모는 `detect`만), `demo`는 `{adr_source, adr_copy, snapshot, funnel}` | — |
+| `GET /health` | `{ok, mode(stub · demo), model, flows, data_dir, adr_dir, demo?}` — `flows`는 이 모드에서 돌릴 수 있는 흐름(데모는 `detect`만), `demo`는 `{adr_source, adr_copy, snapshot, funnel}` | — |
 | `GET /inbox` | 대기 항목 — capture(승인 대기 thread) + detect 초안(검토 대기 별도 파일) + pending(접수된 capture: queued · running · error · linked · no_draft — 화면 설계 ①) + revisit(충족 알림, `adr`·`message` — 화면 설계 ③) + check(자리 질의 「확인 필요」 주당 하나, HYO-245 — 아래). 오래된 순, `waiting_days`·`state`(awaiting_approval · stale · review …)·`actions`·`why`(detect만: 관문 판정 「왜 왔나」, 예 `anthropic L5 × deprecation` — 관문 없이 만든 입력이면 null) | `StateStore.threads` + checkpoint `get_state` · `hitl.review_queue` · `gate.json` |
 | `GET /inbox/{id}` | + `draft`(detect는 초안 파일을 읽어 편집용으로) · `markdown`(저장될 ADR 미리보기) · `changes`(대기 중 바뀐 점) · `usage`(capture 항목을 만드는 데 든 사용량) · `affected_errors`(affected repo가 레이더 대상이 아니면 이유 — 그대로 승인하면 쓰지 않는다, R18) | `ops.render` · 지문 `compute`·`same`·`diff` (읽기만) |
 | `POST /inbox/{id}/approve` `{stale_answer?}` | → `{outcome, message, adr?, path?, changes?, answers?, errors?, validate_errors?, usage?}` (`usage` = capture 2턴에서 모델을 불렀을 때) | capture `capture_turn2(approve)` · detect `hitl.review_item(approve)` |
@@ -151,7 +145,7 @@ RADAR_APP_MODE=real npm run dev           # 고치면서 볼 때 — 설치본�
 
 ```bash
 RADAR_APP_MODE=real npm run app:install   # macOS: 묶어서 /Applications/Decision Radar.app에 넣는다
-npm run app:pack                          # 묶기만 — dist/mac-arm64/Decision Radar.app (Windows: dist/win-unpacked/, 확인 안 함)
+npm run app:pack                          # 묶기만 — dist/mac-arm64/Decision Radar.app
 ```
 
 - 이 기기에서만 쓰는 개인 설치본이다 — 설치 프로그램 없이 .app 폴더, ad-hoc 서명. 남에게 주지 않는다
@@ -165,13 +159,15 @@ npm run app:pack                          # 묶기만 — dist/mac-arm64/Decisio
 - 앱 버전(`package.json` version)은 공개 사본 릴리스 번호와 맞춘다 — 설치본의 「Decision Radar 정보」에 보인다
 - 설치본 파일은 릴리스에 올리지 않는다 — 묶은 기기의 레포 위치가 들어가고 ad-hoc 서명이라 받은 사람 기기에서는 돌지 않는다. 각자 소스에서 묶는다
 
-## Mac 검증 (10/26 — Windows로 쓰다 Mac으로 옮긴다, 두 경로 다 검증)
+## Mac 검증 (10/26 — Windows로 쓰다 Mac으로 옮겼다)
 
-CI(`.github/workflows/desktop.yml`) 백엔드 검사는 Windows에서 PR마다 돈다. macOS는 켤 때만 돈다 — GitHub의 Mac 러너는 사용 시간을 10배로 센다(private repo).
+CI(`.github/workflows/desktop.yml`) 백엔드 검사는 처음엔 Windows에서 PR마다 돌았다. macOS는 켤 때만 돈다 — GitHub의 Mac 러너는 사용 시간을 10배로 센다(private repo).
 
 > **변경 (2026-11-21, 사용자 — HYO-242, 11월 무료 시간을 거의 다 씀)**: 백엔드 검사는 PR마다 **우분투**(1배)에서 돈다. Windows(2배)도 켤 때만 — PR에 `windows` 라벨 · Actions 탭 수동 실행. main push에서는 돌지 않고, draft PR은 건너뛰며(「Ready for review」로 바꿀 때 돈다), 같은 PR에 새 push가 오면 앞선 실행을 멈춘다. 주 기기가 M1이 되어 Windows는 교육장 기기에서 쓸 때 확인한다
 
-- **한 번 돌려 보기**: PR에 `mac`(또는 `windows`) 라벨을 붙이거나 Actions 탭에서 desktop → Run workflow(수동 실행은 Windows · Mac 둘 다 돈다). 끝나면 라벨을 뗀다 (붙어 있으면 push마다 돈다)
+> **변경 (2026-12-08, 사용자 — HYO-300)**: Windows 기기가 없어졌다. CI의 Windows 잡(`backend-windows`)을 뺐다. Windows는 확인하지 않는다
+
+- **한 번 돌려 보기**: PR에 `mac` 라벨을 붙이거나 Actions 탭에서 desktop → Run workflow(수동 실행은 Mac도 돈다). 끝나면 라벨을 뗀다 (붙어 있으면 push마다 돈다)
 - **M1을 러너로 등록** (차감 없음 — 그 기기가 켜져 있을 때만 돈다):
   1. GitHub → Settings → Actions → Runners → New self-hosted runner → macOS · ARM64. 나오는 명령으로 받고 `./config.sh` (라벨은 기본값 `self-hosted, macOS, ARM64` 그대로)
   2. 로그인할 때 뜨게: `./svc.sh install && ./svc.sh start`

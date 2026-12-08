@@ -186,7 +186,6 @@ export function Sidebar({
   onView,
   pending,
   stub,
-  profile,
   info,
   run,
   flows,
@@ -198,7 +197,6 @@ export function Sidebar({
   onView: (v: View) => void
   pending: number
   stub: boolean
-  profile?: string | null
   info: RadarInfo | null
   run: RunState
   flows: Flow[]
@@ -310,11 +308,7 @@ export function Sidebar({
         )}
         {stub && (
           <div className="sidebar-environment">
-            <span className="tag mono">
-              {profile && profile !== 'default'
-                ? COPY.sidebar.stubProfile(profile)
-                : COPY.sidebar.stub}
-            </span>
+            <span className="tag mono">{COPY.sidebar.stub}</span>
             <span>{COPY.sidebar.noModel}</span>
           </div>
         )}

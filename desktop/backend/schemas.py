@@ -63,7 +63,6 @@ class RealInfo(BaseModel):
 class Health(BaseModel):
     ok: bool
     mode: Mode
-    profile: str = Field(description="개발 데이터 프로필 (default · andbread)")
     model: str = Field(description="stub 또는 실제 모델 이름")
     flows: list[Flow] = Field(description="이 모드에서 돌릴 수 있는 흐름 — 데모는 detect만")
     engine: Optional[Literal["claude-cli", "codex-cli", "api"]] = Field(default=None, description="detect·revisit 실행 엔진 — 스텁은 null, 데모는 api, 실사용은 RADAR_APP_ENGINE")

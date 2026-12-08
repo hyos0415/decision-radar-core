@@ -1285,11 +1285,6 @@ export interface components {
        */
       mode: 'stub' | 'demo' | 'real'
       /**
-       * Profile
-       * @description 개발 데이터 프로필 (default · andbread)
-       */
-      profile: string
-      /**
        * Model
        * @description stub 또는 실제 모델 이름
        */

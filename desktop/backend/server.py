@@ -1,8 +1,8 @@
 """Decision Radar 데스크톱 백엔드 — FastAPI (localhost). Electron main이 자식 프로세스로 띄우고 끈다 (desktop-app.md §2).
 
-  <레포 .venv python> desktop/backend/server.py --port P [--data-dir D] [--profile NAME]
+  <레포 .venv python> desktop/backend/server.py --port P [--data-dir D]
 
-개발 데이터 프로필은 `--profile` 또는 `RADAR_DEVDATA` (비우면 default) — 데이터 폴더는 `RADAR_APP_DATA` > `--data-dir` > 프로필의 기본 폴더 순.
+개발 데이터 폴더는 `RADAR_APP_DATA` > `--data-dir` > `desktop/.dev-data` 순.
 데모 모드(HYO-85): `RADAR_APP_DEMO=1` + `RADAR_APP_MODEL=anthropic` + `RADAR_DEMO_SNAPSHOT=<detect 입력 폴더>` [`RADAR_DEMO_ADR=../adr`].
   데이터 폴더 기본은 `desktop/.dev-data-demo` — 개발 데이터(스텁 픽스처)를 만들지 않고 ADR repo 사본을 만든다. 실제 모델(과금)이다.
 실사용 모드(HYO-99): `RADAR_APP_MODE=real` [`RADAR_REAL_ADR=../adr` · `RADAR_SNAPSHOT_REPO=../radar-snapshots` · `RADAR_APP_ENGINE=claude-cli|codex-cli|api` — 없고 `RADAR_AGENT=codex`면 codex-cli, HYO-275].
@@ -25,13 +25,12 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
 import devdata  # noqa: E402
-import devprofiles  # noqa: E402
 import scheduling  # noqa: E402
 from jobs import Jobs  # noqa: E402
 from service import REPO, RadarService, ServiceError  # noqa: E402
 import schemas as S  # noqa: E402  — service가 코어 경로를 올린 뒤에
 
-DEFAULT_DATA = devprofiles.data_dir_for(devprofiles.DEFAULT)
+DEFAULT_DATA = os.path.join(os.path.dirname(HERE), ".dev-data")
 DEMO_DATA = os.path.join(os.path.dirname(HERE), ".dev-data-demo")
 REAL_DATA = os.path.join(os.path.expanduser("~"), ".decision-radar")
 API_VERSION = "1.0.0"  # 계약 버전 — 화면이 깨질 변경이면 올린다
@@ -222,11 +221,10 @@ def create_app(svc: RadarService = None, scheduler_on: bool = False, jobs: Jobs 
     return app
 
 
-def resolve_target(profile_arg, data_dir_arg, env=None):
-    """(프로필, 데이터 폴더) — 프로필은 인자 > RADAR_DEVDATA, 폴더는 RADAR_APP_DATA(명시) > --data-dir > 프로필의 기본 폴더."""
+def resolve_data_dir(data_dir_arg, env=None):
+    """개발 데이터 폴더 — RADAR_APP_DATA(명시) > --data-dir > desktop/.dev-data."""
     env = os.environ if env is None else env
-    profile = devprofiles.resolve(profile_arg or env.get("RADAR_DEVDATA"))
-    return profile, env.get("RADAR_APP_DATA") or data_dir_arg or devprofiles.data_dir_for(profile)
+    return env.get("RADAR_APP_DATA") or data_dir_arg or DEFAULT_DATA
 
 
 def main(argv=None):
@@ -234,7 +232,6 @@ def main(argv=None):
     ap.add_argument("--port", type=int, required=True)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--data-dir", default=None)
-    ap.add_argument("--profile", default=None)
     a = ap.parse_args(argv)
     if a.host not in ("127.0.0.1", "localhost"):
         sys.exit("localhost에서만 띄운다")
@@ -267,13 +264,10 @@ def main(argv=None):
         if h["demo"]["funnel"]:
             print(f"  {h['demo']['funnel']}", flush=True)
         return serve(svc, a)
-    try:
-        profile, a.data_dir = resolve_target(a.profile, a.data_dir)
-    except ValueError as e:
-        sys.exit(str(e))
+    a.data_dir = resolve_data_dir(a.data_dir)
     if not devdata.is_seeded(a.data_dir):
-        print(f"개발 데이터를 만든다: {a.data_dir} (프로필 {profile})", flush=True)
-        print(devdata.seed(a.data_dir, profile, examples=True), flush=True)  # 실험 예시를 씨앗 앞에 — 뒤에 더하면 씨앗이 stale로 뜬다 (HYO-248)
+        print(f"개발 데이터를 만든다: {a.data_dir}", flush=True)
+        print(devdata.seed(a.data_dir, examples=True), flush=True)  # 실험 예시를 씨앗 앞에 — 뒤에 더하면 씨앗이 stale로 뜬다 (HYO-248)
     else:
         if devdata.ensure_snapshots(a.data_dir):
             print("개발 데이터에 스냅숏을 더했다", flush=True)
@@ -286,7 +280,7 @@ def main(argv=None):
     if devdata.ensure_experiment(a.data_dir):
         print("개발 데이터에 「실험해 보기」 예시 결정을 더했다", flush=True)
     try:
-        svc = RadarService(a.data_dir, profile=profile)  # 폴더를 만든 프로필과 다르면 거부한다
+        svc = RadarService(a.data_dir)
     except ServiceError as e:
         sys.exit(e.message)
     serve(svc, a)

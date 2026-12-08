@@ -4719,11 +4719,6 @@
             ],
             "title": "Mode"
           },
-          "profile": {
-            "type": "string",
-            "title": "Profile",
-            "description": "개발 데이터 프로필 (default · andbread)"
-          },
           "model": {
             "type": "string",
             "title": "Model",
@@ -4791,7 +4786,6 @@
         "required": [
           "ok",
           "mode",
-          "profile",
           "model",
           "flows",
           "data_dir",

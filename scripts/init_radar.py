@@ -296,10 +296,8 @@ def next_steps(adr, snap):
     if sys.platform == "darwin":
         say(f"     {py} -m collector.schedule_mac --check")
         say(f"     {py} -m collector.schedule_mac --install      # 확인이 통과하면 작업 둘을 등록: 화 16:00 주간 사슬 · 목 16:00 AWS What's New만")
-    elif win:
-        say("     powershell -ExecutionPolicy Bypass -File collector\\schedule_windows.ps1 -WeeklyDay Tuesday -WeeklyTime 16:00 -AwsDay Thursday -AwsTime 16:00")
     else:
-        say("     (Linux 예약은 없다 — cron 등으로 `python -m collector.weekly`를 한 기기에서만 돌린다)")
+        say("     (macOS 말고는 예약 등록 스크립트가 없다 — cron · 작업 스케줄러 등으로 `python -m collector.weekly`를 한 기기에서만 돌린다)")
     say("6. 앱을 실사용 모드로 연다 (주를 한 번 돌려 detect 입력이 생긴 뒤에 볼 것이 있다)")
     say(f"     {setv('RADAR_APP_MODE', 'real')}")
     say("     cd desktop && npm ci && npm run dev    # 시작 검사: ADR repo가 git 맨 위 · main · origin 있음 · docs/adr · radar-targets.json · claude CLI")

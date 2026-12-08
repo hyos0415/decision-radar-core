@@ -4,7 +4,7 @@
 #   bash scripts/setup_dev.sh            # 전부: Python .venv · 백엔드 회귀 · npm ci · lint · build
 #   bash scripts/setup_dev.sh --quick    # 설치만 (회귀·lint·build 건너뜀)
 #
-# API 키·.env·형제 폴더는 필요 없다 — 앱은 스텁 모드로 돈다 (ONBOARDING.md 4절). Windows는 scripts/setup_dev.ps1.
+# API 키·.env·형제 폴더는 필요 없다 — 앱은 스텁 모드로 돈다 (desktop/README.md).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

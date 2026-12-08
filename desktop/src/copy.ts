@@ -354,7 +354,6 @@ export const COPY = {
     themes: { system: 'System', light: 'Light', dark: 'Dark' },
     shortcutFailed: 'Shortcut unavailable',
     stub: 'stub',
-    stubProfile: (profile: string) => `stub · ${profile}`,
     noModel: 'No real model',
     notifications: 'Notifications'
   },
@@ -473,9 +472,8 @@ export const COPY = {
   },
 
   // main 프로세스 — 백엔드 기동 실패 (main/backend.ts). 화면의 app.backendFailed 아래에 나온다
-  // 사용자에게 「백엔드」라고 하지 않는다. badDevData · noPython은 개발 환경에서만 나오므로 개발자용으로 둔다
+  // 사용자에게 「백엔드」라고 하지 않는다. noPython은 개발 환경에서만 나오므로 개발자용으로 둔다
   backend: {
-    badDevData: (name: string) => `RADAR_DEVDATA 값이 올바르지 않아요: ${name}`,
     noPython: (path: string) =>
       `Python을 찾지 못했어요. RADAR_PYTHON을 지정하거나 ${path}를 만들어 주세요 (메인 worktree도 확인했어요)`,
     exitedEarly: '앱 실행 중 문제가 생겼어요. 다시 실행해 주세요',
