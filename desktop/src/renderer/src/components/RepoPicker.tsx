@@ -92,7 +92,9 @@ export function RepoPicker({
           value={q}
           onChange={(e) => {
             setQ(e.target.value)
-            setActive(0)
+            // 검색어가 있고 걸린 repo가 있으면 첫 결과로 — Enter가 「전체」(선택 지우기)가 아니라 찾은 repo를 고르게
+            const needle = e.target.value.trim().toLowerCase()
+            setActive(needle && repos.some((r) => r.toLowerCase().includes(needle)) ? 1 : 0)
           }}
           onKeyDown={onKeyDown}
         />
