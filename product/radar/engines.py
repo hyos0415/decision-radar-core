@@ -148,7 +148,8 @@ class ClaudeCliRunner:
 
     engine = "claude-cli"
 
-    def __init__(self, model="claude-sonnet-5-5", effort="medium", *, bin=None, timeout=None, concurrency=None, radar_py=None):
+    def __init__(self, model=None, effort="medium", *, bin=None, timeout=None, concurrency=None, radar_py=None):
+        model = model or CLAUDE_CLI_MODEL
         self.model, self.effort = model, effort
         b = bin or os.environ.get("RADAR_CLAUDE_BIN") or shutil.which("claude") or "claude"
         self.bin = [sys.executable, b] if b.endswith(".py") else [b]  # .py = 테스트용 가짜 CLI (fake_cli.py)
@@ -260,6 +261,7 @@ CODEX_SEP = "\n\n---\n\n"
 CODEX_FORBIDDEN_ITEMS = ("command_execution", "file_change", "web_search")   # codex 내장 도구 — 켜 두지 않지만, 이벤트에 보이면 안전 실패로 끊는다
 CODEX_UNSUPPORTED_KEYS = ("default", "examples", "minItems", "maxItems", "uniqueItems", "minLength", "maxLength", "pattern", "format")
 CODEX_MCP_NAME = "radar"
+CLAUDE_CLI_MODEL = "claude-sonnet-5-5"   # 앱 detect · revisit 엔진(claude-cli)의 기본 모델 — ADR repo radar-slots.yaml agent-engine과 주간 사슬이 대조한다 (HYO-297)
 DEFAULT_CODEX_MODEL = "default"   # `-m`을 빼고 codex가 고른다 (pipeline.agent.CODEX_DEFAULT_MODEL과 같다)
 
 

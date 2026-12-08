@@ -131,6 +131,37 @@ def changed(old, new):
     return out
 
 
+def _line_of(v):
+    """주 버전 줄 — 0.x는 부 버전까지 (policy.fold_key와 같은 규칙)."""
+    return v[:2] if v and v[0] == 0 else v[:1]
+
+
+def ours_for(basis, package, version=None, repos=None):
+    """의존성 릴리스 → 우리 버전 줄 (HYO-297) — 초안이 「우리 X → 새 Y」를 쓰게. W50 anthropic 초안이 v2.16~2.18 변경만 적었는데
+    우리는 1.9.0(메이저를 넘는 업그레이드가 진짜 쟁점), electron-builder 초안은 「지금 어떤 버전인지 확인하지 않았다」고 적었다.
+    repos(후보의 affected repo)가 있으면 그 레포만. 못 찾으면 못 찾았다고 한 줄 — 버전을 추측하지 않게."""
+    if not basis or not package:
+        return []
+    key, rel, out = norm(package), vtuple(version), []
+    for r in basis.get("repos") or []:
+        if repos and r.get("repo") not in repos:
+            continue
+        vs = [v for v in (r.get("versions") or {}).get(key) or [] if v]
+        if not vs:
+            continue
+        line = f"우리 버전: {r['repo']}의 {package} {', '.join(vs)}"
+        ours = max((vtuple(v) for v in vs if vtuple(v)), default=None)
+        if rel and ours:
+            if _line_of(rel) > _line_of(ours):
+                line += f" → 릴리스 {version}은 우리보다 주 버전이 높다(메이저를 넘는다 — 그 사이 메이저 변경도 본다)"
+            elif rel <= ours:
+                line += f" → 릴리스 {version}은 우리 버전 이하"
+            else:
+                line += f" → 릴리스 {version}은 같은 줄의 새 버전"
+        out.append(line + (f" (판정 기준 {r['commit'][:7]})" if r.get("commit") else ""))
+    return out or [f"우리 버전: 판정 기준(basis)의 대상 레포에서 {package}를 못 찾았다 — 우리 버전을 추측하지 않는다"]
+
+
 def applied(feed, old, new):
     """관문 판정 뒤 대상 레포가 바뀌어 이미 반영된 의존성 릴리스를 뺀다 → (남은 소식, excluded 줄).
 

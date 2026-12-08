@@ -175,6 +175,22 @@ def test_roundtrip_file():
     assert basis.load(p) == b and basis.load(w.tmp / "none.json") is None
 
 
+def test_ours_for_names_our_version_and_major_gap():
+    """HYO-297 — W50 anthropic 초안 모양: 우리 1.9.0(decision-radar) · 0.50(medical-mate-ai), 릴리스 v2.18.0 → 둘 다 메이저를 넘는다.
+    같은 줄 · 이하도 말하고, 못 찾으면 못 찾았다고 한 줄 (추측하지 않게). affected repo만 본다"""
+    b = {"repos": [{"repo": "decision-radar", "commit": "c" * 40, "versions": {"anthropic": ["1.9.0"], "electron-builder": ["26.18.0"]}},
+                   {"repo": "medical-mate-ai", "commit": "d" * 40, "versions": {"anthropic": ["0.50"]}}]}
+    got = basis.ours_for(b, "anthropic", "v2.18.0")
+    assert len(got) == 2 and all("메이저를 넘는다" in x for x in got) and "decision-radar의 anthropic 1.9.0" in got[0] and "판정 기준 ccccccc" in got[0], got
+    assert basis.ours_for(b, "anthropic", "v2.18.0", repos={"decision-radar"}) == got[:1]
+    assert "같은 줄의 새 버전" in basis.ours_for(b, "electron_builder", "26.19.0")[0]          # 이름 정규화 (PEP 503)
+    assert "우리 버전 이하" in basis.ours_for(b, "electron-builder", "26.18.0")[0]
+    assert "메이저를 넘는다" in basis.ours_for(b, "electron-builder", "electron-builder@27.0.0-alpha.16")[0]
+    assert "메이저를 넘는다" in basis.ours_for({"repos": [{"repo": "x", "versions": {"uv": ["0.12.3"]}}]}, "uv", "0.13.10")[0]   # 0.x는 부 버전이 줄
+    assert basis.ours_for(b, "fastapi", "0.163.0") == ["우리 버전: 판정 기준(basis)의 대상 레포에서 fastapi를 못 찾았다 — 우리 버전을 추측하지 않는다"]
+    assert basis.ours_for(None, "anthropic", "1") == [] and basis.ours_for(b, None) == []
+
+
 TESTS = [(n, f) for n, f in globals().items() if n.startswith("test_")]
 
 

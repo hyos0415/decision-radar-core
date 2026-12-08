@@ -178,7 +178,8 @@ def detect_flow(ctx, model):
         related = [{k: r[k] for k in ("id", "status", "technology", "use")} for r in w["related"]]
         try:
             r = await agent("detect-draft", DRAFT_INSTRUCTIONS, DraftBody,
-                            draft_prompt(inp["now"], cand, inp["item"], related, detect_ops.usage_lines(ctx, cand.get("checked"))))
+                            draft_prompt(inp["now"], cand, inp["item"], related, detect_ops.usage_lines(ctx, cand.get("checked")),
+                                         detect_ops.our_versions(ctx, inp["item"], cand)))
         except Exception as e:
             return {"p3": [{"kind": "model_error", "stage": "draft", "technology": cand["technology"], "source_urls": cand.get("source_urls") or [],
                             "type": type(e).__name__, "message": str(e)[:300]}]}
@@ -226,7 +227,8 @@ def detect_flow(ctx, model):
         written = []
         for d in sorted(state.get("drafts") or [], key=lambda x: x["w"]["idx"]):  # 병렬 가지의 도착 순서와 무관하게 소식 순서대로 번호를 받는다
             w, cand = d["w"], d["w"]["candidate"]
-            body = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, d["draft"], cand), w), d.get("tech"))  # 후보의 정체·related · 코드 찾기 결과는 코드가 적는다 — draft는 서술만 한다
+            item = _item_for(state["feed"], cand["source_urls"])
+            body = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, d["draft"], cand, item), w), d.get("tech"))  # 후보의 정체·related · 코드 찾기 결과 · 우리 버전은 코드가 적는다 — draft는 서술만 한다
             ctx.calls += 1
             item_id = hitl.new_item_id(ctx, "detect", cand["technology"])  # 별도 파일은 초안 파일을 쓰는 순간에 생긴다 (설계 §3-1)
             sources = [it["id"] for it in state["feed"] if it.get("id") and it.get("url") in cand["source_urls"]]
@@ -257,7 +259,7 @@ def detect_flow(ctx, model):
                 p3.append({"kind": "model_error", "stage": "repair", "adr": x["id"], "type": type(e).__name__, "message": str(e)[:300]})
                 out.append(x)
                 continue
-            fixed = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, body, x["candidate"]), x["w"]), x.get("tech"))
+            fixed = with_tech(detect_ops.compose(detect_ops.with_usage(ctx, body, x["candidate"], item), x["w"]), x.get("tech"))
             errs = detect_ops.rewrite(ctx, x["path"], x["id"], AdrDraft.model_validate(fixed), item_id=x.get("item"))
             out.append({**x, "body": body, "validate_errors": errs, "repaired": True})
         return {"written": out, "p3": p3}

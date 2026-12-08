@@ -151,6 +151,17 @@ with tempfile.TemporaryDirectory() as td:
     no_now = detect_ops.drop_applied(SimpleNamespace(env={"RADAR_SNAPSHOT_DIR": td}), feed)
     no_gate = detect_ops.drop_applied(SimpleNamespace(env={"RADAR_SNAPSHOT_DIR": os.path.join(td, "x"), "RADAR_BASIS_NOW": os.path.join(td, "now.json")}), feed)
     check("HYO-162: 기준이 하나라도 없으면 아무것도 안 뺀다 (예전 입력 · eval 픽스처)", no_now == (feed, []) and no_gate == (feed, []), (no_now, no_gate))
+    # HYO-297: 의존성 초안에 우리 버전 — 지금 기준이 먼저, 코드가 research_note에 적는다. 의존성이 아니거나 기준이 없으면 그대로
+    dep_cand = {"technology": "electron", "affected": [{"repo": "decision-radar", "component": "desktop"}], "checked": []}
+    ctx_now = SimpleNamespace(env={"RADAR_SNAPSHOT_DIR": td, "RADAR_BASIS_NOW": os.path.join(td, "now.json")})
+    ours = detect_ops.our_versions(ctx_now, feed[1], dep_cand)
+    check("HYO-297: 우리 버전 = 지금 기준 45.0.0 · v46은 메이저를 넘는다", ours and "electron 45.0.0" in ours[0] and "메이저를 넘는다" in ours[0], ours)
+    gate_only = detect_ops.our_versions(SimpleNamespace(env={"RADAR_SNAPSHOT_DIR": td}), feed[1], dep_cand)
+    check("HYO-297: 지금 기준이 없으면 관문 기준(39.2.6)", gate_only and "39.2.6" in gate_only[0], gate_only)
+    body = detect_ops.with_usage(SimpleNamespace(env=ctx_now.env, events=[]), {"research_note": ["x"]}, dep_cand, feed[1])
+    check("HYO-297: 우리 버전 줄은 코드가 research_note에 적는다", body["research_note"][0] == "x" and body["research_note"][1:] == ours, body)
+    check("HYO-297: 의존성이 아닌 소식 · 기준 없음 → 없음",
+          detect_ops.our_versions(ctx_now, {"url": "m"}, dep_cand) == [] and detect_ops.our_versions(SimpleNamespace(env={}), feed[1], dep_cand) == [])
 
 # HYO-246: R16을 코드로 — 매핑에 있는 기술은 affected를 CLAUDE.md 「의존성 → component」 매핑 그대로 · 폴더가 없는 대상 repo는 오류로
 from collector.sources.github import names_from_cell  # noqa: E402

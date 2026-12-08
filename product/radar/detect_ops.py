@@ -446,9 +446,26 @@ def usage_lines(c, patterns):
     return out
 
 
-def with_usage(c, body, cand):
-    """초안 서술에 코드 찾기 결과를 덧붙인다 — 코드가 적는다 (모델이 옮겨 적다 틀리지 않게)."""
-    lines = usage_lines(c, cand.get("checked"))
+def our_versions(c, item, cand):
+    """의존성 릴리스 후보 → 우리 버전 줄 (HYO-297, pipeline.basis.ours_for). 지금 기준(RADAR_BASIS_NOW — 앱이 실행 직전에 원격 HEAD로 만든 것)이 먼저,
+    없으면 입력 폴더의 관문 기준 basis.json. 의존성 릴리스가 아니거나(소식에 package 없음) 기준이 없으면 [] — 예전 입력 · eval 픽스처는 그대로."""
+    if not item or not item.get("package"):
+        return []
+    paths = [p for p in (c.env.get("RADAR_BASIS_NOW"), os.path.join(c.env.get("RADAR_SNAPSHOT_DIR") or "", "basis.json")) if p and os.path.exists(p)]
+    if not paths:  # eval 실행 루트 · 예전 입력 — 수집 파이프라인을 import하지 않는다 (그 루트에는 레포 경로가 없다)
+        return []
+    from pipeline import basis  # 늦게 — 판정 기준이 있을 때만 수집 파이프라인을 부른다
+    for p in paths:
+        b = basis.load(p)
+        if b:
+            repos = {a.get("repo") for a in cand.get("affected") or [] if isinstance(a, dict) and a.get("repo")}
+            return basis.ours_for(b, item["package"], item.get("version"), repos or None)
+    return []
+
+
+def with_usage(c, body, cand, item=None):
+    """초안 서술에 코드 찾기 결과 · 우리 버전(HYO-297)을 덧붙인다 — 코드가 적는다 (모델이 옮겨 적다 틀리지 않게)."""
+    lines = usage_lines(c, cand.get("checked")) + our_versions(c, item, cand)
     return {**body, "research_note": list(body.get("research_note") or []) + lines} if lines else body
 
 
