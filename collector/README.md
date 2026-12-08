@@ -78,10 +78,12 @@ python collector/tests/test_health.py
 
 - **판은 시행일로 고른다** — `target=eflaw`의 `nw=3`(지금 시행 중) · `nw=2`(시행 예정), 본문은 `efYd=<시행일>`. `target=law`는 가장 최근 공포판을 주어 아직 시행 전 조항이 섞인다
 - **신호**: `current_changed`(시행 중 조문이 바뀜) · `upcoming_new`(감시 조문을 바꾸는 시행 예정 판이 새로 보임 — **바로 앞 판과 비교**해 한 개정은 한 번만) · `upcoming_due`(그 판의 시행일이 7일 안) · `missing_article`(목록의 조문이 없다). 받기 실패는 `errors`, 종료 코드 1
-- 아직 주간 사슬에 붙이지 않았다 — 게시판 · 사슬 연결 · 메모는 다음 하위 이슈. 붙일 때 `registry/sources.ttl`에도 적는다
+- **게시판** (`boards.py`, HYO-292): `watch.yaml`의 `boards`(`privacy.go.kr/guide` · `mfds.go.kr/m_1059` · `mfds.go.kr/m_1060`)를 목록에서 읽고, 제목이 `keywords`에 걸린 글만 상세 · 첨부를 받는다(걸리지 않은 글은 상세를 안 받는다 — 사이트 부담). 같은 글은 글 번호, 첨부는 이름으로 알아본다. 신호 `board_new` · `board_changed`(제목 — privacy.go.kr은 첨부만 바꾸고 「_파일수정게시」를 붙인다 · 첨부 이름 · 받은 첨부의 sha256). 식약처는 한 쪽이 닷새치뿐인 주가 있어 지난 수집 이후가 덮일 때까지 쪽을 넘긴다(최대 3). pipc.go.kr은 기본 요청을 막아 쓰지 않는다
+- 아직 주간 사슬에 붙이지 않았다 — 감시 목록 첫 판 · 사슬 연결 · 메모는 다음 하위 이슈. 붙일 때 `registry/sources.ttl`에도 적는다
 
 ```bash
 python -m collector.regulation.laws --watch watch.yaml --out laws.json [--prev 지난주.json]
+python -m collector.regulation.boards --watch watch.yaml --out boards.json [--prev 지난주.json] [--files 첨부폴더]
 python collector/tests/test_regulation.py
 ```
 
