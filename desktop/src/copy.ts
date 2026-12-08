@@ -64,7 +64,12 @@ export const COPY = {
 
   repo: {
     label: 'repo 보기',
-    all: '전체'
+    all: '전체',
+    search: 'repo 검색',
+    noMatch: '결과 없음',
+    triggerAll: '레포: 전체',
+    triggerOne: (name: string) => `레포: ${name}`,
+    triggerMany: (first: string, rest: number) => `레포: ${first} 외 ${rest}`
   },
 
   inbox: {

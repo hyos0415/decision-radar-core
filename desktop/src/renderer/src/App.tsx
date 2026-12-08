@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Inbox as InboxIcon } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import {
@@ -19,8 +19,8 @@ import { WeekListView } from './components/WeekListView'
 import { RunsView } from './components/RunsView'
 import { NotificationsPanel } from './components/NotificationsPanel'
 import { PageHeader } from './components/Status'
-import { RepoFilter } from './components/RepoFilter'
-import { loadRepoFilter, matchesAffected, saveRepoFilter } from './lib/repo'
+import { RepoPicker } from './components/RepoPicker'
+import { countByAffected, loadRepoFilter, matchesAffected, saveRepoFilter } from './lib/repo'
 import { Sidebar, type RunState, type View } from './components/Sidebar'
 import type { NavTarget, RadarInfo } from '../../shared'
 import { COPY } from '../../copy'
@@ -58,10 +58,10 @@ function App(): React.JSX.Element {
   const [runsError, setRunsError] = useState<string | null>(null)
   const [schedule, setSchedule] = useState<Schedule | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
-  // repo 보기 (HYO-302) — null = 전체. 마지막 선택은 localStorage에 남긴다
+  // repo 보기 (HYO-302 · HYO-303) — 빈 배열 = 전체. 마지막 선택은 localStorage에 남긴다
   const [repos, setRepos] = useState<string[]>([])
-  const [repoFilter, setRepoFilterState] = useState<string | null>(loadRepoFilter)
-  const setRepoFilter = useCallback((v: string | null) => {
+  const [repoFilter, setRepoFilterState] = useState<string[]>(loadRepoFilter)
+  const setRepoFilter = useCallback((v: string[]) => {
     setRepoFilterState(v)
     saveRepoFilter(v)
   }, [])
@@ -161,9 +161,10 @@ function App(): React.JSX.Element {
         setRepos(hr)
         // 저장된 값이 지금 대상 repo가 아니면 버린다
         setRepoFilterState((cur) => {
-          if (cur === null || hr.includes(cur)) return cur
-          saveRepoFilter(null)
-          return null
+          const kept = cur.filter((r) => hr.includes(r))
+          if (kept.length === cur.length) return cur
+          saveRepoFilter(kept)
+          return kept
         })
       })
       .catch(() => {})
@@ -305,6 +306,7 @@ function App(): React.JSX.Element {
 
   // 사이드바 건수는 전체 그대로 — 보이는 목록만 거른다 (HYO-302)
   const shownItems = items && items.filter((i) => matchesAffected(i.affected, repoFilter))
+  const inboxCounts = useMemo(() => countByAffected((items ?? []).map((i) => i.affected)), [items])
   const index = shownItems && selectedId ? shownItems.findIndex((i) => i.id === selectedId) : -1
   const step = (d: -1 | 1): (() => void) | null => {
     const next = shownItems?.[index + d]
@@ -373,7 +375,12 @@ function App(): React.JSX.Element {
         <PageHeader title={COPY.term.inbox} count={items?.length}>
           {repos.length > 1 && (
             <div className="page-tools">
-              <RepoFilter repos={repos} value={repoFilter} onChange={setRepoFilter} />
+              <RepoPicker
+                repos={repos}
+                value={repoFilter}
+                counts={inboxCounts}
+                onChange={setRepoFilter}
+              />
             </div>
           )}
         </PageHeader>
