@@ -26,17 +26,31 @@
 
 - `db/local.py` — 클러스터 하나 = `<앱 데이터 폴더>/pg/`(실사용 `~/.decision-radar/pg`). `local.json`(포트 · 관리자 계정 · 비밀번호, 0600)을 initdb보다 먼저 쓴다. localhost TCP만 · 유닉스 소켓 끔 · 로컬에서도 비밀번호(scram-sha-256) · 포트는 처음 만들 때 빈 포트를 골라 고정. 바이너리는 `RADAR_PG_BIN` > PATH > Homebrew `postgresql@19`
 - `db/migrate.py` — 접속 계층 하나(`connect(url)`)와 마이그레이션 실행기. `db/migrations/NNNN_이름.sql`을 번호순으로, 파일마다 트랜잭션 하나로. 기록은 `public.schema_migrations`(sha256 포함). **적용한 파일은 고치지 않는다** — 바뀌었거나 사라졌으면 아무것도 적용하지 않고 멈춘다. ORM · alembic 없음
-- `desktop/backend/appdb.py` — env를 읽어 켜고 · 마이그레이션하고 · 끈다. **기본은 꺼짐**(지금 동작 그대로). 쓰는 곳이 생기는 일 2에서 실사용 기본을 켠다
+- `desktop/backend/appdb.py` — env를 읽어 켜고 · 마이그레이션하고 · (처음이면) 파일을 가져오고 · 끈다. `server.main`이 `RadarService`보다 **먼저** 부른다(서비스가 만들어지면서 실행 기록을 읽는다)
 
 | env | 뜻 |
 |---|---|
-| (없음) · `RADAR_DB=off` | DB 없음 |
+| `RADAR_DB=off` | DB 없음 — 파일 저장소 |
+| (없음) | **실사용 모드는 `local`**(HYO-310), 스텁 · 데모는 DB 없음 |
 | `RADAR_DB=local` | 데이터 폴더의 로컬 클러스터를 켜고(없으면 만들고) 끝날 때 끈다 |
 | `RADAR_DB_URL=postgresql://…` | 떠 있는 서버에 붙기만 한다. 켜고 끄지 않는다 |
 
-시작 때 마이그레이션이 실패하거나 붙지 못하면 백엔드가 뜨지 않는다 — 반쯤 된 DB로 돌지 않게.
+시작 때 마이그레이션 · 가져오기가 실패하거나 붙지 못하면 백엔드가 뜨지 않는다 — 반쯤 된 DB로 돌지 않게.
 
-사람이 들여다볼 때: `.venv/bin/python -m db.local status|start|stop|url` · `.venv/bin/python -m db.migrate status|apply --url "$(.venv/bin/python -m db.local url)"`.
+### 앱 상태 (HYO-310)
+
+- `db/app_state.py` — 저장소 두 가지가 같은 모양으로 읽고 쓴다: `FileStore`(예전 `runs.jsonl` · `events.jsonl` · `jobs.json` — 스텁 · 데모 · 테스트가 Postgres 없이 돈다) | `PgStore`(`radar.runs` · `radar.events` · `radar.jobs`, `db/migrations/0002`). 각 행의 `doc`이 예전 파일의 한 줄 그대로고, `seq`가 쓴 순서다
+- **가져오기** (처음 DB로 켤 때 한 번): 세 파일을 한 트랜잭션으로 넣고 행 수를 대조한 뒤, 커밋하고 나서 원본을 `<데이터>/pre-db/<시각>/`로 옮긴다(지우지 않는다). 기록은 `radar.imports`(행 수 · 건너뛴 깨진 줄 · sha256 · 옮긴 곳)
+  - 가져온 뒤 같은 이름 파일이 다시 생겼으면(DB를 끈 채 쓴 기록) 섞지 않고 시작을 거부한다
+  - 넣고 옮기기 전에 멈췄으면(sha256이 같은 원본) 다음 시작에 옮기기만 마저 한다
+  - 기록 없이 표에 행만 있으면 거부한다
+- **정기 실행 담당은 한 곳**: `PgStore.runner_lease` — advisory lock을 잡은 앱만 정기 실행을 돈다. 앱이 죽으면 접속과 함께 풀리고 다음 확인(5분)에 다른 앱이 이어받는다. 파일 저장소는 늘 담당
+- **다른 읽는 쪽**: `usage/usage_log.py`(지표)는 `events.jsonl`이 없고 옆에 `pg/`가 있으면 DB에서 읽는다 — DB가 꺼져 있으면 「앱을 켠 뒤 다시」로 멈춘다(조용히 0건을 돌려주지 않는다). `pipeline/replay.py` Guard는 DB 표의 (행 수, 최대 seq)도 앞뒤로 견준다(꺼져 있으면 `stopped`)
+- 알림 id(`n<순번>`)는 옮기는 순간 한 번 바뀐다(줄 번호 → seq). 화면은 이 id를 저장하지 않는다
+
+들여다보기: `.venv/bin/python -m db.local status|start|stop|url` · `.venv/bin/python -m db.migrate status|apply --url "$(.venv/bin/python -m db.local url)"` · `psql "$(.venv/bin/python -m db.local url)"`.
+
+되돌리기: 앱을 끄고 `.venv/bin/python desktop/backend/appdb.py export --out <빈 폴더>` → 그 파일 셋을 데이터 폴더에 두고 `RADAR_DB=off`로 켠다. 다시 DB로 오면 「가져온 뒤 다시 생긴 파일」로 거부되니, 그때는 손으로 정한다.
 
 ## 4. B에서 지킬 것 (C로 옮길 때 깨지지 않게)
 
@@ -46,7 +60,8 @@
 
 | # | 일 | 규모 |
 |---|---|---|
-| 2 | 앱 상태 이전 — 실행 기록 · 이벤트 · 작업 잠금(정기 실행 한 곳) | M |
+| 2 | 앱 상태 이전 — 실행 기록 · 이벤트 · 작업 잠금(정기 실행 한 곳) — **HYO-310**(위 §3) | M |
+| 2+ | 남은 앱 상태 파일(alerts · answers · check-rows · experiments · shadow · usage) — 작고 앱 안에서만, 필요해지면 | S |
 | 3 | 정책 동기화(git → DB 적용본) + 역할별 DB 계정 + RLS + 「새지 않는지」 망가뜨려 보는 테스트 | M |
 | 4 | 주간 기록 색인(코퍼스 · 메모 · 규제 메타) | M |
 | 5 | Inbox 상태를 ADR repo에서 DB로 + `hitl-state.md` 다시 설계 | L (설계 먼저) |

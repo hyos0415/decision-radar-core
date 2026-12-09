@@ -81,17 +81,19 @@ def main():
             first, second = migrate.apply(conn), migrate.apply(conn)
             schema = conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = 'radar'").fetchone()
             rows = conn.execute("SELECT version, sha256 FROM public.schema_migrations").fetchall()
-        check("두 번 돌려도 한 번 · radar 스키마", first == ["0001_radar_schema.sql"] and second == [] and schema is not None, (first, second))
-        check("기록에 sha256", rows == [("0001", migrate.files()[0][2])], rows)
+        real = migrate.files()  # 레포의 마이그레이션 전부 — 시험용 파일은 9000번대
+        check("두 번 돌려도 한 번 · radar 스키마", first == [n for _, n, _, _ in real] and second == [] and schema is not None, (first, second))
+        check("기록에 sha256", sorted(rows) == [(v, h) for v, _, h, _ in real], rows)
 
         mig = d / "mig"
         mig.mkdir()
-        shutil.copy(migrate.MIGRATIONS / "0001_radar_schema.sql", mig)
-        (mig / "0002_t.sql").write_text("CREATE TABLE radar.t (x int);\n", encoding="utf-8")
+        for p in migrate.MIGRATIONS.glob("*.sql"):
+            shutil.copy(p, mig)
+        (mig / "9002_t.sql").write_text("CREATE TABLE radar.t (x int);\n", encoding="utf-8")
         with migrate.connect(c.url()) as conn:
-            check("새 번호만 적용", migrate.apply(conn, mig) == ["0002_t.sql"])
+            check("새 번호만 적용", migrate.apply(conn, mig) == ["9002_t.sql"])
         (mig / "0001_radar_schema.sql").write_text("-- 고침\nCREATE SCHEMA radar;\n", encoding="utf-8")
-        (mig / "0003_u.sql").write_text("CREATE TABLE radar.u (x int);\n", encoding="utf-8")
+        (mig / "9003_u.sql").write_text("CREATE TABLE radar.u (x int);\n", encoding="utf-8")
         with migrate.connect(c.url()) as conn:
             try:
                 migrate.apply(conn, mig)
@@ -101,14 +103,14 @@ def main():
             u = conn.execute("SELECT to_regclass('radar.u')").fetchone()[0]
         check("적용한 파일이 바뀌면 멈춤 · 뒤 번호도 안 함", "내용이 바뀌었다" in err and u is None, (err, u))
         shutil.copy(migrate.MIGRATIONS / "0001_radar_schema.sql", mig)
-        (mig / "0002_t.sql").unlink()
+        (mig / "9002_t.sql").unlink()
         with migrate.connect(c.url()) as conn:
             try:
                 migrate.apply(conn, mig)
                 err = ""
             except migrate.MigrationError as e:
                 err = str(e)
-        check("적용한 파일이 사라지면 멈춤", "파일이 없다" in err and "0002_t.sql" in err, err)
+        check("적용한 파일이 사라지면 멈춤", "파일이 없다" in err and "9002_t.sql" in err, err)
         for bad_name, body in (("1_x.sql", "x"), ("0004_X.sql", "x")):
             m2 = d / f"bad-{bad_name}"
             m2.mkdir()
@@ -140,7 +142,7 @@ def main():
         st = c.start()
         with migrate.connect(c.url()) as conn:
             kept = conn.execute("SELECT count(*) FROM public.schema_migrations").fetchone()[0]
-        check("죽은 서버의 pid 파일에서 다시 켜기 · 데이터 그대로", st == "started" and kept == 2, (st, kept))
+        check("죽은 서버의 pid 파일에서 다시 켜기 · 데이터 그대로", st == "started" and kept == len(real) + 1, (st, kept))
         c.stop()
 
         # --- appdb env ---
@@ -155,7 +157,7 @@ def main():
         base = {k: v for k, v in os.environ.items() if k not in ("RADAR_DB", "RADAR_DB_URL")}
         db = appdb.start(str(d / "b"), env={**base, "RADAR_DB": "local"})
         clusters.append(db.cluster)
-        check("appdb local: 만들고 켜고 마이그레이션", db.state == "created" and db.applied == ["0001_radar_schema.sql"] and db.cluster.running() and "새로 만들어 켬" in db.line(), db)
+        check("appdb local: 만들고 켜고 마이그레이션", db.state == "created" and db.applied == [n for _, n, _, _ in real] and db.cluster.running() and "새로 만들어 켬" in db.line(), db)
         ext = appdb.start(str(d / "c"), env={**base, "RADAR_DB_URL": db.url})
         check("appdb external: 붙기만 · 마이그레이션 최신 · 끄지 않는다", ext.state == "external" and ext.applied == [] and appdb.stop(ext) is False and db.cluster.running(), ext)
         check("appdb stop: 로컬은 끈다", appdb.stop(db) is True and not db.cluster.running())

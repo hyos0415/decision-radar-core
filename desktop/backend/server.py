@@ -7,7 +7,8 @@
   데이터 폴더 기본은 `desktop/.dev-data-demo` — 개발 데이터(스텁 픽스처)를 만들지 않고 ADR repo 사본을 만든다. 실제 모델(과금)이다.
 실사용 모드(HYO-99): `RADAR_APP_MODE=real` [`RADAR_REAL_ADR=../adr` · `RADAR_SNAPSHOT_REPO=../radar-snapshots` · `RADAR_APP_ENGINE=claude-cli|codex-cli|api` — 없고 `RADAR_AGENT=codex`면 codex-cli, HYO-275].
   실제 ADR repo에 쓰고 승인은 main에 push한다. 데이터 폴더 기본은 `~/.decision-radar`. 정기 실행이 기본 켜짐 (service.py 머리말).
-앱 DB(HYO-309, 모든 모드 · 기본 꺼짐): `RADAR_DB=local`(데이터 폴더 `pg/`의 Postgres를 켜고 끝날 때 끈다) | `RADAR_DB_URL=…`(붙기만) — appdb.py.
+앱 DB(HYO-309 · HYO-310): 실행 기록 · 행동 로그 · 작업의 저장소. **실사용 모드는 기본 켜짐**(데이터 폴더 `pg/`의 Postgres를 켜고 끝날 때 끈다,
+  `RADAR_DB=off`로 끔), 스텁 · 데모는 `RADAR_DB=local` | `RADAR_DB_URL=…`(붙기만)일 때만 — 아니면 파일. appdb.py 머리말.
 
 API 모양: desktop/README.md 「백엔드 API」. 엔드포인트는 전부 동기 함수다 — 코어(capture)가 안에서 asyncio.run을 쓰고,
 FastAPI가 동기 함수를 스레드 풀에서 돌리므로 이벤트 루프가 겹치지 않는다. 쓰기는 RadarService의 lock 하나로 줄 세운다.
@@ -246,28 +247,22 @@ def main(argv=None):
         data_dir = os.environ.get("RADAR_APP_DATA") or REAL_DATA
         if devdata.is_seeded(data_dir):
             sys.exit(f"실사용 모드: {data_dir}는 스텁 개발 데이터 폴더다 — 섞이지 않게 다른 폴더(RADAR_APP_DATA)를 쓴다")
-        try:
-            svc = RadarService(data_dir)
-        except ServiceError as e:
-            sys.exit(e.message)
+        svc, db = open_service(data_dir, real=True)
         h = svc.health()
         print(f"실사용 모드 — ADR repo {h['real']['adr_repo']} (승인 = main push) · 엔진 {h['engine']} · detect 입력 {h['real']['week'] or '없음'}"
-              f" · capture 키 {'있음' if h['real']['api_key'] else '없음'} · 데이터 {data_dir}", flush=True)
-        return serve(svc, a)
+              f" · capture 키 {'있음' if h['real']['api_key'] else '없음'} · 데이터 {data_dir} · 상태 {'DB' if db else '파일'}", flush=True)
+        return serve(svc, a, db)
     if os.environ.get("RADAR_APP_DEMO") == "1":  # 데모 모드 — 개발 데이터를 만들지 않는다. 사본·검사는 RadarService가 한다
         # --data-dir은 보지 않는다 — Electron이 늘 스텁 개발 데이터 폴더를 넘긴다. 데모는 따로(RADAR_APP_DATA > .dev-data-demo)
         data_dir = os.environ.get("RADAR_APP_DATA") or DEMO_DATA
         if devdata.is_seeded(data_dir):
             sys.exit(f"데모 모드: {data_dir}는 스텁 개발 데이터 폴더다 — 섞이지 않게 다른 폴더(RADAR_APP_DATA)를 쓴다")
-        try:
-            svc = RadarService(data_dir)
-        except ServiceError as e:
-            sys.exit(e.message)
+        svc, db = open_service(data_dir)
         h = svc.health()
         print(f"데모 모드 — 실제 모델 {h['model']} (과금) · ADR 사본 {h['demo']['adr_copy']} · detect 입력 {h['demo']['snapshot']}", flush=True)
         if h["demo"]["funnel"]:
             print(f"  {h['demo']['funnel']}", flush=True)
-        return serve(svc, a)
+        return serve(svc, a, db)
     a.data_dir = resolve_data_dir(a.data_dir)
     if not devdata.is_seeded(a.data_dir):
         print(f"개발 데이터를 만든다: {a.data_dir}", flush=True)
@@ -283,44 +278,55 @@ def main(argv=None):
         print("개발 데이터에 자리 질의 「확인 필요」 예시를 더했다", flush=True)
     if devdata.ensure_experiment(a.data_dir):
         print("개발 데이터에 「실험해 보기」 예시 결정을 더했다", flush=True)
-    try:
-        svc = RadarService(a.data_dir)
-    except ServiceError as e:
-        sys.exit(e.message)
-    serve(svc, a)
+    svc, db = open_service(a.data_dir)
+    serve(svc, a, db)
 
 
-def serve(svc, a):
-    # 기본 꺼짐(scheduling.py 머리말) — 실사용 모드만 기본 켜짐: 주간 실행은 앱이 한다 (사용자 10/26). RADAR_SCHEDULE=off로 끈다
-    # HYO-271: 이력 없는 새 데이터 폴더의 첫 실사용 시작은 꺼짐 (svc.schedule_default_on) — RADAR_SCHEDULE을 직접 주면 그 값
-    scheduler_on = svc.schedule_default_on()
-    notice = svc.real_defaults_notice()
-    if notice:
-        print(notice, flush=True)
-    if scheduler_on:
-        scheduling.Scheduler(svc).start()
-        print(f"정기 실행 켜짐 ({', '.join(f['flow'] + ' ' + f['slot'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"
-              ", 지난 칸은 따라잡는다)", flush=True)
-    svc.usage.start()  # 구독 사용량 (HYO-271) — 시작 때 한 번, 30분마다, 작업이 끝난 뒤. 백그라운드
-    import uvicorn
-    # 앱 DB (HYO-309) — 기본 꺼짐. Postgres 수명 = 백엔드 수명: Electron이 SIGTERM으로 끄면 아래 finally에서 끈다
+def open_service(data_dir, real=False):
+    """앱 DB를 먼저 켜고(HYO-310 — 서비스가 만들어지면서 실행 기록을 읽는다) 그 저장소로 서비스를 만든다. 실패하면 DB를 끄고 나간다.
+    DB: 실사용 모드는 기본 켜짐, 나머지는 RADAR_DB=local | RADAR_DB_URL일 때만 (appdb.py 머리말)."""
     try:
-        db = appdb.start(svc.data_dir)
+        db = appdb.start(data_dir, real=real)
     except DbError as e:
         sys.exit(str(e))
     if db:
         print(db.line(), flush=True)
         # uvicorn은 끝난 뒤 잡아 둔 신호를 원래 처리기로 다시 보낸다(capture_signals → raise_signal). 기본 처리기면 프로세스가
-        # 그 자리에서 죽어 finally가 안 돈다 — 원래 처리기를 SystemExit로 둬서 finally까지 풀리게 한다. 스레드는 전부 daemon이다
+        # 그 자리에서 죽어 serve의 finally가 안 돈다 — 원래 처리기를 SystemExit로 둬서 finally까지 풀리게 한다. 스레드는 전부 daemon이다
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
+        return RadarService(data_dir, store=db.store if db else None), db
+    except ServiceError as e:
+        close_db(db)
+        sys.exit(e.message)
+
+
+def close_db(db):
+    try:
+        if appdb.stop(db):
+            print("DB를 껐다", flush=True)
+    except DbError as e:
+        print(f"DB 끄기 실패 — 다음 시작 때 그대로 쓴다: {e}", flush=True)
+
+
+def serve(svc, a, db=None):
+    # 기본 꺼짐(scheduling.py 머리말) — 실사용 모드만 기본 켜짐: 주간 실행은 앱이 한다 (사용자 10/26). RADAR_SCHEDULE=off로 끈다
+    # HYO-271: 이력 없는 새 데이터 폴더의 첫 실사용 시작은 꺼짐 (svc.schedule_default_on) — RADAR_SCHEDULE을 직접 주면 그 값
+    # Postgres 수명 = 백엔드 수명 (HYO-309): Electron이 SIGTERM으로 끄면 아래 finally에서 끈다
+    try:
+        scheduler_on = svc.schedule_default_on()
+        notice = svc.real_defaults_notice()
+        if notice:
+            print(notice, flush=True)
+        if scheduler_on:
+            scheduling.Scheduler(svc).start()
+            print(f"정기 실행 켜짐 ({', '.join(f['flow'] + ' ' + f['slot'] for f in scheduling.describe(scheduling.dt.datetime.now().astimezone(), [], True, svc.flows)['flows'])}"
+                  ", 지난 칸은 따라잡는다)", flush=True)
+        svc.usage.start()  # 구독 사용량 (HYO-271) — 시작 때 한 번, 30분마다, 작업이 끝난 뒤. 백그라운드
+        import uvicorn
         uvicorn.run(create_app(svc, scheduler_on), host=a.host, port=a.port, log_level="warning")
     finally:
-        try:
-            if appdb.stop(db):
-                print("DB를 껐다", flush=True)
-        except DbError as e:
-            print(f"DB 끄기 실패 — 다음 시작 때 그대로 쓴다: {e}", flush=True)
+        close_db(db)
 
 
 if __name__ == "__main__":

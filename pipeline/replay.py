@@ -242,6 +242,26 @@ def default_data_dirs(env=None):
 DATA_FILES = ("events.jsonl", "runs.jsonl", "jobs.json")
 
 
+def _db_state(pg):
+    """앱 DB(HYO-310 — 실사용의 실행 기록 · 행동 로그 · 작업은 DB에 있다)의 표마다 (행 수, 최대 seq). 파일만 보면 DB로 옮긴 뒤 감시가 비어 버린다.
+    DB가 없으면 None, 꺼져 있으면 "stopped" — DB는 앱이 켜고 끄므로 꺼져 있는 동안은 아무도 쓰지 않는다. 재생 중에 앱이 켜지면 값이 달라져 잡힌다."""
+    if not (pg / "local.json").exists():
+        return None
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from db.app_state import counts
+    from db.local import LocalCluster
+    from db.migrate import connect
+    c = LocalCluster(pg)
+    if not c.running():
+        return "stopped"
+    try:
+        with connect(c.url()) as conn:
+            return counts(conn)
+    except Exception as e:  # noqa: BLE001 — 읽지 못한 것도 상태다(앞뒤가 다르면 멈춘다)
+        return f"? {type(e).__name__}"
+
+
 class Guard:
     """실행 전후로 실제 repo(HEAD · 작업 트리 상태) · 데이터 폴더(행동 로그 파일 크기 · 시각)를 떠 두고 견준다.
     재생이 쓰지 않아도 다른 일이 바꿀 수 있다(예: 화 16:00 수집) — 그때도 멈추고 사람이 확인한다 (조용히 넘기지 않는다).
@@ -272,6 +292,7 @@ class Guard:
             for name in DATA_FILES:
                 f = d / name
                 s[str(f)] = (f.stat().st_size, f.stat().st_mtime_ns) if f.exists() else None
+            s[str(d / "pg")] = _db_state(d / "pg")
         return s
 
     def check(self, when=""):

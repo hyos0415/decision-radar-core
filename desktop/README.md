@@ -126,6 +126,7 @@ RADAR_APP_MODE=real npm run dev           # 고치면서 볼 때 — 설치본�
 
 - 시작 검사: ADR repo가 git 작업 사본의 맨 위 · main · origin 있음 · `docs/adr`·`radar-targets.json` 있음 · 데이터 폴더와 안 겹침 · (claude-cli · codex-cli 엔진이면) CLI 바이너리. 틀리면 시작을 거부한다. 데모·`RADAR_APP_MODEL`과 같이 주면 거부
 - 데이터 폴더 = `RADAR_APP_DATA` 또는 `~/.decision-radar` (행동 로그 = 실사용 지표라 레포 밖에 둔다)
+- **앱 DB** (HYO-309 · HYO-310): 실행 기록 · 행동 로그 · 작업은 로컬 Postgres(`<데이터>/pg/`, Homebrew `postgresql@19` 필요)에 쓴다. 백엔드가 켤 때 켜고 끝날 때 끈다. 처음 DB로 켜질 때 `runs.jsonl` · `events.jsonl` · `jobs.json`을 한 번 가져오고 원본은 `<데이터>/pre-db/<시각>/`로 옮긴다(시작 줄에 행 수). `RADAR_DB=off`면 예전처럼 파일. 되돌리기 · 들여다보기는 `docs/design/db.md` §3. 스텁 · 데모는 파일(`RADAR_DB=local`로 켤 수 있다)
 - **판정 폴더** (HYO-264): 구독 CLI 판정 하나마다 `<데이터>/cli-runs/<시각>-<에이전트>-…/`에 `seen.txt`(받은 프롬프트) · `tools.jsonl`(도구 호출) · `result.json`(결과 · 턴 · 오류)을 남긴다. `model_error`의 원인을 볼 때 쓴다. 14일(`RADAR_CLI_KEEP_DAYS`)이 지난 것은 흐름이 시작할 때 지운다. 환경 변수가 든 `mcp.json`은 판정이 끝나면 바로 지운다
 - **앱 로그** (HYO-225): 백엔드 출력은 줄마다 시각을 붙여 `app.getPath('logs')/backend-<real|dev>-YYYY-MM-DD.log`에도 쌓인다 — macOS `~/Library/Logs/decision-radar-desktop/`, Windows `%APPDATA%\decision-radar-desktop\logs\`. 띄울 때 터미널 출력을 돌려 두지 않아도 남는다. 검토 PR 반영이 막히면 gh 오류 문구까지 한 번만 찍고(같은 막힘은 5분마다 다시 안 찍는다), 풀리면 「다시 됨」 한 줄
 - 엔진: detect·revisit = 구독 CLI(`claude -p`, 기본) · 구독 CLI(`codex exec`, HYO-275) 또는 api. capture는 API — `.env`에 `ANTHROPIC_API_KEY`가 없으면 capture가 409
@@ -134,7 +135,7 @@ RADAR_APP_MODE=real npm run dev           # 고치면서 볼 때 — 설치본�
 - 실행 전에 radar-snapshots를 **pull만** 하고 가장 새 `detect/<주차>/`(pipeline.detect_feed 출력)를 detect 입력으로 쓴다 — 만드는 쪽은 수집 PC의 주간 작업. ADR repo는 원격을 따라잡는다(ff)
 - 그래프 실행은 dry-run — detect 초안은 작업 사본에만 쓰고 Inbox 검토 대기. **승인 = 커밋 1개를 main에 push**, 거부 = 초안을 지우고 닫힌 항목 기록만 커밋
 - revisit 직후 `revisit_last_checked`만 바뀐 ADR은 승인 없이 커밋·push한다(`hitl.export_record` — 기록용 칸 밖이 바뀌었으면 거부하고 작업 사본에 남긴다)
-- **정기 실행 · API 그림자의 기본값은 데이터 폴더의 이력이 정한다** (HYO-271) — 이력이 있는 폴더(`runs.jsonl`이 있다)는 예전처럼 **기본 켜짐**(`RADAR_SCHEDULE=off` · `RADAR_SHADOW=off`로 끈다) · detect · revisit 화 16:00 사슬 게시 뒤(HYO-296). 이력이 없는 **새 데이터 폴더의 첫 실사용 시작**(`runs.jsonl`도 `real-defaults.json`도 없다)은 정기 실행 · API 그림자 · 스킬 그림자가 **꺼진 채** 열린다 — 처음 켜자마자 지난 칸을 따라잡는 실행이 사용량을 쓰지 않게. 이 선택은 `<data>/real-defaults.json`에 남아 재시작해도 같다(수동 실행으로 이력이 생겨도 그대로). 켜려면 `RADAR_SCHEDULE=on RADAR_SHADOW=on RADAR_SKILL_SHADOW=on`으로 시작하거나 그 파일의 `schedule` · `shadow`를 `true`로 고친다 — 환경 변수를 직접 준 칸은 언제나 그 값이 이긴다(파일은 안 바뀐다). 시작 로그에 꺼 둔 칸과 켜는 법이 한 줄 찍힌다. 상태는 `GET /health`의 `real.shadow` · `GET /schedule`로 본다
+- **정기 실행 · API 그림자의 기본값은 데이터 폴더의 이력이 정한다** (HYO-271) — 이력이 있는 폴더(실행 기록이 있다 — 파일이면 `runs.jsonl`, 앱 DB면 `radar.runs` 행)는 예전처럼 **기본 켜짐**(`RADAR_SCHEDULE=off` · `RADAR_SHADOW=off`로 끈다) · detect · revisit 화 16:00 사슬 게시 뒤(HYO-296). 이력이 없는 **새 데이터 폴더의 첫 실사용 시작**(`runs.jsonl`도 `real-defaults.json`도 없다)은 정기 실행 · API 그림자 · 스킬 그림자가 **꺼진 채** 열린다 — 처음 켜자마자 지난 칸을 따라잡는 실행이 사용량을 쓰지 않게. 이 선택은 `<data>/real-defaults.json`에 남아 재시작해도 같다(수동 실행으로 이력이 생겨도 그대로). 켜려면 `RADAR_SCHEDULE=on RADAR_SHADOW=on RADAR_SKILL_SHADOW=on`으로 시작하거나 그 파일의 `schedule` · `shadow`를 `true`로 고친다 — 환경 변수를 직접 준 칸은 언제나 그 값이 이긴다(파일은 안 바뀐다). 시작 로그에 꺼 둔 칸과 켜는 법이 한 줄 찍힌다. 상태는 `GET /health`의 `real.shadow` · `GET /schedule`로 본다
 - **검토 PR** (HYO-158, `RADAR_REVIEW=app`으로 끈다): detect 초안마다 ADR repo에 브랜치 `radar/<항목>`(origin/main 위 커밋 1개 — 작업 사본은 안 건드린다) + PR. **merge = 채택**(PR 브랜치에서 고친 뒤 merge = 수정 채택) · **close = 기각**. 앱이 5분마다(정기 확인) PR 상태를 읽어 Inbox 항목을 닫는다 — merge면 로컬 초안을 비우고 main을 따라잡은 뒤 항목 기록을 커밋. 앱의 승인·거부 버튼은 그 PR을 merge·close한다(고치기는 PR에서). `gh` 로그인이 필요하다
 - **revisit 입력** (HYO-159): revisit은 가장 새 `radar-snapshots/revisit/<주>/`(조건의 `source_hint` 문서 + 같은 주 detect 입력 · 벤더 페이지, 수집 PC가 화요일에 만든다)를 본다. 없으면 detect 입력으로 돌고 요약 줄에 그렇다고 적는다 — 그때 출처 문서는 판정 불가로 남는다. API 그림자도 같은 폴더를 본다
 - **revisit 코퍼스 검색** (HYO-263): 입력 주까지 얼린 주(`radar-snapshots/<주>/items.jsonl`) 중 최근 8주를 판정 모델의 검색(`snapshot_search` BM25 · `corpus_grep`)이 본다 — 그림자도 같다. `RADAR_REVISIT_CORPUS_WEEKS`로 끄거나(`0`·`off`) 바꾼다(`N` = 최근 N주, `all` = 전부, 비우면 8주). 코퍼스가 없거나 깨졌거나 값을 못 읽으면 검색 없이 돌고 요약에 `코퍼스 검색 꺼짐 — 이유`가 남는다. 코퍼스의 HN · Reddit 글은 1차 근거가 못 된다(열 때 유형을 붙이고 판정 뒤 코드가 한 번 더 막는다). 큰 페이지는 한 번에 약 1만 6천 자 아래로 나눠 주고(`offset`·`find`로 이어 읽는다) 이어 읽기는 열기·검색 4회와 따로 3회까지다
@@ -187,7 +188,7 @@ detect·revisit는 eval 스냅숏(`<data>/snapshots` — Jev v0.9.0 릴리스로
 
 ## 행동 로그 (실사용 지표 — 비교 프로토콜 §7)
 
-`<data>/events.jsonl`, 한 줄에 하나:
+`<data>/events.jsonl`(실사용 모드는 앱 DB `radar.events` — 한 줄이 한 행, `doc`에 같은 모양, HYO-310), 한 줄에 하나:
 
 ```json
 {"at": "2026-10-06T16:36:51+09:00", "event": "approve", "item": "2026-10-06-capture-e4598395", "source": "backend", "mode": "stub", "detail": {"outcome": "written", "adr": "0006"}}
