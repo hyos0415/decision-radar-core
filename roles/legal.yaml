@@ -11,11 +11,11 @@ schema: legal.schema.json        # 출력 JSON 모양 — claude -p --json-schem
 output: memo.json                # 실행 루트에 쓰는 출력 파일 이름 — 검사가 읽는다
 
 data:
-  grades: [D0, D1]               # D0 공개 원문(법령 · 지침) · D1 사실 프로필. 대상 레포 코드 · 메모리 · transcript(D2)는 안 본다
-  inputs:                        # 실행 루트에 넣을 수 있는 파일 (실행 루트 기준 glob). 이 밖의 파일이 있으면 실행하지 않는다
-    - fact-profile.md
-    - scope.md
-    - sources/*.txt
+  grades: [D0, D1]               # 이 역할이 볼 수 있는 등급. D0 공개 원문(법령 · 지침) · D1 사실 프로필. 대상 레포 코드 · 메모리 · transcript(D2)는 안 본다
+  inputs:                        # 실행 루트에 넣을 수 있는 자리 (실행 루트 기준 glob) · 그 자리의 등급. 자리 밖 파일 · 등급이 다른 파일 · grades 밖 등급이면 실행하지 않는다
+    - {path: fact-profile.md, grade: D1}    # ADR repo regulation/<대상>/fact-profile.md
+    - {path: scope.md, grade: D1}           # 스크립트가 만든 검토 범위
+    - {path: "sources/*.txt", grade: D0}    # 국가법령정보 조문 원문
 
 tools: [Read, Grep, Glob]        # 읽기 도구만. 이 실행기는 쓰기 · 실행 · 웹 · MCP 도구를 받지 않는다
 

@@ -76,7 +76,8 @@
   `--restricted`(파일 도구를 실행 루트 안으로 가둔다) · MCP 없음 · 사용자 설정 안 읽음 · API 키 제거 · 턴 · 시간 · 주 상한 · 검사(`check_memo`).
   정책 파일 검증이 모르는 칸 · 쓰기/실행 도구 · A3 행동 · max_action을 넘는 행동을 거부한다
 - **정기 실행**: 화 16:00 주간 사슬의 `legal` 단계(`collector/regulation/memo.py`) — 규제 신호마다 1세션, 주 3건. 통과한 메모만 Linear 이슈(A2)
-- **보관**: `radar-snapshots/legal/<주>/<대상>/<NN>-<법>/` — 실행 루트 사본(scope.md · fact-profile.md · sources/ · memo.json)과 index.json(상태 · 검사 오류 · 턴 · Linear)
+- **보관**: `radar-snapshots/legal/<주>/<대상>/<NN>-<법>/` — memo.json · scope.md · inputs.json(입력 목록: 경로 · 등급 · sha256 · 출처)과 index.json(상태 · 검사 오류 · 턴 · Linear). **입력 사본은 남기지 않는다**(사용자 2026-12-09) — 사실 프로필(D1)은 ADR repo 커밋(`adr@<커밋>:regulation/<대상>/fact-profile.md`)으로, 원문은 `regulation/<주>/<대상>/laws.json`으로 가리키고 sha256으로 맞춘다(원문 파일은 같은 laws.json에서 `sources_for`로 똑같이 다시 만들어진다 — 테스트가 확인). D1 사본이 다른 레포 이력에 퍼지지 않게
+- **입력 등급 집행**: 정책의 입력 자리마다 등급(`{path, grade}`), 메모 단계가 파일마다 출처의 등급(사실 프로필 D1 · 검토 범위 D1 · 원문 D0)을 말하고, 실행기가 자리 등급과 다르거나 역할 `grades` 밖이면 실행하지 않는다. 한계: 등급을 부르는 쪽이 말한다 — 한 곳에서 정하는 것은 데이터 등록부(HYO-180) 자리
 - 시스템 프롬프트 `roles/legal.prompt.md`는 12/08 시험의 것에서 검토 범위를 `scope.md`로 빼고 「닿는 사실이 없으면 억지로 쟁점을 만들지 않는다」를 더했다. 출력 모양은 `roles/legal.schema.json`(`--json-schema`)
 - 회귀: `collector/tests/test_legal_memo.py` — 경계(정책 밖 파일 · 쓰기 도구 · `--restricted`) · 검사(지어낸 인용 · 결론 어휘가 Linear로 안 감) · 턴 초과 · 상한 · 다시 돌리기
 - **첫 실제 실행** (2026-12-09, 사용자 승인 · `--include-baseline --max 1`): W50 개인정보 보호법 2027-03-09 판(제2조 · 제28조의12~14 · 제37조의2) — 51초 · 12턴 · 권한 거부 0(`--restricted`에서 Read가 돈다) · 정가 환산 $0.15(구독) · 검사 통과 · 쟁점 3(앱 eval audit 자료와 신설 제28조의12 목적 외 이용 특례 「중간」 · 웹 데모 점검 기록 「낮음」 · 제37조의2 표기 변경 「낮음」) → Linear HYO-307(메모) · HYO-308(상한에 걸린 의료기기법 요약). 원자료 `<workspace>/project-jhs/regulation/2026-12-09-legal-live/`

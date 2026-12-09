@@ -152,9 +152,12 @@ def test_validate_rejects_what_it_should():
         "max_action A3": lambda p: p.update(max_action="A3"),
         "모르는 검사": lambda p: p.update(checks=["looks_fine"]),
         "검사 없음": lambda p: p.update(checks=[]),
-        "실행 루트 밖 glob": lambda p: p["data"].update(inputs=["../secrets/*"]),
-        "절대 경로 glob": lambda p: p["data"].update(inputs=["/etc/*"]),
-        "재귀 glob": lambda p: p["data"].update(inputs=["**/*.md"]),
+        "실행 루트 밖 glob": lambda p: p["data"].update(inputs=[{"path": "../secrets/*", "grade": "D0"}]),
+        "절대 경로 glob": lambda p: p["data"].update(inputs=[{"path": "/etc/*", "grade": "D0"}]),
+        "재귀 glob": lambda p: p["data"].update(inputs=[{"path": "**/*.md", "grade": "D0"}]),
+        "등급 없는 자리": lambda p: p["data"].update(inputs=["fact-profile.md"]),
+        "자리 등급이 역할 밖": lambda p: p["data"]["inputs"][0].update(grade="D2"),
+        "자리 등급 모름": lambda p: p["data"]["inputs"][0].update(grade="D7"),
         "모르는 등급": lambda p: p["data"].update(grades=["D9"]),
         "모르는 엔진": lambda p: p["engine"].update(kind="api"),
         "음수 상한": lambda p: p["limits"].update(sessions_per_week=-1),
@@ -166,19 +169,40 @@ def test_validate_rejects_what_it_should():
         assert rp.validate(p), f"거부해야 한다: {name}"
 
 
+def f(grade, text="x"):
+    return {"text": text, "grade": grade, "origin": "test"}
+
+
 def test_stage_refuses_files_outside_policy():
+    """자리 밖 경로 · 자리 등급과 다른 등급 · 역할이 볼 수 없는 등급 · 등급 없는 파일은 실행 루트에 못 들어간다."""
     p = rp.load(memo.DEFAULT_POLICY)
-    ok = {"fact-profile.md": "x", "scope.md": "x", "sources/a.txt": "x"}
-    for extra in ({"notes.txt": "x"}, {"sources/a/b.txt": "x"}, {"sources/a.md": "x"}, {"../escape.txt": "x"}, {"/abs.txt": "x"}):
+    ok = {"fact-profile.md": f("D1"), "scope.md": f("D1"), "sources/a.txt": f("D0")}
+    bad = {
+        "자리 밖": {"notes.txt": f("D0")}, "하위 폴더": {"sources/a/b.txt": f("D0")}, "확장자": {"sources/a.md": f("D0")},
+        "위로": {"../escape.txt": f("D0")}, "절대": {"/abs.txt": f("D0")},
+        "D2를 원문 자리에": {"sources/code.txt": f("D2")},        # 대상 레포 코드를 원문 이름으로 넣어도 등급에서 걸린다
+        "D1을 D0 자리에": {"sources/profile.txt": f("D1")},
+        "D0을 D1 자리에": {"fact-profile.md": f("D0")},
+        "등급 없음": {"sources/b.txt": {"text": "x"}},
+        "글만": {"sources/c.txt": "x"},
+    }
+    for name, extra in bad.items():
         with tempfile.TemporaryDirectory() as d:
             try:
                 rp.stage(p, d, {**ok, **extra})
             except rp.PolicyError:
                 continue
-            raise AssertionError(f"정책 밖 파일을 받았다: {extra}")
+            raise AssertionError(f"받으면 안 되는데 받았다: {name}")
     with tempfile.TemporaryDirectory() as d:
-        rp.stage(p, d, ok)
-        assert rp.outside(p, d) == []
+        man = rp.stage(p, d, ok)
+        assert rp.outside(p, d) == [] and [(m["path"], m["grade"]) for m in man] == [
+            ("fact-profile.md", "D1"), ("scope.md", "D1"), ("sources/a.txt", "D0")], man
+        assert all(len(m["sha256"]) == 64 and m["origin"] == "test" for m in man)
+        # 두 번째 층: stage를 거치지 않고 생긴 파일(다른 코드의 실수 등)도 실행 루트 전체 검사가 찾는다
+        (Path(d) / "stray.txt").write_text("x", encoding="utf-8")
+        (Path(d) / "sources" / "deep").mkdir()
+        (Path(d) / "sources" / "deep" / "x.txt").write_text("x", encoding="utf-8")
+        assert rp.outside(p, d) == ["sources/deep/x.txt", "stray.txt"], rp.outside(p, d)
 
 
 def test_command_is_the_boundary():
@@ -252,7 +276,19 @@ def test_end_to_end_cap_linear_and_rerun():
     assert "결론이 아니라 쟁점과 질문이다" in body and "가르는 질문" in body and f"radar-snapshots/legal/{W51}/mm/01-개인정보보호법/" in body
     assert "옛 글" not in w.created[-1][1] and "의료법 제12조" in w.created[-1][1]   # 요약은 기준선을 뺀다
     kept = w.snaps / "legal" / W51 / "mm" / "01-개인정보보호법"
-    assert (kept / "memo.json").exists() and (kept / "scope.md").exists() and (kept / "sources").is_dir()
+    # 남기는 것은 출력 · 검토 범위 · 입력 목록뿐 — 사실 프로필(D1) · 원문 사본은 남기지 않는다
+    assert sorted(x.name for x in kept.iterdir()) == ["inputs.json", "memo.json", "scope.md"], sorted(x.name for x in kept.iterdir())
+    man = json.loads((kept / "inputs.json").read_text(encoding="utf-8"))
+    rows = {m["path"]: m for m in man["inputs"]}
+    assert rows["fact-profile.md"]["grade"] == "D1" and rows["fact-profile.md"]["origin"].endswith("fact-profile.md")
+    assert rows["scope.md"]["grade"] == "D1" and man["policy"]["role"] == "legal"
+    assert rows["sources/개인정보보호법-제2조-현행.txt"] == {**rows["sources/개인정보보호법-제2조-현행.txt"], "grade": "D0",
+                                                       "origin": f"radar-snapshots:regulation/{W51}/mm/laws.json"}
+    assert rows["sources/개인정보보호법-제2조-이전20260911.txt"]["origin"] == f"radar-snapshots:regulation/{W50}/mm/laws.json"
+    # 원문은 같은 laws.json에서 똑같이 다시 만들어진다 — sha256이 맞는지
+    import hashlib
+    again = memo.candidates(w.snaps / "regulation", W51, w.watch)[0][0]["sources"]
+    assert all(hashlib.sha256(again[r].encode("utf-8")).hexdigest() == m["sha256"] for r, m in rows.items() if r.startswith("sources/"))
     assert ix["memos"][0]["linear"] == "HYO-901" and ix["summary_issue"] == "HYO-904" and ix["policy"]["role"] == "legal"
     # 다시 돌리면 아무것도 다시 하지 않는다
     rc = w.go()

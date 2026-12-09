@@ -89,7 +89,7 @@ keywords: [민감정보, 국외 이전, 처리방침, 생성형, 디지털의료
 - 구현 (2026-12-09, HYO-305): `collector/regulation/memo.py` + 역할 정책 `roles/legal.yaml`(실행기 `roles/policy.py`). 정한 것:
   - **메모를 쓰는 신호는 법령뿐** — 조문 원문이 `laws.json`에 있다. current_changed(같은 법은 메모 하나, 지난 주 얼린 이전 판을 같이) · upcoming_new(현행 판 + 시행 예정 판) · upcoming_due(곧 시행 — 앞선 주에 같은 판을 메모했으면 목록만)
   - **메모 없이 목록만**: 기준선(첫 실행 · 이번에 감시를 시작한 조문 — 손으로 `--include-baseline`) · missing_article(감시 목록 확인) · 게시판 신호(첨부 원문을 아직 받지 않는다 — §8) · 사실 프로필 없음 · 한 주 상한을 넘은 것
-  - 보관: `radar-snapshots/legal/<주>/index.json` + `<대상>/<NN>-<법>/`(실행 루트 사본 — scope.md · fact-profile.md · sources/ · memo.json). 게시 단계가 같이 커밋한다
+  - 보관: `radar-snapshots/legal/<주>/index.json` + `<대상>/<NN>-<법>/`(memo.json · scope.md · inputs.json — 입력은 사본 대신 등급 · sha256 · 출처, `role-legal.md` §5-1). 게시 단계가 같이 커밋한다
   - Linear: 통과한 메모마다 이슈 하나 · 메모 없이 볼 것(기준선 제외)이 있으면 그 주 요약 이슈 하나. 키는 `.env`의 `LINEAR_API_KEY`(출처 건강 알림과 같은 클라이언트) — 예약 실행에서 Orca가 꺼져 있어도 된다
   - 다시 돌리면 index.json에 있는 것은 다시 돌리지도 다시 올리지도 않는다. 실행 실패(로그인 · 한도 · 시간)만 다시 시도한다
 

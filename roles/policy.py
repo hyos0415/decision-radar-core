@@ -3,7 +3,8 @@
 정책 파일(`roles/<역할>.yaml`)이 경계를 정하고 이 모듈이 그대로 집행한다 — 시스템 프롬프트는 경계가 아니다(규율 1).
 
 - `load` · `validate`: 모르는 칸 · 읽기 아닌 도구 · A3 행동 · max_action을 넘는 행동 · 모르는 엔진/검사 · 실행 루트 밖을 가리키는 glob은 거부
-- `stage`: 실행 루트에 파일을 넣고, `data.inputs` glob 밖의 파일이 하나라도 있으면 실행하지 않는다
+- `stage`: 실행 루트에 파일을 넣는다. 파일마다 부르는 쪽이 출처의 등급을 말하고, `data.inputs` 자리 밖 · 자리 등급과 다름 · 역할 `grades` 밖이면 실행하지 않는다
+- `run(keep=)`: 출력과 입력 목록(`inputs.json` — 경로 · 등급 · sha256 · 출처)만 남긴다. 입력 사본은 남기지 않는다
 - `claude_cmd`: `claude -p --restricted`(파일 도구를 실행 루트 안으로 가둔다) · `--tools`/`--allowedTools` = 정책 도구만 ·
   `--strict-mcp-config`(MCP 없음) · `--setting-sources ""`(사용자 설정 · hook 안 읽음) · `--no-session-persistence` · `--json-schema`
 - `run`: 빈 임시 실행 루트 → `claude -p`(API 키는 env에서 지운다 — 구독으로만) → 결과 모양 · 턴 상한 → 출력 파일 → 정책의 검사 → (keep) 실행 루트 사본
@@ -77,10 +78,18 @@ def validate(p):
         errs.append(f"data.grades: {GRADES} 중에서 하나 이상")
     inputs = data.get("inputs") or []
     if not isinstance(inputs, list) or not inputs:
-        errs.append("data.inputs: glob 하나 이상")
-    for g in inputs if isinstance(inputs, list) else []:
-        if not isinstance(g, str) or g.startswith("/") or ".." in PurePosixPath(g).parts or "**" in g:
+        errs.append("data.inputs: 자리 하나 이상")
+    for s in inputs if isinstance(inputs, list) else []:
+        if not isinstance(s, dict) or set(s) != {"path", "grade"}:
+            errs.append(f"data.inputs: {{path, grade}} 모양이어야 한다 ({s!r})")
+            continue
+        g = s["path"]
+        if not isinstance(g, str) or not g or g.startswith("/") or ".." in PurePosixPath(g).parts or "**" in g:
             errs.append(f"data.inputs: 실행 루트 안의 상대 glob이어야 한다 ({g!r})")
+        if s["grade"] not in GRADES:
+            errs.append(f"data.inputs {g!r}: 등급은 {GRADES} 중 하나")
+        elif isinstance(grades, list) and s["grade"] not in grades:
+            errs.append(f"data.inputs {g!r}: 등급 {s['grade']}는 이 역할이 볼 수 없다 (data.grades {grades})")
     tools = p.get("tools")
     if not isinstance(tools, list) or not tools:
         errs.append("tools: 하나 이상")
@@ -145,26 +154,48 @@ def _matches(rel, pattern):
     return len(a) == len(b) and all(fnmatch.fnmatchcase(x, y) for x, y in zip(a, b))
 
 
+def slot(policy, rel):
+    """상대 경로가 들어가는 정책 자리 {path, grade} — 없으면 None."""
+    return next((s for s in policy["data"]["inputs"] if _matches(rel, s["path"])), None)
+
+
 def outside(policy, root):
-    """실행 루트에서 정책 `data.inputs` 밖의 파일 (상대 경로 목록)."""
+    """실행 루트에서 정책 `data.inputs` 자리 밖의 파일 (상대 경로 목록)."""
     root = Path(root)
     rels = sorted(f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file() or f.is_symlink())
-    return [r for r in rels if not any(_matches(r, g) for g in policy["data"]["inputs"])]
+    return [r for r in rels if slot(policy, r) is None]
 
 
 def stage(policy, root, files):
-    """files = {실행 루트 기준 상대 경로: 글} → 실행 루트에 쓴다. 정책 밖 파일이 하나라도 있으면 PolicyError."""
+    """files = {실행 루트 기준 상대 경로: {"text", "grade", "origin"}} → 실행 루트에 쓰고 입력 목록을 돌려준다.
+
+    부르는 쪽이 파일마다 **출처의 등급**을 말한다. 자리 밖 경로 · 자리의 등급과 다른 등급 · 역할의 grades 밖 등급이면 PolicyError —
+    D2 파일을 sources/ 이름으로 넣어도 등급에서 걸린다. 등급을 부르는 쪽이 정하는 한계는 데이터 등록부(HYO-180)가 맡을 자리다."""
     root = Path(root)
-    for rel, text in files.items():
+    manifest = []
+    for rel, f in files.items():
         rp = PurePosixPath(rel)
         if rp.is_absolute() or ".." in rp.parts:
             raise PolicyError(f"실행 루트 밖 경로: {rel!r}")
-        f = root / rp
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text, encoding="utf-8")
+        if not isinstance(f, dict) or not isinstance(f.get("text"), str) or not f.get("grade"):
+            raise PolicyError(f"{rel}: 글 · 등급이 없다 — 파일마다 출처의 등급을 말해야 한다")
+        s = slot(policy, rel)
+        if s is None:
+            raise PolicyError(f"정책({policy['role']}) data.inputs 자리 밖의 파일: {rel}")
+        if f["grade"] not in policy["data"]["grades"]:
+            raise PolicyError(f"{rel}: 등급 {f['grade']}는 역할 {policy['role']}이(가) 볼 수 없다 (grades {policy['data']['grades']})")
+        if f["grade"] != s["grade"]:
+            raise PolicyError(f"{rel}: 등급 {f['grade']}가 자리 {s['path']}의 등급 {s['grade']}와 다르다")
+        p = root / rp
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(f["text"], encoding="utf-8")
+        data = f["text"].encode("utf-8")
+        manifest.append({"path": rel, "grade": f["grade"], "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
+                         "origin": f.get("origin")})
     bad = outside(policy, root)
     if bad:
-        raise PolicyError(f"정책({policy['role']}) data.inputs 밖의 파일: {bad[:5]}")
+        raise PolicyError(f"정책({policy['role']}) data.inputs 자리 밖의 파일: {bad[:5]}")
+    return sorted(manifest, key=lambda m: m["path"])
 
 
 def resolve_bin(bin=None):
@@ -202,19 +233,20 @@ def _kill(proc):
         pass
 
 
-def run(policy, files, prompt, keep=None, bin=None):
+def run(policy, files, prompt, keep=None, keep_copy=(), bin=None):
     """한 번 실행 → {"status": passed | check_failed | run_failed, "output", "errors", "meta", "kept"}.
 
     run_failed = 모델 실행이 안 됨(로그인 · 한도 · 시간 · 모양 · 턴 상한) · check_failed = 출력이 검사에 걸림(정상 동작 — 버린 것).
-    keep을 주면 실행 루트(입력 + 출력 파일)를 그 폴더에 남긴다."""
+    keep을 주면 그 폴더에 출력 파일 · keep_copy의 입력 · `inputs.json`(입력 목록: 경로 · 등급 · sha256 · 출처)을 남긴다.
+    입력 사본(사실 프로필 · 원문)은 남기지 않는다 — 원본이 git에 있으니 해시로 가리킨다(D1 사본이 다른 레포 이력에 퍼지지 않게)."""
     lim = policy["limits"]
     meta = {"role": policy["role"], "model": policy["engine"]["model"], "effort": policy["engine"]["effort"]}
     out = {"status": "run_failed", "output": None, "errors": [], "meta": meta, "kept": None}
     with tempfile.TemporaryDirectory(prefix=f"radar-role-{policy['role']}-") as td:
         root = Path(td) / "run"
         root.mkdir()
-        stage(policy, root, files)
-        meta["inputs"] = sorted(f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file())
+        manifest = stage(policy, root, files)
+        meta["inputs"] = [m["path"] for m in manifest]
         t0 = time.perf_counter()
         proc = subprocess.Popen(claude_cmd(policy, bin), cwd=root, env=child_env(), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -255,6 +287,11 @@ def run(policy, files, prompt, keep=None, bin=None):
             keep = Path(keep)
             if keep.exists():
                 shutil.rmtree(keep)
-            shutil.copytree(root, keep)
+            keep.mkdir(parents=True)
+            for name in (policy["output"], *keep_copy):
+                if (root / name).is_file():
+                    shutil.copy2(root / name, keep / name)
+            (keep / "inputs.json").write_text(json.dumps({"policy": {"role": policy["role"], "sha256": policy["_sha256"]}, "inputs": manifest},
+                                                         ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             out["kept"] = str(keep)
     return out

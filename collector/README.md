@@ -74,7 +74,7 @@ python collector/tests/test_health.py
 - **신호**: `current_changed`(시행 중 조문이 바뀜) · `upcoming_new`(감시 조문을 바꾸는 시행 예정 판이 새로 보임 — **바로 앞 판과 비교**해 한 개정은 한 번만) · `upcoming_due`(그 판의 시행일이 7일 안) · `missing_article`(목록의 조문이 없다). 받기 실패는 `errors`, 종료 코드 1
 - **게시판** (`boards.py`, HYO-292): `watch.yaml`의 `boards`(`privacy.go.kr/guide` · `mfds.go.kr/m_1059` · `mfds.go.kr/m_1060`)를 목록에서 읽고, 제목이 `keywords`에 걸린 글만 상세 · 첨부를 받는다(걸리지 않은 글은 상세를 안 받는다 — 사이트 부담). 같은 글은 글 번호, 첨부는 이름으로 알아본다. 신호 `board_new` · `board_changed`(제목 — privacy.go.kr은 첨부만 바꾸고 「_파일수정게시」를 붙인다 · 첨부 이름 · 받은 첨부의 sha256). 식약처는 한 쪽이 닷새치뿐인 주가 있어 지난 수집 이후가 덮일 때까지 쪽을 넘긴다(최대 3). pipc.go.kr은 기본 요청을 막아 쓰지 않는다
 - 주간 사슬: `regulation` 단계(HYO-294 — `collector.regulation.run`, 감시 대상마다 laws · boards를 얼려 `regulation/<주>/`) → `legal` 단계(HYO-305 — `collector.regulation.memo`)
-- **법무 메모** (`memo.py`, HYO-305): 법령 신호마다 법무 역할(`roles/legal.yaml`, 구독 `claude -p --restricted`, 읽기 도구만)이 사실 프로필 + 조문 원문(현행 · 시행 예정 · 이전 판)만 보고 쟁점 · 가르는 질문을 쓴다 → `scripts/legal/check_memo.py` 통과분만 Linear 이슈(주 3건). 기준선 · 게시판 · 감시 목록 확인 신호는 목록만. 결과 `radar-snapshots/legal/<주>/` (`docs/design/role-legal.md` §5-1)
+- **법무 메모** (`memo.py`, HYO-305): 법령 신호마다 법무 역할(`roles/legal.yaml`, 구독 `claude -p --restricted`, 읽기 도구만)이 사실 프로필 + 조문 원문(현행 · 시행 예정 · 이전 판)만 보고 쟁점 · 가르는 질문을 쓴다 → `scripts/legal/check_memo.py` 통과분만 Linear 이슈(주 3건). 기준선 · 게시판 · 감시 목록 확인 신호는 목록만. 결과 `radar-snapshots/legal/<주>/` — 메모 · 검토 범위 · 입력 목록(등급 · sha256 · 출처)만, 입력 사본은 안 남긴다 (`docs/design/role-legal.md` §5-1)
 
 ```bash
 python -m collector.regulation.laws --watch watch.yaml --out laws.json [--prev 지난주.json]

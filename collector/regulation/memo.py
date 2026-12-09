@@ -9,8 +9,9 @@
   · upcoming_due(곧 시행 — 같은 판을 앞서 메모했으면 목록만)
 - 메모 없이 목록만: 기준선(첫 실행 · 이번에 감시를 시작한 조문 — `--include-baseline`이면 메모) · missing_article(감시 목록 확인)
   · 게시판 신호(첨부 원문을 아직 받지 않는다) · 사실 프로필 없음 · 원문 없음 · 앞선 주에 이미 메모함 · 한 주 상한(정책 sessions_per_week, `--max`로 더 낮춘다)을 넘음
-- 출력: `<out>`(기본 `<snapshots>/legal/<주>/`)의 index.json + `<대상>/<NN>-<법>/`(실행 루트 사본: scope.md · fact-profile.md · sources/ · memo.json)
-  — 주간 사슬 게시 단계가 legal/<주>/를 커밋한다
+- 출력: `<out>`(기본 `<snapshots>/legal/<주>/`)의 index.json + `<대상>/<NN>-<법>/`(memo.json · scope.md · inputs.json)
+  — 주간 사슬 게시 단계가 legal/<주>/를 커밋한다. 사실 프로필(D1) · 원문 사본은 남기지 않는다: inputs.json의 등급 · sha256 · 출처
+  (ADR repo 커밋 · regulation/<주>/laws.json)로 가리킨다 — 원문 파일은 같은 laws.json에서 sources_for로 똑같이 다시 만들어진다
 - Linear(정책 A2, 사람 승인 없음): 검사를 통과한 메모마다 이슈 하나 · 메모 없이 볼 것(기준선 제외)이 있으면 그 주 요약 이슈 하나.
   LINEAR_API_KEY가 없으면 건너뛴다. 다시 돌리면 index.json에 있는 것은 다시 돌리지도 다시 올리지도 않는다
   (실행 실패 — 로그인 · 한도 · 시간 — 만 다시 시도한다)
@@ -110,6 +111,21 @@ def scope_text(cand):
             f"이 변화가 사실 프로필의 어느 사실에 닿는지 쟁점을 찾는다. 받아 온 원문은 이 조문들뿐이다 — 다른 조문 · 다른 법은 not_covered에 적는다.\n")
 
 
+def git_origin(path):
+    """파일 → 「<레포 이름>@<커밋 12자>:<레포 안 경로>」 (커밋 안 된 변경이 있으면 「 · 커밋 안 된 변경」). git이 아니면 경로 그대로.
+    입력 사본을 남기지 않으니 나중에 같은 입력을 다시 만들 때 이 줄과 sha256으로 찾는다."""
+    import subprocess
+    p = Path(path).resolve()
+    run = lambda *a: subprocess.run(["git", "-C", str(p.parent), *a], capture_output=True, text=True)  # noqa: E731
+    top = run("rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        return str(p)
+    rel = p.relative_to(Path(top.stdout.strip()).resolve()).as_posix()
+    head = run("rev-parse", "--short=12", "HEAD").stdout.strip() or "?"
+    dirty = bool(run("status", "--porcelain", "--", p.name).stdout.strip())
+    return f"{Path(top.stdout.strip()).name}@{head}:{rel}" + (" · 커밋 안 된 변경" if dirty else "")
+
+
 def done_before(out_root, week):
     """앞선 주 legal/<주>/index.json에서 검사를 통과한 메모의 key → 주."""
     seen = {}
@@ -180,7 +196,10 @@ def candidates(reg_root, week, watch_root, include_baseline=False, before=None):
             else:
                 lst(t, s.get("kind"), line + " — 첨부 원문을 아직 받지 않아 메모 없음", "board", url=s.get("url"))
         profile = Path(watch_root) / t / "fact-profile.md"
-        prev = _load(prev_file(reg_root, week, t, "laws")) if any(c["kind"] == "current_changed" for c in mine) else None
+        prev_path = prev_file(reg_root, week, t, "laws") if any(c["kind"] == "current_changed" for c in mine) else None
+        prev = _load(prev_path)
+        cur_origin = f"radar-snapshots:regulation/{week}/{t}/laws.json"
+        prev_origin = f"radar-snapshots:regulation/{Path(prev_path).relative_to(reg_root).as_posix()}" if prev_path else None
         for c in mine:
             line = f"{KIND_KO[c['kind']]} · {c['law']} {c['effective']} — {arts_label(c['articles'])}"
             if c["key"] in before:
@@ -189,6 +208,7 @@ def candidates(reg_root, week, watch_root, include_baseline=False, before=None):
                 lst(t, c["kind"], line + f" — 사실 프로필 없음 ({profile})", "no_profile")
             else:
                 c["sources"] = sources_for(c, cur, prev)
+                c["origins"] = {r: prev_origin if "-이전" in r else cur_origin for r in c["sources"]}
                 c["notes"] = article_notes(c, cur)
                 if not c["sources"]:
                     lst(t, c["kind"], line + " — laws.json에 조문 원문이 없다", "no_source")
@@ -286,9 +306,12 @@ def main(argv=None, linear=None, bin=None):
     for c in todo:
         per_target[c["target"]] = n = per_target.get(c["target"], 0) + 1
         rel = f"{c['target']}/{n:02d}-{slug(c['law'])}"
-        files = {"fact-profile.md": Path(c["profile"]).read_text(encoding="utf-8"), "scope.md": scope_text(c), **c["sources"]}
+        # 파일마다 출처의 등급 — 실행기가 역할의 grades · 자리 등급과 대 본다 (사실 프로필 D1 · 검토 범위 D1 · 법령 원문 D0)
+        files = {"fact-profile.md": {"text": Path(c["profile"]).read_text(encoding="utf-8"), "grade": "D1", "origin": git_origin(c["profile"])},
+                 "scope.md": {"text": scope_text(c), "grade": "D1", "origin": "collector/regulation/memo.py scope_text"},
+                 **{r: {"text": t, "grade": "D0", "origin": c["origins"][r]} for r, t in c["sources"].items()}}
         try:
-            res = rp.run(pol, files, scope_text(c) + "\n" + PROMPT_TAIL, keep=out / rel, bin=bin)
+            res = rp.run(pol, files, scope_text(c) + "\n" + PROMPT_TAIL, keep=out / rel, keep_copy=("scope.md",), bin=bin)
         except rp.PolicyError as e:   # 정책 밖 입력 — 실행하지 않았다
             res = {"status": "run_failed", "errors": [f"정책: {e}"], "meta": {}, "output": None}
         entry = {k: c.get(k) for k in ("key", "target", "law", "kind", "articles", "effective", "baseline")}
