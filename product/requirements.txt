@@ -19,3 +19,7 @@ anthropic==2.18.0
 # 데스크톱 앱 백엔드 (E6, desktop/backend — localhost API). 2026-10-06 설치, 메인 .venv (pip check 통과)
 fastapi==0.162.6
 uvicorn==0.54.0
+
+# 앱 DB (HYO-309, db/ — docs/design/db.md). 2026-12-09 설치. binary는 libpq를 같이 묶어 와 brew libpq가 필요 없다.
+# 서버는 pip가 아니라 Homebrew postgresql@19(19.0) — 앱이 켜고 끈다. psycopg는 DB를 켰을 때만 import한다(기본 꺼짐)
+psycopg[binary]==3.3.10

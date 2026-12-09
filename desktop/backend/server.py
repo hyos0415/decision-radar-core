@@ -7,6 +7,7 @@
   데이터 폴더 기본은 `desktop/.dev-data-demo` — 개발 데이터(스텁 픽스처)를 만들지 않고 ADR repo 사본을 만든다. 실제 모델(과금)이다.
 실사용 모드(HYO-99): `RADAR_APP_MODE=real` [`RADAR_REAL_ADR=../adr` · `RADAR_SNAPSHOT_REPO=../radar-snapshots` · `RADAR_APP_ENGINE=claude-cli|codex-cli|api` — 없고 `RADAR_AGENT=codex`면 codex-cli, HYO-275].
   실제 ADR repo에 쓰고 승인은 main에 push한다. 데이터 폴더 기본은 `~/.decision-radar`. 정기 실행이 기본 켜짐 (service.py 머리말).
+앱 DB(HYO-309, 모든 모드 · 기본 꺼짐): `RADAR_DB=local`(데이터 폴더 `pg/`의 Postgres를 켜고 끝날 때 끈다) | `RADAR_DB_URL=…`(붙기만) — appdb.py.
 
 API 모양: desktop/README.md 「백엔드 API」. 엔드포인트는 전부 동기 함수다 — 코어(capture)가 안에서 asyncio.run을 쓰고,
 FastAPI가 동기 함수를 스레드 풀에서 돌리므로 이벤트 루프가 겹치지 않는다. 쓰기는 RadarService의 lock 하나로 줄 세운다.
@@ -14,6 +15,7 @@ FastAPI가 동기 함수를 스레드 풀에서 돌리므로 이벤트 루프가
 
 import argparse
 import os
+import signal
 import sys
 from typing import Optional
 
@@ -28,6 +30,8 @@ import devdata  # noqa: E402
 import scheduling  # noqa: E402
 from jobs import Jobs  # noqa: E402
 from service import REPO, RadarService, ServiceError  # noqa: E402
+import appdb  # noqa: E402  — service가 레포 루트를 sys.path에 올린 뒤 (db/)
+from db.local import DbError  # noqa: E402
 import schemas as S  # noqa: E402  — service가 코어 경로를 올린 뒤에
 
 DEFAULT_DATA = os.path.join(os.path.dirname(HERE), ".dev-data")
@@ -299,7 +303,24 @@ def serve(svc, a):
               ", 지난 칸은 따라잡는다)", flush=True)
     svc.usage.start()  # 구독 사용량 (HYO-271) — 시작 때 한 번, 30분마다, 작업이 끝난 뒤. 백그라운드
     import uvicorn
-    uvicorn.run(create_app(svc, scheduler_on), host=a.host, port=a.port, log_level="warning")
+    # 앱 DB (HYO-309) — 기본 꺼짐. Postgres 수명 = 백엔드 수명: Electron이 SIGTERM으로 끄면 아래 finally에서 끈다
+    try:
+        db = appdb.start(svc.data_dir)
+    except DbError as e:
+        sys.exit(str(e))
+    if db:
+        print(db.line(), flush=True)
+        # uvicorn은 끝난 뒤 잡아 둔 신호를 원래 처리기로 다시 보낸다(capture_signals → raise_signal). 기본 처리기면 프로세스가
+        # 그 자리에서 죽어 finally가 안 돈다 — 원래 처리기를 SystemExit로 둬서 finally까지 풀리게 한다. 스레드는 전부 daemon이다
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        uvicorn.run(create_app(svc, scheduler_on), host=a.host, port=a.port, log_level="warning")
+    finally:
+        try:
+            if appdb.stop(db):
+                print("DB를 껐다", flush=True)
+        except DbError as e:
+            print(f"DB 끄기 실패 — 다음 시작 때 그대로 쓴다: {e}", flush=True)
 
 
 if __name__ == "__main__":

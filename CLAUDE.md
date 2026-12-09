@@ -19,6 +19,8 @@
 | mcp (MCP 파이썬 SDK 2.x) | product (`radar/mcp_tools.py` — 구독 CLI 엔진의 읽기 도구 서버, HYO-99) |
 | anthropic | product (`radar/models.py` — API 엔진, 에이전트 루프는 `radar/loop.py`, ADR 0030) · pipeline (`pipeline/importance/claude_backend.py` — 등급 재분류 API 경로(재생 · `--model claude-sonnet-5-5`), HYO-122) |
 | fastapi · uvicorn | desktop (`desktop/backend` — 앱 백엔드, localhost) |
+| psycopg 3 (`psycopg[binary]`) | db (`db/` — 앱 DB 접속 · 마이그레이션, 기본 꺼짐 `RADAR_DB=local`, HYO-309) |
+| PostgreSQL 19 (Homebrew `postgresql@19`, 앱이 `pg_ctl`로 켜고 끈다 — 상시 서비스 아님) | db (`db/local.py` — 앱 데이터 폴더 `pg/`, HYO-309) |
 | ranx · tokenizers (+ ranx가 끄는 numpy·scipy·pandas·numba) | arena (`arena/` — 하네스 지표 · 청크 상한 계량) |
 | torch · transformers · sentence-transformers · FlagEmbedding (+ huggingface_hub · safetensors · sentencepiece) | arena (`arena/embed.py` · `arena/strategies/` — 로컬 임베딩 · 희소 인코더 · 재순위, 아래 HF 모델을 돌린다. M1은 mps/cpu) |
 | networkx | arena (`arena/graph.py` — S7 그래프 graph@v1 · PPR, HYO-149) |
