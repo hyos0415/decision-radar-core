@@ -1,0 +1,47 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["subject", "issues", "not_covered"],
+  "properties": {
+    "subject": {"type": "string"},
+    "issues": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "clauses", "facts", "deciding_questions", "low_cost_actions", "expert_needed_when", "official_channel", "confidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "clauses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "locator", "quote"],
+              "properties": {"source": {"type": "string"}, "locator": {"type": "string"}, "quote": {"type": "string"}}
+            }
+          },
+          "facts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fact", "from"],
+              "properties": {"fact": {"type": "string"}, "from": {"type": "string"}}
+            }
+          },
+          "deciding_questions": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "low_cost_actions": {"type": "array", "items": {"type": "string"}},
+          "expert_needed_when": {"type": "array", "items": {"type": "string"}},
+          "official_channel": {"type": ["string", "null"]},
+          "confidence": {"type": "string", "enum": ["높음", "중간", "낮음"]}
+        }
+      }
+    },
+    "not_covered": {"type": "array", "items": {"type": "string"}}
+  }
+}
