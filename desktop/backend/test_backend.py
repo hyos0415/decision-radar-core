@@ -1121,9 +1121,9 @@ def scenario_hyo85(tmp):
     check("작업 없는 id 404", c.get("/jobs/job-none").status_code == 404)
     check("로그: job_submitted·job_done", {"job_submitted", "job_done"} <= {x["event"] for x in events(svc)})
     # 다시 뜨면 끝나지 않은 작업은 error로 닫는다 (다시 돌리지 않는다 — 과금)
-    saved = json.load(open(jobs.path, encoding="utf-8"))
+    saved = json.load(open(jobs.store.jobs_path, encoding="utf-8"))
     saved.append({**saved[-1], "id": "job-stuck", "state": "running", "finished": None})
-    json.dump(saved, open(jobs.path, "w", encoding="utf-8"))
+    json.dump(saved, open(jobs.store.jobs_path, "w", encoding="utf-8"))
     import jobs as jobs_mod
     j3 = jobs_mod.Jobs(svc, start=False).get("job-stuck")
     check("재시작: 끝나지 않은 작업은 error", j3["state"] == "error" and "다시 시작" in j3["error"], j3)

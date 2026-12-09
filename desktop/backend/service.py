@@ -67,6 +67,7 @@ from radar.stub_model import StubChat  # noqa: E402
 from common import ops  # noqa: E402
 from pipeline.detect_feed import check_input, funnel_line, slot_entry, url_key  # noqa: E402
 from pipeline import basis  # noqa: E402
+from db.app_state import FileStore  # noqa: E402  — 실행 기록 · 행동 로그 · 작업 저장소 (HYO-310)
 from pipeline.importance.signals import norm, read_runtime_versions  # noqa: E402  — repo 보기: 기술 이름 정규화 · 언어 런타임 (HYO-302)
 from pipeline import experiment  # noqa: E402  — 실험해 보기 (HYO-116)
 from pipeline import tryout  # noqa: E402  — 제안의 고정 버전 읽기 (HYO-247)
@@ -181,8 +182,10 @@ class RadarService:
 
     def __init__(self, data_dir, *, adr_dir=None, targets=None, model=None, radar_py=SKILL_RADAR,
                  demo=None, demo_adr=None, demo_snapshot=None, chat_factory=None, app_mode=None, real_adr=None, snapshot_repo=None,
-                 engine=None, async_answers=None):
+                 engine=None, async_answers=None, store=None):
         self.data_dir = os.path.abspath(data_dir)
+        # 실행 기록 · 행동 로그 · 작업 (HYO-310) — 파일(기본) | DB(server.main이 실사용 모드에 넘긴다, db/app_state.py)
+        self.store = store or FileStore(self.data_dir)
         self.default_stub = DEFAULT_STUB
         self.adr_dir = os.path.abspath(adr_dir or os.path.join(self.data_dir, "adr-fixture", "docs", "adr"))
         self.targets = os.path.abspath(targets or os.path.join(self.adr_dir, "..", "..", "radar-targets.json"))
@@ -359,7 +362,7 @@ class RadarService:
             pass
         except (OSError, ValueError):
             return {"schedule": False, "shadow": False, "first_start": True}  # 읽을 수 없는 파일 — 안전한 쪽(꺼짐)
-        if os.path.exists(self.runs_path):
+        if self.store.has_runs():
             return {"schedule": True, "shadow": True, "first_start": False}
         rec = {"schedule": False, "shadow": False, "first_start": True, "decided": dt.date.today().isoformat(),
                "note": "새 데이터 폴더의 첫 실사용 시작 — 정기 실행 · API 그림자를 꺼 둔다. 켜려면 RADAR_SCHEDULE=on · RADAR_SHADOW=on, 또는 이 파일의 값을 true로 고친다"}
@@ -570,8 +573,8 @@ class RadarService:
         rec = {"at": at or now_iso(), "event": event, "item": item, "source": source, "mode": self.mode}
         if detail:
             rec["detail"] = detail
-        with self.lock, open(self.events_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        with self.lock:
+            self.store.append_event(rec)
 
     def ui_event(self, event, item=None, detail=None):
         if event not in UI_EVENTS:
@@ -579,20 +582,8 @@ class RadarService:
         self.log(event, item, source="app", **(detail or {}))
 
     def _events(self):
-        """행동 로그 → [(줄 번호, 기록)]. 깨진 줄은 건너뛴다 (쓰는 중에 읽힌 마지막 줄 등)."""
-        try:
-            lines = open(self.events_path, encoding="utf-8").read().splitlines()
-        except OSError:
-            return []
-        out = []
-        for i, line in enumerate(lines):
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict):
-                out.append((i, rec))
-        return out
+        """행동 로그 → [(순번, 기록)] 쓴 순서. 깨진 줄은 건너뛴다 (쓰는 중에 읽힌 마지막 줄 등). 순번은 비교 · 짝짓기에만 쓴다."""
+        return self.store.events()
 
     # ── 지난 알림 (HYO-110) — notification_shown을 읽기만 한다. 따로 저장하지 않는다 ─────
 
@@ -2261,8 +2252,7 @@ class RadarService:
                 if note:
                     res["notify"] = note
             res["usage"] = self._usage(ctx)  # 죽은 실행도 그때까지 부른 만큼 (HYO-98)
-            with open(self.runs_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(res, ensure_ascii=False) + "\n")
+            self.store.append_run(res)
             self.log("run", res["id"], flow=flow, trigger=trigger, ok=res["ok"], drafts=len(res["drafts"]), alerts=len(res["alerts"]), excluded=len(res["excluded"]),
                      usage=res["usage"])
         if shadow is not None:  # 잠금 밖에서 — 그림자가 분 단위로 돌아도 화면·다음 실행을 막지 않는다
@@ -2536,11 +2526,7 @@ class RadarService:
                    for r in self.runs(limit=500))
 
     def runs(self, limit=50):
-        try:
-            lines = open(self.runs_path, encoding="utf-8").read().splitlines()
-        except OSError:
-            return []
-        return [json.loads(x) for x in reversed(lines[-limit:]) if x.strip()]
+        return self.store.runs(limit)
 
     def _summarize_detect(self, rep, adr_dir=None, feed_dir=None):
         """feed_dir: 이번 실행이 본 입력이 따로 있으면(초안 실패 다시 돌기 — 소식 몇 건만 남긴 사본) 그 건수로 센다 · 깔때기 줄은 뺀다."""

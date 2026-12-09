@@ -10,11 +10,9 @@
 일꾼은 두 줄 — 실험(experiment)은 따로 돈다. 사본 · 설치 · 검사로 분 단위라 그 뒤에 capture가 줄 서지 않게 (HYO-248, 11/21 실험 약 2분).
 나머지(capture · detect · revisit)는 한 줄에서 접수 순서대로 하나씩 (쓰기는 어차피 RadarService.lock으로 줄 선다). 실험 둘은 서로 줄 선다.
 입력 검사(빈 대화 · 모르는 흐름 · 데모에서 revisit)는 접수할 때 한다 — 잘못된 요청은 작업이 되지 않고 4xx로 돌아온다.
-기록은 `<data>/jobs.json`. 백엔드가 다시 뜨면 끝나지 않은 작업은 error(「백엔드가 다시 시작됐다」)로 닫는다 — 다시 돌리지 않는다(과금).
+기록은 저장소(svc.store — 파일 `<data>/jobs.json` | DB `radar.jobs`, HYO-310). 백엔드가 다시 뜨면 끝나지 않은 작업은 error(「백엔드가 다시 시작됐다」)로 닫는다 — 다시 돌리지 않는다(과금).
 """
 
-import json
-import os
 import queue
 import threading
 import uuid
@@ -24,8 +22,7 @@ from service import ServiceError, now_iso
 KINDS = ("capture", "detect", "revisit", "experiment", "export")  # experiment = 승인한 결정을 레시피로 실험 (HYO-116 — 사본 · 설치 · 검사라 분 단위)
 # export = 접수한 Inbox 답을 ADR repo에 반영 (git·PR, HYO-217) — 앱 안에서만 접수한다 (svc.answer). POST /jobs/export는 반영할 답이 없으면 409
 LANES = ("main", "experiment")
-JOBS_FILE = "jobs.json"
-KEEP = 100
+KEEP = 100  # 목록 · Inbox가 보는 최근 작업 수 (파일 저장소는 이만큼만 남긴다 — app_state.JOBS_KEEP)
 
 
 def lane_of(kind):
@@ -35,7 +32,7 @@ def lane_of(kind):
 class Jobs:
     def __init__(self, svc, start=True):
         self.svc = svc
-        self.path = os.path.join(svc.data_dir, JOBS_FILE)
+        self.store = svc.store
         self.lock = threading.Lock()
         self.queues = {lane: queue.Queue() for lane in LANES}
         self.q = self.queues["main"]  # 테스트가 start=False로 손수 꺼내 돌린다 — 실험은 queue_of("experiment")
@@ -51,20 +48,15 @@ class Jobs:
         return self.queues[lane_of(kind)]
 
     def _load(self):
-        try:
-            items = json.load(open(self.path, encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
+        items = self.store.load_jobs()
         for j in items:
             if j.get("state") in ("queued", "running"):
                 j.update(state="error", finished=now_iso(), error="백엔드가 다시 시작됐다 — 끝나지 않은 작업이다 (다시 돌리지 않았다)")
+                self.store.put_job(j)
         return items
 
-    def _save(self):
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.items[-KEEP:], f, ensure_ascii=False, indent=1)
-        os.replace(tmp, self.path)
+    def _save(self, job):
+        self.store.put_job(job)
 
     def submit(self, kind, body=None):
         body = body or {}
@@ -90,7 +82,7 @@ class Jobs:
                "preview": preview, "acked": False}
         with self.lock:
             self.items.append(job)
-            self._save()
+            self._save(job)
         self.svc.log("job_submitted", job["id"], kind=kind)
         self.queue_of(kind).put((job["id"], payload))
         return dict(job)
@@ -129,7 +121,7 @@ class Jobs:
         with self.lock:
             j = next(j for j in self.items if j["id"] == job_id)
             j.update(kw)
-            self._save()
+            self._save(j)
 
     def run_one(self, job_id, payload):
         kind = self.get(job_id)["kind"]

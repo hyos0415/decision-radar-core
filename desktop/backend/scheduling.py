@@ -102,6 +102,7 @@ def describe(now, runs, enabled, only=None):
 class Scheduler:
     def __init__(self, svc, interval=CHECK_SECONDS):
         self.svc, self.interval = svc, interval
+        self.viewer = False  # 지난 확인에서 다른 앱이 담당이었나 (로그를 바뀔 때만 남긴다)
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._loop, name="radar-schedule", daemon=True)
 
@@ -113,6 +114,17 @@ class Scheduler:
         """할 차례인 흐름을 돌린다 → 돌린 흐름 목록."""
         now = now or dt.datetime.now().astimezone()
         done = []
+        # 정기 실행 담당은 한 곳 (HYO-310) — 같은 DB를 보는 앱이 여럿이면 잠금을 잡은 앱만 돈다. 파일 저장소는 늘 담당.
+        # 담당이 꺼지면(접속이 끊기면 잠금도 풀린다) 다음 확인에서 다른 앱이 잡는다
+        lease = getattr(getattr(self.svc, "store", None), "runner_lease", None)
+        if lease is not None and not lease():
+            if not self.viewer:
+                print("[schedule] 다른 앱이 정기 실행을 맡고 있다 — 이 앱은 보기 · 승인만 (잠금이 풀리면 이어받는다)", flush=True)
+            self.viewer = True
+            return done
+        if self.viewer:
+            print("[schedule] 정기 실행 담당을 이어받았다", flush=True)
+        self.viewer = False
         sync_prs = getattr(self.svc, "sync_prs", None)
         if sync_prs:  # 검토 PR의 merge·close를 Inbox에 (HYO-158) — 실행보다 먼저: 사람이 답한 초안이 다음 detect의 겹침 검사에 보이게
             try:
