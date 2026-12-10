@@ -9,8 +9,8 @@
   `--strict-mcp-config`(MCP 없음) · `--setting-sources ""`(사용자 설정 · hook 안 읽음) · `--no-session-persistence` · `--json-schema`
 - `run`: 빈 임시 실행 루트 → `claude -p`(API 키는 env에서 지운다 — 구독으로만) → 결과 모양 · 턴 상한 → 출력 파일 → 정책의 검사 → (keep) 실행 루트 사본
 
-이 실행기는 읽기 전용 역할만 돌린다. 쓰기 · 실행 · 웹 · MCP 도구가 필요한 역할(HYO-306 데이터 파이프라인 등)은 그 경계를 정한 뒤 여기를 넓힌다.
-테스트: `collector/tests/test_legal_memo.py` — 가짜 CLI `collector/tests/fake_role_cli.py`를 `bin`으로 꽂는다.
+이 실행기는 읽기 전용 역할만 돌린다(법무 · 운영 점검 보고 `roles/ops.yaml`). 쓰기 · 실행 · 웹 · MCP 도구가 필요한 역할(HYO-306 3단계 등)은 그 경계를 정한 뒤 여기를 넓힌다.
+테스트 (운영 역할은 `roles/ops/test_ops.py` — 가짜 CLI `roles/ops/fake_cli.py`): `collector/tests/test_legal_memo.py` — 가짜 CLI `collector/tests/fake_role_cli.py`를 `bin`으로 꽂는다.
 """
 import fnmatch
 import hashlib
@@ -53,7 +53,12 @@ def _check_memo(root):
     return mod.check(str(root))
 
 
-CHECKS = {"check_memo": _check_memo}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
+def _check_report(root):
+    from roles.ops import check_report   # 실행 루트의 report.json을 같은 곳의 facts.json과 대 본다 (HYO-306)
+    return check_report.check(str(root))
+
+
+CHECKS = {"check_memo": _check_memo, "check_report": _check_report}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
 
 
 def validate(p):
