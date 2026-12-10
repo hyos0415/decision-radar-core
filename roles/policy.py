@@ -9,7 +9,8 @@
   `--strict-mcp-config`(MCP 없음) · `--setting-sources ""`(사용자 설정 · hook 안 읽음) · `--no-session-persistence` · `--json-schema`
 - `run`: 빈 임시 실행 루트 → `claude -p`(API 키는 env에서 지운다 — 구독으로만) → 결과 모양 · 턴 상한 → 출력 파일 → 정책의 검사 → (keep) 실행 루트 사본
 
-이 실행기는 읽기 전용 역할만 돌린다(법무 · 운영 점검 보고 `roles/ops.yaml`). 쓰기 · 실행 · 웹 · MCP 도구가 필요한 역할(HYO-306 3단계 등)은 그 경계를 정한 뒤 여기를 넓힌다.
+이 실행기는 읽기 전용 역할만 돌린다(법무 · 운영 점검 보고 `roles/ops.yaml` · 운영 진단 · 제안 `roles/ops-diagnose.yaml`).
+입력 자리(`data.inputs`)의 glob은 조각 수가 같게 맞추되, **맨 끝 조각만** `**`(그 폴더 아래 어떤 깊이든)를 받는다 — `evidence/**` (HYO-306 2단계). 앞 · 가운데 `**`는 거부. 쓰기 · 실행 · 웹 · MCP 도구가 필요한 역할(HYO-306 3단계 등)은 그 경계를 정한 뒤 여기를 넓힌다.
 테스트 (운영 역할은 `roles/ops/test_ops.py` — 가짜 CLI `roles/ops/fake_cli.py`): `collector/tests/test_legal_memo.py` — 가짜 CLI `collector/tests/fake_role_cli.py`를 `bin`으로 꽂는다.
 """
 import fnmatch
@@ -58,7 +59,12 @@ def _check_report(root):
     return check_report.check(str(root))
 
 
-CHECKS = {"check_memo": _check_memo, "check_report": _check_report}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
+def _check_proposals(root):
+    from roles.ops import check_proposals   # proposals.json을 같은 곳의 facts.json · evidence.json · evidence/와 대 본다 (HYO-306 2단계)
+    return check_proposals.check(str(root))
+
+
+CHECKS = {"check_memo": _check_memo, "check_report": _check_report, "check_proposals": _check_proposals}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
 
 
 def validate(p):
@@ -89,7 +95,11 @@ def validate(p):
             errs.append(f"data.inputs: {{path, grade}} 모양이어야 한다 ({s!r})")
             continue
         g = s["path"]
-        if not isinstance(g, str) or not g or g.startswith("/") or ".." in PurePosixPath(g).parts or "**" in g:
+        # `**`는 맨 끝 조각으로만(`evidence/**` — 그 폴더 아래 어떤 깊이든) 받는다. 앞이나 가운데의 `**/…`는 여전히 거부 (HYO-306 2단계)
+        if (not isinstance(g, str) or not g or g.startswith("/") or ".." in PurePosixPath(g).parts
+                or ("**" in g and (PurePosixPath(g).parts[-1] != "**" or len(PurePosixPath(g).parts) < 2
+                                   or any("*" in x for x in PurePosixPath(g).parts[:-1])))
+                or ("**" in PurePosixPath(g).parts[-1] and PurePosixPath(g).parts[-1] != "**")):
             errs.append(f"data.inputs: 실행 루트 안의 상대 glob이어야 한다 ({g!r})")
         if s["grade"] not in GRADES:
             errs.append(f"data.inputs {g!r}: 등급은 {GRADES} 중 하나")
@@ -156,6 +166,8 @@ def load(path):
 def _matches(rel, pattern):
     """조각 수가 같고 조각마다 fnmatch — `sources/*.txt`가 `sources/a/b.txt`를 받지 않는다."""
     a, b = PurePosixPath(rel).parts, PurePosixPath(pattern).parts
+    if b and b[-1] == "**":                     # `dir/**` — 그 폴더 아래의 어떤 깊이든 (폴더 앞 조각은 fnmatch, 파일 하나 이상)
+        return len(a) > len(b) - 1 and all(fnmatch.fnmatchcase(x, y) for x, y in zip(a, b[:-1]))
     return len(a) == len(b) and all(fnmatch.fnmatchcase(x, y) for x, y in zip(a, b))
 
 

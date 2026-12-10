@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["week", "diagnoses", "triage", "unknown"],
+  "properties": {
+    "week": {"type": "string"},
+    "diagnoses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["flag_id", "observed", "hypothesis", "confidence", "proposed", "unknown"],
+        "properties": {
+          "flag_id": {"type": "string"},
+          "observed": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["quote", "file"],
+              "properties": {"quote": {"type": "string"}, "file": {"type": "string"}}
+            }
+          },
+          "hypothesis": {"type": "string"},
+          "confidence": {"type": "string", "enum": ["높음", "중간", "낮음"]},
+          "proposed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "target", "detail"],
+              "properties": {
+                "kind": {"type": "string", "enum": ["observe", "check_manually", "reinstall_app", "rerun_step", "open_issue", "fix_pr", "slots_pr", "retire_source", "reject_draft", "merge", "delete", "rotate_key"]},
+                "target": {"type": "string"},
+                "detail": {"type": "string"}
+              }
+            }
+          },
+          "unknown": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "triage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "suggestion", "rule", "reasons"],
+        "properties": {
+          "item": {"type": "string"},
+          "suggestion": {"type": "string", "enum": ["keep", "reject_candidate", "unsure"]},
+          "rule": {"type": "string", "enum": ["none", "prerelease", "gpu_only", "not_on_subscription", "duplicate", "same_family_bigger", "wrong_fact", "other"]},
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["quote", "file"],
+              "properties": {"quote": {"type": "string"}, "file": {"type": "string"}}
+            }
+          }
+        }
+      }
+    },
+    "unknown": {"type": "array", "items": {"type": "string"}}
+  }
+}

@@ -75,6 +75,17 @@ def render_md(report, facts):
 
 
 def main(argv=None, bin=None, loaded=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if "--stage" in argv:   # 2단계(진단 · 제안)는 roles/ops/diagnose.py — 같은 인자를 넘긴다 (HYO-306 2단계)
+        i = argv.index("--stage")
+        stage = argv[i + 1] if i + 1 < len(argv) else ""
+        rest = argv[:i] + argv[i + 2:]
+        if stage == "2":
+            from roles.ops import diagnose
+            return diagnose.main(rest, bin=bin, loaded=loaded)
+        if stage != "1":
+            raise SystemExit(f"--stage는 1(점검 보고) 또는 2(진단 · 제안)다: {stage!r}")
+        argv = rest
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--week", required=True, help="YYYY-Www")
     ap.add_argument("--out", help="출력 폴더 (기본 ~/.decision-radar/ops/<주>)")
