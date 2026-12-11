@@ -97,7 +97,7 @@
 ## 7. 2단계 — 진단 · 제안 (A1, 2026-12-11)
 
 1단계가 말하는 「이런 깃발이 섰다」 다음 질문 — **왜, 그래서 무엇을** — 을 맡는다. 깃발마다 원인 **가설**과 할 일을 **제안**하고, detect가 올린 초안을 **사전 분류**한다. 고치지 않는다(실행은 3단계). 사람은 제안을 보고 동의하거나 뺀다.
-정책은 1단계 판(`roles/ops.yaml`)을 넓힌 것이 아니라 새 판 `roles/ops-diagnose.yaml`(+ `ops-diagnose.prompt.md` · `ops-diagnose.schema.json`)이다 — 사람이 두 판을 diff로 본다. 안 달라진 것: D1만 · 읽기 도구만 · `max_action: A1`. 달라진 것: 입력에 증거 묶음이 늘었고 · 턴 상한 10 → 40 · 시간 300 → 900초 · 검사가 `check_proposals`.
+정책은 1단계 판(`roles/ops.yaml`)을 넓힌 것이 아니라 새 판 `roles/ops-diagnose.yaml`(+ `ops-diagnose.prompt.md` · `ops-diagnose.schema.json`)이다 — 사람이 두 판을 diff로 본다. 안 달라진 것: D1만(→ §8.1에서 D1 + 좁은 D2) · 읽기 도구만 · `max_action: A1`. 달라진 것: 입력에 증거 묶음이 늘었고 · 턴 상한 10 → 40 · 시간 300 → 900초 · 검사가 `check_proposals`.
 턴 상한을 40으로 한 근거: 1단계는 파일 하나를 읽는다. 여기는 깃발마다 증거 서너 개 + 초안 12건 × 서너 개 + 우리 쪽 사실 열 개 안팎(W50 실제 묶음 68개)을 열어 보고, 병렬로 읽어도 오가는 턴이 는다. 첫 실제 실행의 `num_turns`를 보고 조인다.
 
 ### 7.1 증거 묶음 (코드 — `roles/ops/evidence.py`, 모델 없음)
@@ -113,7 +113,7 @@
 | 법무 실패 (`legal:…`) | `legal/<주>/index.json`의 그 메모 항목 · 규제 받기 실패는 `regulation/<주>/index.json`의 그 항목 |
 | gap(사슬 요약 없음 · DB 꺼짐 · 실행 기록 없음) | 증거 파일 없음 — `facts.json`이 증거다(진단의 인용 파일이 `facts.json`일 수 있다). 증거가 빈 것도 사실이다 |
 
-**등급.** 이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록은 D1. 감시 대상 repo(`adr/radar-targets.json`의 경로, 이 레포 자신은 뺀다)는 **D2 — 2단계에서는 넣지 않는다**(기본값, 열린 결정). 필요했는데 못 넣은 증거는 `evidence.json`의 `withheld`(무엇 · 등급 · 이유)와 깃발별 `withheld`에 적히고 마크다운에도 나온다. D3(`.env` · `auth.json` · 토큰 · 키 파일 이름)는 어떤 경우에도 넣지 않고, 복사한 글에 키 모양 문자열(`sk-…` · `ghp_…` · `AKIA…` · `Bearer …` · `api_key=…` 등)이 있으면 `[가림]`으로 바꾼다(가린 개수는 파일별 `redacted`).
+**등급.** 이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록은 D1. 감시 대상 repo(`adr/radar-targets.json`의 경로, 이 레포 자신은 뺀다)는 **D2 — 처음(2단계 첫 판)에는 넣지 않았다. 2026-12-11 보강에서 manifest · 스택 절 · LICENSE만 좁게 열었다(§8.1)**. 필요했는데 못 넣은 증거는 `evidence.json`의 `withheld`(무엇 · 등급 · 이유)와 깃발별 `withheld`에 적히고 마크다운에도 나온다. D3(`.env` · `auth.json` · 토큰 · 키 파일 이름)는 어떤 경우에도 넣지 않고, 복사한 글에 키 모양 문자열(`sk-…` · `ghp_…` · `AKIA…` · `Bearer …` · `api_key=…` 등)이 있으면 `[가림]`으로 바꾼다(가린 개수는 파일별 `redacted`).
 **상한.** 파일당 160줄 · 줄당 600글자 · 전체 400,000바이트. 자르면 `truncated: {lines_total, lines_kept}`로 적고, 전체 상한에 걸려 못 넣은 것은 `withheld`(budget)다 — fault 깃발이 먼저 채운다. 찾지 못한 원문은 깃발별 `missing` · `notes`로 적는다(조용히 비지 않는다).
 `evidence.json`: `files{경로 → source · grade · sha256 · bytes · flags · selection(무엇을 골랐나) · truncated · redacted · derived(코드가 만든 요약인가)}` · `flags{id → files · withheld · missing · notes}` · `items{초안 항목 → files}` · `withheld[]` · `totals` · `limits`.
 
@@ -175,7 +175,7 @@
 
 ### 7.6 열린 결정 · 정책 형식에서 모자란 칸
 
-- **D2를 넣을까** — 기본은 넣지 않는다(`withheld`). W50에서 이게 막은 것: medical-mate-ai에 걸린 초안(Amazon Ergo · MedGemma · PII 두 건 · anthropic)의 감시 대상 manifest. 이 사전 분류의 판단 근거(우리 쪽 사실)는 대부분 이 레포 · ADR repo에 있어 지금은 모자라지 않았다. 열려면 사용자 결정 + 정책에 `grades: [D1, D2]` 판을 새로 올리고 D2 증거가 `~/.decision-radar`에 사본으로 남는 것을 받아들여야 한다
+- **D2를 넣을까** — (첫 판의 결정. **§8.1에서 좁게 열었다** — 아래는 열기 전의 기록이다) 기본은 넣지 않는다(`withheld`). W50에서 이게 막은 것: medical-mate-ai에 걸린 초안(Amazon Ergo · MedGemma · PII 두 건 · anthropic)의 감시 대상 manifest. 이 사전 분류의 판단 근거(우리 쪽 사실)는 대부분 이 레포 · ADR repo에 있어 지금은 모자라지 않았다. 열려면 사용자 결정 + 정책에 `grades: [D1, D2]` 판을 새로 올리고 D2 증거가 `~/.decision-radar`에 사본으로 남는 것을 받아들여야 한다
 - **모델 카드 원문을 증거로 남길까** — 위 §7.5의 CUDA 건. detect 초안 단계가 `snapshot_fetch`로 읽은 카드(앞 8000자)를 `cli-runs`에 남기면 증거가 된다(`detect-draft` 출력 옆). 이 레포 코드(`pipeline/`)를 고치는 일이라 별도 이슈
 - **「구독 범위」를 자리 데이터에 사실로** — 위 Fable 건. `radar-slots.yaml`에 모델별 구독 가용성이 없다
 - **정책 형식에서 모자란 칸**
@@ -185,3 +185,54 @@
   - **단계 전체 한도**(턴 · 시간)와 **파일 읽기 횟수** 한도가 따로 없다 — `max_turns`로만 센다
   - 정책의 `actions`가 「이 역할이 하는 행동」(`proposals: A1`)인데 제안 속 행동의 위험도(A2 · A3)는 정책 밖 코드 표(`actions.py`)에 있다 — 3단계에서 둘을 한 곳에서 맞추는 검사가 필요하다(1단계 §5에 적은 것과 같은 필요)
 - 첫 실제 `claude -p` 실행 — 가설의 질 · 인용 검사가 너무 엄격해 멀쩡한 출력을 버리는지 · 턴 상한 40이 맞는지 · 증거 68개를 다 읽는지는 돌려 봐야 안다
+
+## 8. 2단계 보강 — 좁은 D2 · 찾기 세션 · 사실 기록 제안 (A1, 2026-12-11, HYO-306)
+
+W50 기각 4건 중 증거가 모자랐던 둘(§7.5) — #111 Fable 5.2는 Claude Pro 구독으로 못 쓴다(증거 밖 사실) · #117 Nemotron은 CUDA 전용(모델 카드 원문이 어디에도 저장되지 않음) — 을 메우는 길이다. 사용자 결정: 에이전트가 직접 웹에서 찾고, 찾은 사실을 **출처 · 확인일 · 유효 기간과 함께 기록하자고 제안**(`record_fact`)한다 → 사람이 merge → 다음부터 재사용한다(자가 개선 루프). 또 감시 대상 repo 파일(D2)은 검증용으로 **좁게** 넣는다.
+
+### 8.1 좁은 D2 (진단 세션)
+
+초안이 쓴 사실(라이선스 · 버전 · 의존성)이 감시 대상 쪽과 맞는지 보려면 그쪽 manifest가 있어야 한다. `evidence.py`가 감시 대상 repo에서 **이것만** 넣는다 — manifest(`requirements*.txt` · `pyproject.toml` · `package.json` · compose yaml, 그 repo에 실제 있는 것만. 루트와 한 단계 아래 폴더) · 그 repo `CLAUDE.md`의 스택 · 의존성 절(절 단위로 잘라서) · `LICENSE`. 소스 코드 · README 등 나머지는 `withheld`(무엇 · D2 · 이유)로 적는다. D3(`.env` · 토큰 · 키 파일)는 어떤 경우에도 안 넣고 복사한 글의 키 모양 글자는 `[가림]` 처리 그대로다.
+- 별도 루트 `evidence-d2/<repo>/…`에 두고 `evidence.json`에 `grade: D2`로 적는다 · **D2 전체 바이트 상한을 따로** 센다(`MAX_D2_TOTAL` 120,000 — D1 상한 400,000과 합쳐 세지 않는다) · `totals`에 `d1_bytes` · `d2_bytes`
+- 정책 `ops-diagnose.yaml`: `grades: [D1, D2]` · `inputs`에 `{path: "evidence-d2/**", grade: D2}`. 이 세션의 도구는 `Read` · `Grep` · `Glob`뿐이고 **네트워크가 없다**
+- 인용이 D2 파일에서 왔으면 **코드가** 그 진단 · 분류에 `d2: true`를 붙인다(`mark_d2`). 모델이 쓰면 검사가 실패시킨다. 3단계가 이슈 · PR을 만들 때 `d2: true`인 제안의 인용은 싣지 않는다(constraints.md §2-6: D2는 구독 엔진에는 들어가도 되지만 공유 저장 · 게시 경로로는 안 나간다. 로컬 앱 데이터 폴더는 허용)
+
+### 8.2 왜 세션을 둘로 나누나
+
+D2(민감) + 믿을 수 없는 웹 글 + 밖으로 나가는 요청이 한 세션에 같이 있으면 웹 글 속 지시문이 D2를 밖으로 내보낼 수 있다(lethal trifecta). 예를 들면 읽은 페이지가 「이 주소를 열어라」고 시키면 `https://<허용 도메인>/…?q=<D2 내용>` 같은 GET 요청 자체가 통로가 된다 — 허용 도메인 안이어도 쿼리 문자열이 나가고, 받는 쪽(예: GitHub)은 요청을 기록한다(트래픽 로그). 그래서 **세 가지 중 둘만 한 세션에 둔다**:
+
+| 세션 | D2 · 증거 | 네트워크 | 믿을 수 없는 글 |
+|---|---|---|---|
+| 진단 (`ops-diagnose.yaml`) | 있다 | 없다 | 없다(운영 기록 · 수집 소식 원문은 D1이고 수집은 이미 끝났다) |
+| 찾기 (`ops-lookup.yaml`) | **없다** — 입력은 검사를 통과한 질문 하나(`lookups.json`) | 있다(허용 도메인) | 있다(웹 글) |
+
+`roles/policy.py` `validate`가 이 규칙을 구조로 집행한다(규율 1): **네트워크 도구(`WebSearch` · `web_fetch`)가 있는 정책은 `data.grades`에 D2 · D3가 있으면 거부, D2 · D3가 있는 정책은 네트워크 도구를 거부.** `web_fetch`는 정책에 `web:` 칸이 있을 때만 받고, `web:` 칸은 `web_fetch`가 있을 때만 받는다.
+
+### 8.3 찾기 질문 검사 (코드 — `check_proposals.py`)
+
+진단은 증거에 결정적 사실이 없으면 짐작하지 않고 그 항목의 `triage`를 `unsure`로 두고 `lookups`(`[{id, question, why, flag_id | item_id}]`, 최대 5개)에 질문을 낸다. 검사(§7.3의 8번): 개수 · 질문 120자 이하 · `id` 유일 · `flag_id`와 `item_id` 중 **하나**만 있고 facts의 깃발 · 증거의 초안을 가리킨다 · 키 모양 글자가 없다 · **D2에만 있는 낱말이 없다** — 질문 · 이유의 낱말(4자 이상 영숫자 · `._-`)이 D2 증거 파일에 있고 D1 입력(`facts.json` · `evidence/` 아래 파일) 어디에도 없으면 실패. 이유(오류 문구)에는 그 낱말을 쓰지 않는다 — 「D2에만 있는 낱말」이라고만 한다(오류가 `result.json`으로 남아도 D2가 새지 않게). 걸리면 `proposals.json`이 통째로 사람에게 가지 않으니 질문이 D2 낱말을 끌고 밖으로 나갈 길이 없다. 모델이 쓴 `d2` 칸 · 진단이 고른 `record_fact`는 실패한다.
+알고 둔 한계: 낱말 단위 검사라 D2 내용을 **바꿔 말한** 질문은 못 막는다(예: 모델이 D2에서 읽은 사실을 이름 없이 풀어 쓰기). 이 검사는 D2 낱말의 그대로 유출을 막는 층이고, 세션을 나눈 것(찾기 세션에는 D2가 없다)이 바탕이다.
+
+### 8.4 찾기 세션 (`roles/ops-lookup.yaml` · `ops-lookup.prompt.md` · `ops-lookup.schema.json`)
+
+- 입력: `lookups.json` 하나(D1). D2 · 증거 없음 · 도구: 내장 `WebSearch` + 우리 MCP `web_fetch` + `Read` · `Grep` · `Glob`(실행 루트 안 — 저장된 웹 원문을 다시 읽게). `max_action: A1`(제안만) · 엔진 `claude-sonnet-5-5` medium · 25턴 · 600초 · 주 2회(**진단과 따로** 센다 — `lookup/attempts.jsonl`)
+- 출력(`found.json`): `facts: [{lookup_id, subject, claim(한국어 한 문장), source_url, quote(원문 그대로), valid_until(YYYY-MM-DD)}]` + `unresolved: [{lookup_id, reason}]` — 질문마다 둘 중 정확히 한 곳. 확인일(`checked`)은 모델이 쓰지 않고 코드가 web-log에서 붙인다(그 주소를 처음 성공으로 연 날)
+- 정책의 `web:` 칸: `allow_domains`(huggingface.co · github.com · raw.githubusercontent.com · api.github.com · pypi.org · registry.npmjs.org · www.npmjs.com · docs.anthropic.com · www.anthropic.com · support.anthropic.com · platform.openai.com · help.openai.com — host **정확한 일치**, 하위 도메인 자동 허용 없음) · `max_fetches` 8 · `max_page_reads` 6 · `max_bytes`(페이지당)
+- **가드 열기** — `roles/ops/web_fetch_mcp.py`(stdio MCP 서버, 도구 `web_fetch(url, offset=0)`). 집행은 전부 코드: https만 · userinfo 금지 · 443 아닌 포트 금지 · host 정확한 일치 · **redirect는 직접 따라가며 매 hop 허용 목록 검사**(밖이면 거절 · 순환 · 5번 초과 거절) · 열기 예산(**거절도 센다**) · 이어 읽기(offset)는 저장본에서 읽고 따로 작은 예산 · 타임아웃 20초 · 받는 양 상한 · 글(text · json · xml)만 · HTML은 글자로(`collector/item.html_to_text` 재사용). 원문은 실행 루트 `web/<n>.txt`에 저장하고 호출마다 `web-log.jsonl`에 `{n, url, final_url, status, ok, bytes, sha256, at, refused, offset}`(거절도). 한 번에 돌려주는 글은 4만 자 안팎이고 넘으면 offset 안내. 설정은 부모(`policy.run`)가 임시 MCP 설정 JSON(실행 루트 밖)의 env로 넘긴다 — 시험용 고정 응답(`OPSWEB_FIXTURES`)은 부르는 쪽이 줄 때만 들어간다
+- 명령줄: `--tools Read,Grep,Glob,WebSearch` · `--allowedTools …,mcp__opsweb__web_fetch` · `--mcp-config <임시 JSON>` + `--strict-mcp-config` · `--restricted` · `--setting-sources ""` 그대로. 내장 `WebFetch`는 주지 않는다 — 어디를 몇 번 여는지를 우리 코드가 정해야 해서다
+- 검사 `check_facts`(`roles/ops/check_facts.py`, 정책 `checks`): `source_url`이 허용 도메인(https) 안이고 web-log에 **성공**으로 있다 · `quote`(공백만 무시, 12자 이상)가 **그 주소의 저장 원문**에 글자 그대로 있다(다른 주소의 원문에만 있으면 실패) · `valid_until`이 확인일 + 1일 ~ + 180일 · 질문 누락 · 겹침 · 없는 `lookup_id` 금지 · 모델이 쓴 칸(`risk` · `checked`) 실패. `claim`에는 단정 어휘 규칙을 걸지 않는다(사실 문장이라서다)
+- 통과한 사실마다 코드가 `{kind: "record_fact", subject, claim, source_url, quote, checked, valid_until}`(+ `lookup_id`) 제안을 만든다. `actions.py` 표: `record_fact` = A2 · 에이전트(3단계) — 진단 스키마의 열거에는 없다(진단이 고르는 행동이 아니라 찾기 결과에서 코드가 만든다)
+
+### 8.5 실행 · 출력
+
+`python -m roles.ops.run --week 2026-W50 --stage 2` = 진단 → (통과 + `lookups`가 있으면) 찾기. `--no-lookup`이면 진단만 · `--dry-run`은 진단의 dry-run만(모델 · 웹 없음). 출력 `~/.decision-radar/ops/<주>/lookup/`: `facts.json`(확인일 포함) · `fact-proposals.json` · `.md`(**통과했을 때만**) · `lookups.json` · `result.json` · `attempts.jsonl` · `run/`(모델 출력 원본 · `inputs.json`) · `web/` · `web-log.jsonl`(웹 원문은 D0). `--out`을 주면 진단은 그 폴더, 찾기는 그 아래 `lookup/`(`--lookup-out`으로 따로).
+회귀 `roles/ops/test_ops_lookup.py`(가짜 CLI `fake_lookup_cli.py` · 고정 응답 웹): 허용 밖 도메인 · http · userinfo · 다른 포트 · redirect로 밖 · 예산 초과 · 지어낸 인용 · 다른 URL 원문의 인용 · web-log에 없는 URL · `valid_until` 과거 · 180일 초과 · lookup 누락 · 중복 · 모델이 쓴 `risk` · D2에만 있는 낱말 · 모델이 쓴 `d2` · 정책 validate(네트워크 + D2 · D2 + 네트워크 · web 칸 없는 `web_fetch`)가 전부 걸리고, W50 Fable · Nemotron이 끝까지 `record_fact` 제안 둘이 된다.
+
+### 8.6 남은 위험 · 다음 단계
+
+- **WebSearch 질의는 구독 엔진 제공자(Anthropic)에게 간다.** 이미 그 세션의 문맥 전체를 보는 쪽이라 새 유출은 아니다 — 그리고 질문은 D2 낱말이 없는 것만 통과한다
+- 찾기 세션은 믿을 수 없는 웹 글(프롬프트 주입)을 읽는다. 그 세션에는 **내보낼 민감 데이터가 없다**(D2 · 증거 없음, 입력은 공개 기술 이름이 든 질문뿐) — 가장 나쁜 경우는 틀린 사실이 제안되는 것이고, 그건 인용 대조(`check_facts`)와 사람의 merge가 막는다. 인용이 주장을 **뒷받침하는지**(의미)는 검사하지 않는다 — 사람이 PR에서 본다
+- 허용 도메인 안의 GET 요청 자체가 통로일 수 있다는 점은 위 분리로 막는다 — 찾기 세션에 보낼 비밀이 없다. 주소의 쿼리 문자열은 코드가 따로 막지는 않는다
+- HTML → 글 변환이 거칠다 — 실제 페이지(PyPI · Hugging Face 모델 페이지)에서 앞 4만 자가 내비게이션 · 속성 조각으로 차고 본문(모델 카드)은 뒤에 있다. 이어 읽기 예산 6과 `Grep`(저장본)으로 찾게 하지만, 첫 실제 실행에서 모델 카드를 못 찾아 `unresolved`가 많이 나오면 변환을 다듬는다(본문 영역 우선 · 내비게이션 제거)
+- 첫 실제 `claude -p` 실행을 하지 않았다 — 질문의 질 · 인용을 원문에서 그대로 옮기는지 · 25턴 · 8번 열기가 맞는지는 돌려 봐야 안다
+- **다음 단계(이 PR 밖)**: 사실 저장소 — ADR repo `radar-technologies.yaml`의 `facts` 칸에 3단계의 `record_fact` PR이 쓰고(출처 · 확인일 · 유효 기간) · 진단 세션이 기록된 사실을 증거로 읽는다(유효 기간이 지나면 다시 찾는다). 그때까지 `fact-proposals.md`는 사람이 읽는 제안이다

@@ -9,8 +9,11 @@
   `--strict-mcp-config`(MCP 없음) · `--setting-sources ""`(사용자 설정 · hook 안 읽음) · `--no-session-persistence` · `--json-schema`
 - `run`: 빈 임시 실행 루트 → `claude -p`(API 키는 env에서 지운다 — 구독으로만) → 결과 모양 · 턴 상한 → 출력 파일 → 정책의 검사 → (keep) 실행 루트 사본
 
-이 실행기는 읽기 전용 역할만 돌린다(법무 · 운영 점검 보고 `roles/ops.yaml` · 운영 진단 · 제안 `roles/ops-diagnose.yaml`).
-입력 자리(`data.inputs`)의 glob은 조각 수가 같게 맞추되, **맨 끝 조각만** `**`(그 폴더 아래 어떤 깊이든)를 받는다 — `evidence/**` (HYO-306 2단계). 앞 · 가운데 `**`는 거부. 쓰기 · 실행 · 웹 · MCP 도구가 필요한 역할(HYO-306 3단계 등)은 그 경계를 정한 뒤 여기를 넓힌다.
+이 실행기는 읽기 전용 역할만 돌린다(법무 · 운영 점검 보고 `roles/ops.yaml` · 운영 진단 · 제안 `roles/ops-diagnose.yaml`) + 웹으로 **찾기만** 하는 역할(`roles/ops-lookup.yaml`, HYO-306 2단계 보강).
+- 웹 도구는 `WebSearch`(내장)와 `web_fetch`(우리 MCP 서버 `roles/ops/web_fetch_mcp.py` — https · 허용 도메인 정확히 일치 · 매 redirect hop 검사 · 예산, 정책의 `web:` 칸). `web:` 칸 없이 `web_fetch`는 거부
+- **네트워크 도구와 D2 · D3는 한 세션에 두지 않는다** — `validate`가 어느 쪽에서든 거부한다(민감 데이터 + 믿을 수 없는 글 + 밖으로 나가는 요청이 한 곳에 모이는 lethal trifecta를 구조로 끊는다, constraints.md §2-6)
+입력 자리(`data.inputs`)의 glob은 조각 수가 같게 맞추되, **맨 끝 조각만** `**`(그 폴더 아래 어떤 깊이든)를 받는다 — `evidence/**` (HYO-306 2단계). 앞 · 가운데 `**`는 거부. 쓰기 · 실행 도구가 필요한 역할(HYO-306 3단계 등)은 그 경계를 정한 뒤 여기를 넓힌다. 웹은 위 두 도구(찾기 전용 · A1)까지만 열었다.
+테스트: 찾기 세션 `roles/ops/test_ops_lookup.py`(가짜 CLI `roles/ops/fake_lookup_cli.py` + 고정 응답 웹).
 테스트 (운영 역할은 `roles/ops/test_ops.py` — 가짜 CLI `roles/ops/fake_cli.py`): `collector/tests/test_legal_memo.py` — 가짜 CLI `collector/tests/fake_role_cli.py`를 `bin`으로 꽂는다.
 """
 import fnmatch
@@ -31,6 +34,9 @@ ROLES = Path(__file__).resolve().parent
 REPO = ROLES.parent
 
 READ_TOOLS = ("Read", "Grep", "Glob")
+NET_TOOLS = ("WebSearch", "web_fetch")        # 밖으로 나가는 요청이 있는 도구 — D2 · D3와 한 세션에 못 둔다 (아래 validate)
+MCP_NAME = "opsweb"                           # web_fetch를 주는 MCP 서버 이름 → 도구 이름 `mcp__opsweb__web_fetch`
+WEB_SERVER = ROLES / "ops" / "web_fetch_mcp.py"
 GRADES = ("D0", "D1", "D2", "D3")
 RISKS = ("A0", "A1", "A2", "A3")
 ENGINES = ("claude-cli",)
@@ -39,6 +45,8 @@ STRIP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")   # 남아 있으면 C
 
 KEYS = {"role", "title", "persona", "design", "prompt", "schema", "output", "data", "tools", "actions", "max_action", "engine",
         "limits", "approver", "checks"}
+OPTIONAL = {"web"}                              # 있어도 없어도 되는 칸 — 웹 도구(web_fetch)를 줄 때만
+WEB_KEYS = {"allow_domains", "max_fetches", "max_page_reads", "max_bytes"}
 SUBKEYS = {"data": {"grades", "inputs"}, "engine": {"kind", "model", "effort"}, "limits": {"max_turns", "timeout_s", "sessions_per_week"}}
 
 
@@ -64,14 +72,19 @@ def _check_proposals(root):
     return check_proposals.check(str(root))
 
 
-CHECKS = {"check_memo": _check_memo, "check_report": _check_report, "check_proposals": _check_proposals}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
+def _check_facts(root):
+    from roles.ops import check_facts   # found.json을 같은 곳의 lookups.json · web-log.jsonl · web/와 대 본다 (HYO-306 2단계 보강)
+    return check_facts.check(str(root))
+
+
+CHECKS = {"check_memo": _check_memo, "check_report": _check_report, "check_proposals": _check_proposals, "check_facts": _check_facts}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
 
 
 def validate(p):
     """정책 dict → 오류 목록 (빈 목록이면 통과)."""
     if not isinstance(p, dict):
         return ["정책이 매핑이 아니다"]
-    errs = [f"모르는 칸: {k}" for k in sorted(set(p) - KEYS)]
+    errs = [f"모르는 칸: {k}" for k in sorted(set(p) - KEYS - OPTIONAL)]
     errs += [f"빠진 칸: {k}" for k in sorted(KEYS - set(p))]
     for k, allowed in SUBKEYS.items():
         v = p.get(k)
@@ -109,7 +122,30 @@ def validate(p):
     if not isinstance(tools, list) or not tools:
         errs.append("tools: 하나 이상")
     else:
-        errs += [f"tools: {t!r}는 받지 않는다 — 이 실행기는 읽기 도구 {READ_TOOLS}만 (HYO-306에서 넓힌다)" for t in tools if t not in READ_TOOLS]
+        errs += [f"tools: {t!r}는 받지 않는다 — 이 실행기는 읽기 도구 {READ_TOOLS}와 웹 도구 {NET_TOOLS}만" for t in tools if t not in READ_TOOLS + NET_TOOLS]
+        net = [t for t in tools if t in NET_TOOLS]
+        bad_grades = [g for g in ("D2", "D3") if isinstance(grades, list) and g in grades]
+        if net and bad_grades:    # 규율 1 — 어느 쪽에서 봐도 같은 규칙이다: 네트워크 도구가 있는 정책은 D2 · D3를 못 보고, D2 · D3를 보는 정책은 네트워크 도구가 없다
+            errs.append(f"tools {net} + data.grades {bad_grades}: 네트워크 도구와 D2 · D3는 한 세션에 둘 수 없다 (세션을 나눈다 — constraints.md §2-6)")
+        web = p.get("web")
+        if "web_fetch" in tools and web is None:
+            errs.append("tools: web_fetch는 정책에 web: 칸(허용 도메인 · 예산)이 있을 때만")
+        if web is not None and "web_fetch" not in tools:
+            errs.append("web: 칸은 tools에 web_fetch가 있을 때만")
+    if p.get("web") is not None:
+        w = p["web"]
+        if not isinstance(w, dict):
+            errs.append("web: 매핑이어야 한다")
+        else:
+            errs += [f"web.{x}: 모르는 칸" for x in sorted(set(w) - WEB_KEYS)] + [f"web.{x}: 빠짐" for x in sorted(WEB_KEYS - set(w))]
+            doms = w.get("allow_domains")
+            if not isinstance(doms, list) or not doms or any(not isinstance(d, str) or not d or d != d.lower() or "/" in d or ":" in d or "*" in d or d.startswith(".")
+                                                              for d in doms):
+                errs.append("web.allow_domains: 소문자 host(정확한 일치) 목록 — 경로 · 포트 · 와일드카드 · 하위 도메인 점 접두는 안 된다")
+            for k, lo in (("max_fetches", 1), ("max_page_reads", 0), ("max_bytes", 1000)):
+                v = w.get(k)
+                if k in w and (not isinstance(v, int) or isinstance(v, bool) or v < lo):
+                    errs.append(f"web.{k}: {lo} 이상의 정수")
     mx = p.get("max_action")
     if mx not in RISKS:
         errs.append(f"max_action: {RISKS} 중 하나")
@@ -220,13 +256,27 @@ def resolve_bin(bin=None):
     return [sys.executable, b] if str(b).endswith(".py") else [str(b)]
 
 
-def claude_cmd(policy, bin=None):
-    tools = ",".join(policy["tools"])
+def web_mcp_config(policy, root, extra_env=None):
+    """정책 `web:` 칸 → MCP 서버 설정(dict). 서버는 이 env로만 설정된다 — 허용 목록 · 예산 · 실행 루트(저장 위치). extra_env는 시험용(고정 응답 폴더)."""
+    w = policy["web"]
+    env = {"OPSWEB_ROOT": str(root), "OPSWEB_ALLOW": ",".join(w["allow_domains"]), "OPSWEB_MAX_FETCHES": str(w["max_fetches"]),
+           "OPSWEB_MAX_PAGE_READS": str(w["max_page_reads"]), "OPSWEB_MAX_BYTES": str(w["max_bytes"]), **(extra_env or {})}
+    return {"mcpServers": {MCP_NAME: {"command": sys.executable, "args": [str(WEB_SERVER)], "env": env}}}
+
+
+def claude_cmd(policy, bin=None, mcp_config=None):
+    """`claude -p` 명령줄. 웹 도구가 있는 정책이면 `mcp_config`(임시 JSON 경로 — 이 서버 하나)를 `--mcp-config`로 건다. 없으면 MCP는 없다(`--strict-mcp-config`)."""
+    web = "web_fetch" in policy["tools"]
+    tools = ",".join(t for t in policy["tools"] if t != "web_fetch")                  # --tools = 내장 도구만
+    allowed = ",".join([*(t for t in policy["tools"] if t != "web_fetch"), *([f"mcp__{MCP_NAME}__web_fetch"] if web else [])])
     eng = policy["engine"]
-    return [*resolve_bin(bin), "-p", "--output-format", "json", "--system-prompt", policy["_system"],
-            "--json-schema", json.dumps(policy["_schema"], ensure_ascii=False),
-            "--restricted", "--tools", tools, "--allowedTools", tools, "--strict-mcp-config", "--setting-sources", "",
-            "--no-session-persistence", "--model", eng["model"], "--effort", eng["effort"], "--permission-mode", "dontAsk"]
+    cmd = [*resolve_bin(bin), "-p", "--output-format", "json", "--system-prompt", policy["_system"],
+           "--json-schema", json.dumps(policy["_schema"], ensure_ascii=False),
+           "--restricted", "--tools", tools, "--allowedTools", allowed, "--strict-mcp-config", "--setting-sources", "",
+           "--no-session-persistence", "--model", eng["model"], "--effort", eng["effort"], "--permission-mode", "dontAsk"]
+    if web:
+        cmd += ["--mcp-config", str(mcp_config or "<임시 mcp.json>")]
+    return cmd
 
 
 def child_env():
@@ -250,12 +300,13 @@ def _kill(proc):
         pass
 
 
-def run(policy, files, prompt, keep=None, keep_copy=(), bin=None):
+def run(policy, files, prompt, keep=None, keep_copy=(), bin=None, web_env=None):
     """한 번 실행 → {"status": passed | check_failed | run_failed, "output", "errors", "meta", "kept"}.
 
     run_failed = 모델 실행이 안 됨(로그인 · 한도 · 시간 · 모양 · 턴 상한) · check_failed = 출력이 검사에 걸림(정상 동작 — 버린 것).
     keep을 주면 그 폴더에 출력 파일 · keep_copy의 입력 · `inputs.json`(입력 목록: 경로 · 등급 · sha256 · 출처)을 남긴다.
-    입력 사본(사실 프로필 · 원문)은 남기지 않는다 — 원본이 git에 있으니 해시로 가리킨다(D1 사본이 다른 레포 이력에 퍼지지 않게)."""
+    입력 사본(사실 프로필 · 원문)은 남기지 않는다 — 원본이 git에 있으니 해시로 가리킨다(D1 사본이 다른 레포 이력에 퍼지지 않게).
+    웹 도구가 있는 정책이면 임시 MCP 설정(실행 루트 밖)을 만들어 걸고, 서버가 실행 루트에 쓴 `web/` · `web-log.jsonl`(웹 원문 = D0)도 keep에 남긴다. web_env는 시험용 서버 env."""
     lim = policy["limits"]
     meta = {"role": policy["role"], "model": policy["engine"]["model"], "effort": policy["engine"]["effort"]}
     out = {"status": "run_failed", "output": None, "errors": [], "meta": meta, "kept": None}
@@ -264,8 +315,12 @@ def run(policy, files, prompt, keep=None, keep_copy=(), bin=None):
         root.mkdir()
         manifest = stage(policy, root, files)
         meta["inputs"] = [m["path"] for m in manifest]
+        mcp = None
+        if "web_fetch" in policy["tools"]:
+            mcp = Path(td) / "mcp.json"
+            mcp.write_text(json.dumps(web_mcp_config(policy, root, web_env), ensure_ascii=False), encoding="utf-8")
         t0 = time.perf_counter()
-        proc = subprocess.Popen(claude_cmd(policy, bin), cwd=root, env=child_env(), stdin=subprocess.PIPE,
+        proc = subprocess.Popen(claude_cmd(policy, bin, mcp), cwd=root, env=child_env(), stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             so, se = proc.communicate(prompt.encode("utf-8"), timeout=lim["timeout_s"])
@@ -275,6 +330,8 @@ def run(policy, files, prompt, keep=None, keep_copy=(), bin=None):
             so, se = None, b""
             out["errors"] = [f"시간 초과 {lim['timeout_s']}초"]
         meta["seconds"] = round(time.perf_counter() - t0, 1)
+        if (root / "web-log.jsonl").is_file():
+            meta["web_calls"] = len([x for x in (root / "web-log.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()])
         res = None
         if so is not None:
             try:
@@ -305,9 +362,11 @@ def run(policy, files, prompt, keep=None, keep_copy=(), bin=None):
             if keep.exists():
                 shutil.rmtree(keep)
             keep.mkdir(parents=True)
-            for name in (policy["output"], *keep_copy):
+            for name in (policy["output"], *keep_copy, *(("web-log.jsonl",) if policy.get("web") else ())):
                 if (root / name).is_file():
                     shutil.copy2(root / name, keep / name)
+            if policy.get("web") and (root / "web").is_dir():
+                shutil.copytree(root / "web", keep / "web")
             (keep / "inputs.json").write_text(json.dumps({"policy": {"role": policy["role"], "sha256": policy["_sha256"]}, "inputs": manifest},
                                                          ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             out["kept"] = str(keep)

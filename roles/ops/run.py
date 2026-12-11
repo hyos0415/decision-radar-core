@@ -74,15 +74,38 @@ def render_md(report, facts):
     return "\n".join(out) + "\n"
 
 
-def main(argv=None, bin=None, loaded=None):
+def stage2(argv, bin=None, loaded=None, web_env=None):
+    """2단계 = 진단 · 제안 → (통과하고 lookups가 있으면) 찾기 세션. `--no-lookup`이면 진단만 · `--dry-run`은 진단의 dry-run만(모델 · 웹 없음).
+
+    두 세션은 따로다 — 진단은 D2를 보지만 네트워크가 없고, 찾기는 네트워크가 있지만 D2 · 증거가 없다(constraints.md §2-6). 출력은 `~/.decision-radar/ops/<주>/{diagnose,lookup}/`
+    (`--out`을 주면 진단은 그 폴더, 찾기는 그 아래 `lookup/`. `--lookup-out`으로 따로 정할 수 있다). 찾기의 시도 상한은 진단과 따로 센다."""
+    from roles.ops import diagnose, lookup
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("--no-lookup", action="store_true")
+    ap.add_argument("--lookup-out")
+    ap.add_argument("--lookup-policy")
+    mine, rest = ap.parse_known_args(argv)
+    rc = diagnose.main(rest, bin=bin, loaded=loaded)
+    if rc != 0 or mine.no_lookup or "--dry-run" in rest:
+        return rc
+    sub = argparse.ArgumentParser(add_help=False)
+    sub.add_argument("--week")
+    sub.add_argument("--out")
+    known, _ = sub.parse_known_args(rest)
+    diag = Path(known.out) if known.out else diagnose.default_out(known.week)
+    lout = mine.lookup_out or (str(Path(known.out) / "lookup") if known.out else None)
+    largs = ["--week", known.week, "--diag", str(diag)] + (["--out", lout] if lout else []) + (["--policy", mine.lookup_policy] if mine.lookup_policy else [])
+    return lookup.main(largs, bin=bin, web_env=web_env)
+
+
+def main(argv=None, bin=None, loaded=None, web_env=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if "--stage" in argv:   # 2단계(진단 · 제안)는 roles/ops/diagnose.py — 같은 인자를 넘긴다 (HYO-306 2단계)
         i = argv.index("--stage")
         stage = argv[i + 1] if i + 1 < len(argv) else ""
         rest = argv[:i] + argv[i + 2:]
         if stage == "2":
-            from roles.ops import diagnose
-            return diagnose.main(rest, bin=bin, loaded=loaded)
+            return stage2(rest, bin, loaded, web_env)
         if stage != "1":
             raise SystemExit(f"--stage는 1(점검 보고) 또는 2(진단 · 제안)다: {stage!r}")
         argv = rest
