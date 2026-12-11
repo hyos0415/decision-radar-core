@@ -1,6 +1,6 @@
 # 역할 한 장 — 파이프라인 운영 (HYO-306)
 
-상태: **1단계 점검 보고(A0 → 보고서 A1) · 2단계 진단 · 제안(A1) 구현** (2026-12-11, 2단계는 §7 — 가짜 claude로만 검증했고 실제 `claude -p` 실행은 아직 안 했다). 제약 층(`constraints.md`, HYO-290) 위의 두 번째 역할. 첫 역할(법무, `role-legal.md`)이 만든 틀 — 정책 파일 `roles/ops.yaml` · 실행기 `roles/policy.py` · 코드 검사 · 가짜 claude 오프라인 테스트 — 을 그대로 쓴다.
+상태: **1단계 점검 보고(A0 → 보고서 A1) · 2단계 진단 · 제안(A1) 구현** (2026-12-11, 2단계는 §7 · 찾은 사실의 저장소는 §9 — 가짜 claude로만 검증했고 실제 `claude -p` 실행은 아직 안 했다). 제약 층(`constraints.md`, HYO-290) 위의 두 번째 역할. 첫 역할(법무, `role-legal.md`)이 만든 틀 — 정책 파일 `roles/ops.yaml` · 실행기 `roles/policy.py` · 코드 검사 · 가짜 claude 오프라인 테스트 — 을 그대로 쓴다.
 
 페르소나(한 줄): 숫자를 지어내지 않고 이상한 것만 짚어 주는 야간 당직 운영자.
 
@@ -217,7 +217,7 @@ D2(민감) + 믿을 수 없는 웹 글 + 밖으로 나가는 요청이 한 세�
 
 - 입력: `lookups.json` 하나(D1). D2 · 증거 없음 · 도구: 내장 `WebSearch` + 우리 MCP `web_fetch` + `Read` · `Grep` · `Glob`(실행 루트 안 — 저장된 웹 원문을 다시 읽게). `max_action: A1`(제안만) · 엔진 `claude-sonnet-5-5` medium · 25턴 · 600초 · 주 2회(**진단과 따로** 센다 — `lookup/attempts.jsonl`)
 - 출력(`found.json`): `facts: [{lookup_id, subject, claim(한국어 한 문장), source_url, quote(원문 그대로), valid_until(YYYY-MM-DD)}]` + `unresolved: [{lookup_id, reason}]` — 질문마다 둘 중 정확히 한 곳. 확인일(`checked`)은 모델이 쓰지 않고 코드가 web-log에서 붙인다(그 주소를 처음 성공으로 연 날)
-- 정책의 `web:` 칸: `allow_domains`(huggingface.co · github.com · raw.githubusercontent.com · api.github.com · pypi.org · registry.npmjs.org · www.npmjs.com · docs.anthropic.com · www.anthropic.com · support.anthropic.com · platform.openai.com · help.openai.com — host **정확한 일치**, 하위 도메인 자동 허용 없음) · `max_fetches` 8 · `max_page_reads` 6 · `max_bytes`(페이지당)
+- 정책의 `web:` 칸: `allow_domains`(huggingface.co · github.com · raw.githubusercontent.com · api.github.com · pypi.org · registry.npmjs.org · www.npmjs.com · docs.anthropic.com · www.anthropic.com · support.anthropic.com · support.claude.com · docs.claude.com(12/11 첫 실제 실행 뒤 더함 — 도움말 · 문서의 지금 주소) · platform.openai.com · help.openai.com — host **정확한 일치**, 하위 도메인 자동 허용 없음) · `max_fetches` 8 · `max_page_reads` 6 · `max_bytes`(페이지당)
 - **가드 열기** — `roles/ops/web_fetch_mcp.py`(stdio MCP 서버, 도구 `web_fetch(url, offset=0)`). 집행은 전부 코드: https만 · userinfo 금지 · 443 아닌 포트 금지 · host 정확한 일치 · **redirect는 직접 따라가며 매 hop 허용 목록 검사**(밖이면 거절 · 순환 · 5번 초과 거절) · 열기 예산(**거절도 센다**) · 이어 읽기(offset)는 저장본에서 읽고 따로 작은 예산 · 타임아웃 20초 · 받는 양 상한 · 글(text · json · xml)만 · HTML은 글자로(`collector/item.html_to_text` 재사용). 원문은 실행 루트 `web/<n>.txt`에 저장하고 호출마다 `web-log.jsonl`에 `{n, url, final_url, status, ok, bytes, sha256, at, refused, offset}`(거절도). 한 번에 돌려주는 글은 4만 자 안팎이고 넘으면 offset 안내. 설정은 부모(`policy.run`)가 임시 MCP 설정 JSON(실행 루트 밖)의 env로 넘긴다 — 시험용 고정 응답(`OPSWEB_FIXTURES`)은 부르는 쪽이 줄 때만 들어간다
 - 명령줄: `--tools Read,Grep,Glob,WebSearch` · `--allowedTools …,mcp__opsweb__web_fetch` · `--mcp-config <임시 JSON>` + `--strict-mcp-config` · `--restricted` · `--setting-sources ""` 그대로. 내장 `WebFetch`는 주지 않는다 — 어디를 몇 번 여는지를 우리 코드가 정해야 해서다
 - 검사 `check_facts`(`roles/ops/check_facts.py`, 정책 `checks`): `source_url`이 허용 도메인(https) 안이고 web-log에 **성공**으로 있다 · `quote`(공백만 무시, 12자 이상)가 **그 주소의 저장 원문**에 글자 그대로 있다(다른 주소의 원문에만 있으면 실패) · `valid_until`이 확인일 + 1일 ~ + 180일 · 질문 누락 · 겹침 · 없는 `lookup_id` 금지 · 모델이 쓴 칸(`risk` · `checked`) 실패. `claim`에는 단정 어휘 규칙을 걸지 않는다(사실 문장이라서다)
@@ -235,4 +235,87 @@ D2(민감) + 믿을 수 없는 웹 글 + 밖으로 나가는 요청이 한 세�
 - 허용 도메인 안의 GET 요청 자체가 통로일 수 있다는 점은 위 분리로 막는다 — 찾기 세션에 보낼 비밀이 없다. 주소의 쿼리 문자열은 코드가 따로 막지는 않는다
 - HTML → 글 변환이 거칠다 — 실제 페이지(PyPI · Hugging Face 모델 페이지)에서 앞 4만 자가 내비게이션 · 속성 조각으로 차고 본문(모델 카드)은 뒤에 있다. 이어 읽기 예산 6과 `Grep`(저장본)으로 찾게 하지만, 첫 실제 실행에서 모델 카드를 못 찾아 `unresolved`가 많이 나오면 변환을 다듬는다(본문 영역 우선 · 내비게이션 제거)
 - 첫 실제 `claude -p` 실행을 하지 않았다 — 질문의 질 · 인용을 원문에서 그대로 옮기는지 · 25턴 · 8번 열기가 맞는지는 돌려 봐야 안다
-- **다음 단계(이 PR 밖)**: 사실 저장소 — ADR repo `radar-technologies.yaml`의 `facts` 칸에 3단계의 `record_fact` PR이 쓰고(출처 · 확인일 · 유효 기간) · 진단 세션이 기록된 사실을 증거로 읽는다(유효 기간이 지나면 다시 찾는다). 그때까지 `fact-proposals.md`는 사람이 읽는 제안이다
+- **다음 단계**: 사실 저장소 — **§9로 이어졌다.** 저장소는 `radar-technologies.yaml`의 `facts` 칸이 아니라 ADR repo 루트의 별도 파일 `radar-facts.yaml`(사용자 결정 2026-12-11)이고, 반영 도구(`record_facts`, 로컬)와 진단의 `known-facts` 증거까지 구현했다. 3단계의 자동 PR은 아직이다
+
+## 9. 사실 저장소 — 찾은 사실이 쌓이는 곳 (A1, 2026-12-11, HYO-306 순서 2)
+
+§8의 `record_fact` 제안(`lookup/fact-proposals.json`)을 **어디에 어떻게 쌓고 다음 진단이 어떻게 읽나**. 사용자 결정(12/11): 승인한 사실의 원본은 **ADR repo 루트 `radar-facts.yaml`**(YAML-LD) 한 파일이다. 3단계의 자동 PR은 이 PR 밖이고, 이 단계는 로컬 반영 도구까지다.
+
+### 9.1 어디에 — 그리고 왜 이 자리인가
+
+| 후보 | 고르지 않은 이유 |
+|---|---|
+| 등록부 `radar-technologies.yaml`의 `facts` 칸 | 사실의 대상은 대개 **등록부에 아직 없는** 새 기술 · 요금제다(W50: Fable 5.2의 Pro 구독 불가 · Nemotron rerank의 CUDA 전용). 기술 개체를 먼저 만들어야 사실을 적을 수 있는 순서가 거꾸로다. 기술 분류 파일이 사실 변경(만료마다 다시 씀)으로 시끄러워지는 것도 싫다 |
+| 앱 DB(Postgres) | **원본은 git**이다(`db.md`). DB는 앱의 상태 저장소이지 사람이 diff로 검토해 merge한 기록의 원본이 아니다. 운영 역할 · 사슬은 **앱(=DB) 밖에서도 돈다**(앱이 꺼진 화요일에도 W51 점검은 돈다) |
+| **ADR repo 루트 별도 파일 `radar-facts.yaml`** (택함) | 승인 = **PR merge** — 사람이 diff에서 출처 · 인용을 보고 merge한다. 위 두 후보의 약점이 없다. `radar-technologies.yaml` · `radar-slots.yaml`과 같은 자리 · 같은 형식(YAML-LD)이라 도구가 이미 있다 |
+
+택한 이유 셋: (1) 승인 = PR merge, 사람이 출처 · 인용을 diff로 본다 (2) 원본은 git (3) 운영 역할 · 사슬은 앱 밖에서도 돈다. 데이터는 ADR repo, 스키마 · 검사 · 반영 도구는 이 레포 — 기술 분류와 같은 나눔이다(`data-registry.md` §5-2). 등록부 빌드(`registry/build.py` → `registry.json`)에는 **넣지 않았다** — 기술 분류와 같이 데이터가 ADR repo에 있어 빌드가 읽을 수 없고, 실행 경로는 RDF 없이 파일을 그냥 YAML로 읽는다. 스키마(`ontology.ttl` · `shapes.ttl`)는 등록부 안에 있어서 `registry.json`의 `sources_sha256`만 바뀐다. 공개 내보내기(`scripts/export_public.py`)는 이 레포 파일만 다루므로 `radar-facts.yaml`은 대상이 아니다 — 앞으로 ADR repo 파일을 내보낼 때도 넣지 않는다(검토한 사실 · 출처가 나간다).
+
+### 9.2 형식 — `radar-facts.yaml` (`registry/facts.py`)
+
+YAML-LD, `radar-technologies.yaml`과 같은 결. 머리 주석(무엇 · 누가 쓰나 · 쓰는 규칙 · 검사 명령) + `"@context"` + `"@graph"`. 개체 하나:
+
+```yaml
+  - "@id": "fact:claude-fable-5-2-1"
+    "@type": "Fact"
+    about: "Claude Fable 5.2"
+    technology: "tech:claude-fable-5-2"      # 선택 — about이 등록부 라벨 · 별칭과 맞을 때만 코드가 붙인다
+    claim: "Claude Fable 5.2는 Claude Pro 요금제에 포함되지 않는다."
+    source: "https://support.anthropic.com/en/articles/fable-5-2-plans"
+    quote: "It is not included in the Claude Pro plan."
+    checked: "2026-12-11"
+    validUntil: "2027-02-09"
+    foundBy: "ops-lookup 2026-W50"
+    lookup: "Claude Fable 5.2는 Claude Pro 구독 요금제로 쓸 수 있나?"   # 선택
+```
+
+- `@id` = `fact:<about 정규화 이름>-<번호>`(`registry/facts.py` `slug` · `next_id`), 한 번 정하면 바꾸지 않는다. 글자 값은 전부 따옴표(YAML 1.1 함정 — 따옴표 없는 날짜는 글자가 아니다)
+- **`tech` 접두와 속성 이름이 겹쳐** 속성은 `technology`로 했다 — JSON-LD에서 같은 이름을 접두와 속성으로 둘 다 정의하면 `tech:openai` 꼴의 압축 IRI가 깨진다
+- 형식을 정한 상수 `FACT_CONTEXT`(`registry/facts.py`)는 한 곳에만 있다. 실행 경로(진단 · 반영 도구)는 RDF 도구 없이 이 파일을 그냥 YAML로 읽고, `@context`가 상수와 다르면 검사가 실패한다(`radar-technologies.yaml`의 `TECH_CONTEXT`와 같은 이유)
+- 검사 두 층 — `python -m registry.facts ../adr/radar-facts.yaml`
+  - SHACL(`shapes.ttl` `FactShape`, 추론 없음): `about` · `claim` · `source` · `quote` · `checked` · `validUntil` 필수 하나씩 · 날짜는 `xsd:date` · `checked` < `validUntil` · `source`는 `https://` · `quote` 12글자 이상 · `technology`가 있으면 같은 폴더 `radar-technologies.yaml`의 `radar:Technology`
+  - 코드(`facts.code_errors`): `@context` 모양 · `@id` 모양과 중복 · 모르는 키 · 글자가 아닌 값(따옴표 빠짐) · 날짜가 `YYYY-MM-DD`(rdflib이 시각이 붙은 글도 `xsd:date`로 받아 SHACL이 못 잡는다) · **출처 host가 `roles/ops-lookup.yaml` `web.allow_domains` 안**(찾기 세션이 열 수 있는 곳만 출처다) · **`validUntil` − `checked` ≤ 180일**
+  - 두 층은 서로의 안전망이 아니다 — 시험(`registry/tests/test_facts.py`)이 SHACL 몫은 SHACL 단독으로, 코드 몫은 「SHACL은 통과하는데 코드가 걸린다」로 따로 확인한다
+
+### 9.3 흐름
+
+1. **찾기**(§8.4) → `lookup/fact-proposals.json`(`record_fact` 제안 — 확인일은 코드가 web-log에서 붙인 것)
+2. **반영**(로컬, A1) — `python -m roles.ops.record_facts --week 2026-W50 [--ids L1,L2] [--adr ../adr] [--dry-run]`
+   - 반영 전에 제안을 **다시 검사**한다: 그 주 찾기의 `web-log.jsonl` · `web/` 원문으로 `check_facts`를 그대로 돌려 인용 대조 · 허용 도메인 · 유효 기간을 보고, 확인일이 web-log에서 나온 값과 같은지 본다. 사람이 `fact-proposals.json`을 손으로 고쳤으면 여기서 걸린다. 하나라도 걸리면 **아무것도 쓰지 않는다**
+   - **줄 단위로 덧붙인다**(`product/radar/tech_classify.py`의 반영과 같은 방식) — 기존 주석 · 순서 · 따옴표를 건드리지 않는다. 파일이 없으면 머리 주석 + `@context`로 만든다
+   - 같은 `about` + 같은 `source`가 이미 있으면 새 개체를 만들지 않고 그 개체의 `quote` · `checked` · `validUntil` · `foundBy`만 갱신한다(재확인). `claim`이 다르면 건드리지 않고 알린다. 다른 `source`면 새 개체. `about`이 등록부의 라벨 · 별칭과 맞으면(`radar.py`와 같은 정규화) `technology`를 코드가 붙인다. 흐름 모양으로 손으로 적은 개체는 줄 단위로 못 고쳐 쓰지 않고 알린다
+   - 쓴 뒤 `registry/facts.py` 검사를 돌려 실패하면 **파일을 원래대로 되돌리고**(없던 파일이면 지운다) 실패를 보고한다. `--dry-run`은 아무것도 쓰지 않고 임시 폴더에서 검사까지만 본다
+   - git 커밋 · push · PR은 하지 않는다 — 끝에 「ADR repo에서 확인 후 PR」 안내만 낸다(자동 PR은 3단계)
+3. **사람이 PR로 merge**(ADR repo) — diff에서 출처 · 인용을 본다. merge가 승인이다
+4. **다음 진단이 읽는다** — `evidence.py`가 ADR repo에 `radar-facts.yaml`이 있으면 `evidence/known-facts.json`(D1)을 만든다. **오늘 날짜로 코드가** `valid`(전체 칸)와 `expired`(`about` · `claim` · `source` · `validUntil`만 — `quote` 없음)로 나눈다(유효 기간 끝난 당일은 아직 유효). 초안 사전 분류의 모든 항목이 이 파일을 증거로 받는다. 파일이 검사(코드 층)에 걸리면 반쯤 맞는 사실을 쓰지 않고 `errors`에 이유만 적는다. `ops-diagnose.prompt.md`: valid는 근거로 인용해도 된다(인용 대조는 다른 증거와 같다) · expired는 근거가 아니다 — 필요하면 `lookups`로 다시 찾을 질문을 낸다
+5. **만료되면 다시 확인** — 인용이 `known-facts.json`의 `expired` 구간에서**만** 맞으면 `check_proposals`가 진단 전체를 버린다(만료 사실을 근거로 썼다). 다시 찾기로 같은 출처가 재확인되면 2의 갱신 경로로 날짜만 고친다
+- 찾기 세션은 바꾸지 않았다 — 사실 파일을 읽지 않는다. 입력이 검사를 통과한 질문 하나라는 §8.2의 구조(네트워크가 있는 세션에는 보낼 것이 없다)를 건드리지 않는다
+
+회귀: `registry/tests/test_facts.py`(스키마 · SHACL · 코드 — 필수 칸 빠짐 · 날짜 형식 · `checked` ≥ `validUntil` · http · 짧은 인용 · 없는 `technology` · 허용 밖 host · 181일 · `@id` 중복 · `@context` 바뀜 · 따옴표 빠진 날짜가 걸리고 SHACL을 무력화하면(`lessThan` · `minLength`를 빼면) 시험이 실패한다) · `roles/ops/test_record_facts.py`(W50 Fable · Nemotron이 새 파일에 들어가 검사 통과 · 재확인은 개체 수 그대로 줄 네 개만 바뀜 · 기존 주석 보존 · 손으로 고친 제안 16가지가 걸리고 아무것도 안 씀 · 검사 실패 시 원상 복구 · dry-run 무쓰기 · known-facts 유효 · 만료 나눔 · 만료 사실 인용한 진단 실패 · 찾기 → 반영 → 다음 진단 끝까지).
+
+### 9.4 DB는 나중에 · 다음 단계
+
+- **DB에는 나중에** — 조회 사본(화면에서 빠르게 보기)과 제안 · 기각 이력(어떤 제안을 사람이 왜 뺐나)은 DB의 몫이다. 원본은 계속 git. DB 일 4 → 3 순서 뒤 — 역할(이 문서)이 먼저다
+- **첫 실제 실행** — 진짜 `claude -p` 찾기가 W51(12/15) 운영 점검 뒤 처음 낸 제안을 반영해 본다. 인용을 원문에서 그대로 옮기는지 · 모델 카드를 못 찾아 `unresolved`가 많은지는 돌려 봐야 안다
+- **3단계 자동 PR** — `record_fact`(A2 · 에이전트)가 위 2를 부른 뒤 ADR repo에 브랜치 · PR을 연다(merge는 사람). 지금은 사람이 diff를 보고 직접 브랜치를 판다
+- **detect가 사실로 거르기** — detect가 초안을 올리기 전에 유효한 사실(Pro 구독 불가 · CUDA 전용)로 후보를 거른다. 이 PR 밖(detect는 건드리지 않았다)
+- 알고 둔 한계: `claim`이 `quote`에 **뒷받침되는지**(의미)는 검사하지 않는다(§8과 같다 — 사람이 PR에서 본다). `about`이 같은 정규화 이름이어도 서로 다른 판이면(예: 5.2 ↔ 5.20) 사람이 가른다. 같은 `about`·출처의 `claim`이 달라졌는지는 알리기만 한다
+
+## 10. 첫 실제 실행 — W50 재현 (2026-12-11, HYO-306 순서 3)
+
+W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 · 찾기 2. 출력은 `~/.decision-radar/ops/2026-W50/`(첫 판은 `diagnose-run1` · `lookup-run1`에 남김). 두 진단 모두 39턴 · 약 2분, 찾기는 약 30초 · 열기 4~5번.
+
+| 세션 | 결과 |
+|---|---|
+| 진단 1 (이미 아는 사실 없음) | 알파 · Yuanbao 2B는 기각 후보(맞는 이유). Fable · Nemotron은 지어내지 않고 `unsure` + 찾을 질문 |
+| 찾기 1 | 사실 0건 — Fable 공식 도움말이 `support.claude.com`(허용 목록 밖)이라 거절 · Nemotron은 카드 원문(raw README)을 열고도 「MPS에서 도나」에 직접 답하는 문장이 없다며 `unresolved` |
+| 보정 | 허용 도메인에 `support.claude.com` · `docs.claude.com` · 프롬프트에 「질문 그대로의 답이 없어도 원문이 말하는 관련 사실은 낸다」 · 진단 턴 상한 40 → 60 |
+| 찾기 2 | 사실 2건(Fable: Pro는 종량제 크레딧으로만 · Nemotron: CUDA 없으면 RuntimeError) — `check_facts` 통과 → `record_facts`로 ADR repo에 로컬 반영(검사 통과) |
+| 진단 2 (사실 2건 읽음) | **기각 4건 모두 기각 후보**, 맞는 이유 종류로 — Fable `not_on_subscription` · Nemotron `gpu_only`(둘 다 `known-facts.json` 인용) · 알파 `prerelease` · 2B `same_family_bigger` |
+
+본 것:
+- 검사(`check_proposals` · `check_facts`)가 멀쩡한 출력을 버린 오탐은 없었다. 반대로 `claim`이 `quote`보다 넓은 경우가 있었다(Nemotron claim의 「지원 하드웨어 · Linux」는 인용 밖) — 의미 검사를 안 하므로 사람이 ADR PR에서 본다
+- 재현이라 생긴 착시: anthropic 초안(실제로는 채택, adr 0080)이 기각 후보 `wrong_fact`로 나왔다 — 증거의 manifest가 이미 2.18로 올린 **지금** 것이라서. 정기 실행(그 주의 manifest)에서는 생기지 않는다
+- 사람이 아직 결정하지 않은 초안(amazon-ergo · yuanbao-0.6b)의 기각 후보는 맞는지 대 볼 수 없다
+- MedGemma는 HF 게이트 모델(401)이라 카드를 못 읽는다 — `unresolved`가 맞다. 게이트 모델 대책은 아직 없다
+- 루프가 한 바퀴 돌았다: 진단이 모르는 것을 질문으로 → 찾기가 원문 인용 사실로 → 사람 확인 → 다음 진단이 그 사실로 거른다. 남은 것은 ADR repo `radar-facts.yaml` PR(사람) · 3단계 자동 PR · detect가 사실로 거르기

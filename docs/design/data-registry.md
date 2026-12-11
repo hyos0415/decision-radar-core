@@ -73,6 +73,8 @@
 >
 > **어디에 · 어떤 형식으로 (사용자 2026-12-07)**: 기술 분류 **데이터는 ADR repo 루트 `radar-technologies.yaml`** 에 둔다 — 내 결정에 대한 데이터라서다. 자리 `radar-slots.yaml` · 대상 `radar-targets.json`과 같은 자리이고, detect가 분류를 초안과 **같은 PR**에 실을 수 있고(사람은 거부만), 이 레포에서 ADR repo로 복사할 것이 없고, 공개 core(`registry/`는 내보내기 대상)에 검토한 기술 목록이 나가지 않는다. 이 레포 `registry/`에는 **스키마**(`ontology.ttl` · `shapes.ttl`)와 **검사**(`registry/technologies.py`)만 둔다 — 코드는 이 레포, 데이터는 ADR repo인 자리 질의(`pipeline/slots.py` ↔ `radar-slots.yaml`)와 같은 나눔이다. 그래서 §2의 「이름 원본 한 곳」은 둘로 나뉜다: 코드가 수집하는 것의 이름(출처)은 이 레포, 내가 결정하는 것의 이름(기술)은 ADR repo. 형식은 **YAML-LD**(JSON-LD를 YAML로 적은 것, W3C 표준 트랙 초안 2026-03~) — SKOS로 그대로 읽히고(SHACL 검사 유지), `radar.py`는 정해진 `@context` 모양만 PyYAML로 그냥 읽는다(실행 경로에 rdflib 없음 — §4 조건 1). 택하지 않은 것: Turtle(사람이 쓰기 가장 좋지만 `radar.py`가 못 읽어 빌드 · JSON 사본이 필요) · JSON-LD(같은 이점, 주석이 안 되고 diff가 무겁다) · 평범한 YAML(SKOS · SHACL을 잃는다).
 >
+> **사실 파일 `radar-facts.yaml` (사용자 2026-12-11, HYO-306)**: 운영 역할의 찾기 세션이 공개 웹에서 찾은 사실(출처 · 원문 인용 · 확인일 · 유효 기간)의 원본은 ADR repo 루트의 **별도 파일**이다 — 등록부의 `facts` 칸이 아니고 DB도 아니다. 사실의 대상은 대개 등록부에 아직 없는 새 기술 · 요금제라서 기술 개체를 먼저 만들 수 없고, 승인은 PR merge(diff로 출처 · 인용을 본다)이며, 원본은 git이고, 운영 역할은 앱 밖에서도 돈다. 형식은 `radar-technologies.yaml`과 같은 YAML-LD이고 대상이 등록된 기술이면 `technology`(→ `radar:Technology`)로 잇는다. 이 레포 `registry/`에는 스키마(`ontology.ttl`의 `Fact` · `shapes.ttl`의 `FactShape`)와 검사(`registry/facts.py` — SHACL + 허용 도메인 · 180일 같은 코드 검사)만 있다. 등록부 빌드(`registry.json`)에는 넣지 않았다 — 데이터가 ADR repo에 있는 점은 기술 분류와 같다. 설계 `role-ops.md` §9.
+
 > **분류가 자라는 길 (사용자 2026-12-07, HYO-286)**: detect의 classify 단계가 그 실행의 초안 전부를 묶어 모델 한 번으로 분류를 **제안**한다(`product/radar/tech_classify.py` — 판단 근거는 이름이 아니라 초안의 use · affected · 근거 · 본문). 제안은 별도 파일(`tech_proposal`)과 초안 Research Note 한 줄로 보이고, 사람이 초안을 승인하는 커밋에 앱이 분류 파일을 줄 단위로 고쳐 같이 넣는다(주석 · 모양 유지, 고친 뒤 `radar.py load_technologies` 검사). 위의 「같은 PR에 싣는다」는 바꿨다 — 열린 검토 PR 여럿이 같은 파일 끝을 고치면 서로 충돌해서, PR에는 본문으로만 보이고 merge 뒤 앱의 채택 기록 커밋에 들어간다 (`docs/design/hitl-state.md` 허용 목록 변경). 측정: `eval/tech-classify/README.md`.
 
 | 안 | 모양 | 다루는 고장 | 반론 |
@@ -136,6 +138,7 @@ registry/
   ontology.ttl        OWL 스키마 — 클래스 · 속성 · domain/range · 쓰는 SKOS 공리 몇 줄
   sources.ttl         출처 (첫 조각)
   technologies.py     기술 분류 검사 — 데이터는 ADR repo radar-technologies.yaml (YAML-LD, §5-2 변경 2026-12-07 HYO-285)
+  facts.py            사실 파일 검사 — 데이터는 ADR repo radar-facts.yaml (YAML-LD, 찾은 사실 · 출처 · 인용 · 유효 기간, HYO-306, role-ops.md §9)
   components.ttl      component (뒤)
   shapes.ttl          SHACL 모양
   build.py            Turtle → 추론(owlrl) → 검사(pySHACL) → registry.json   [--check]

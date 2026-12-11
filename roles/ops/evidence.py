@@ -28,6 +28,7 @@ if __package__ in (None, ""):
 
 import yaml  # noqa: E402
 
+from registry import facts as factstore  # noqa: E402   (사실 저장소 radar-facts.yaml — RDF 없이 그냥 YAML로 읽는 함수만 쓴다)
 from roles.ops import facts as factsmod  # noqa: E402
 
 REPO = factsmod.REPO
@@ -80,8 +81,9 @@ def slug(s):
 class Env:
     """증거를 모을 곳 — 테스트는 임시 폴더로 바꿔 끼운다."""
 
-    def __init__(self, week, snapshots=None, last_weekly=None, data_dir=None, adr=None, repo=None):
+    def __init__(self, week, snapshots=None, last_weekly=None, data_dir=None, adr=None, repo=None, today=None):
         self.week = week
+        self.today = today or dt.date.today()          # 사실의 유효 · 만료를 가르는 날 — 코드가 정한다(모델이 아니다). 테스트는 바꿔 끼운다
         self.snapshots = Path(snapshots or os.environ.get("RADAR_SNAPSHOT_REPO") or REPO.parent / "radar-snapshots")
         self.last_weekly = Path(last_weekly or REPO / "collector" / "out" / "last-weekly.json")
         # 운영 기록(collector/out · pipeline/out)이 있는 레포 — last-weekly.json이 가리키는 곳. 못 찾으면 이 레포
@@ -542,6 +544,29 @@ def corpus_items(env, week, ids):
     return found
 
 
+KNOWN_FACTS = "known-facts.json"
+FACT_VALID_KEYS = ("@id", "about", "technology", "claim", "source", "quote", "checked", "validUntil", "foundBy")
+FACT_EXPIRED_KEYS = ("@id", "about", "claim", "source", "validUntil")      # 만료 사실은 인용 근거가 아니다 — quote는 넣지 않는다
+
+
+def known_facts(env):
+    """ADR repo radar-facts.yaml → 진단에 보여 줄 「이미 아는 사실」 (D1) 또는 None(파일이 없다). 오늘 날짜로 **코드가** 유효 · 만료로 가른다.
+    파일이 검사(registry/facts.py 코드 검사)에 걸리면 반쯤 맞는 사실을 쓰지 않는다 — valid · expired를 비우고 errors에 적는다. 파일 모양: errors · valid · expired 순서(만료가 끝 — check_proposals가 줄로 가른다)."""
+    p = env.adr / factstore.FACT_FILE
+    if not p.is_file():
+        return None
+    doc, err = factstore.read_doc(p)
+    errs = [err] if err else factstore.code_errors(doc)
+    valid, expired = [], []
+    if not errs:
+        v, x = factstore.split_by_date(doc, env.today)
+        valid = [{k: e[k] for k in FACT_VALID_KEYS if k in e} for e in v]
+        expired = [{k: e[k] for k in FACT_EXPIRED_KEYS if k in e} for e in x]
+    return {"today": env.today.isoformat(), "source": f"ADR repo {factstore.FACT_FILE}", "errors": errs,
+            "how_to_read": "valid는 근거로 인용해도 된다(quote는 그 출처 원문의 글자 그대로). expired는 근거가 아니다 — 필요하면 lookups로 다시 찾을 질문을 낸다",
+            "valid": valid, "expired": expired}
+
+
 def triage_evidence(b, fl, facts, loaded):
     env = b.env
     seq = int(fl["id"].split(":")[1])
@@ -569,11 +594,16 @@ def triage_evidence(b, fl, facts, loaded):
                       "tech_id": ((y or {}).get("tech_proposal") or {}).get("id"), "broader": ((y or {}).get("tech_proposal") or {}).get("broader"),
                       "sources": (y or {}).get("sources")})
     b.add_json(fid, f"triage/run-{seq}-drafts.json", table, f"{loaded['where']} seq {seq} + ADR repo .radar/items", "같은 실행의 초안 표 (같은 계열 · 겹침을 대 보라고, 코드가 만든 요약)")
+    kf = known_facts(env)
+    kf_rel = None
+    if kf is not None:      # 이미 아는 사실 — 모든 초안 분류에서 보인다 (유효는 근거 · 만료는 다시 찾을 대상)
+        kf_rel = b.add_json(fid, KNOWN_FACTS, kf, env.adr / factstore.FACT_FILE,
+                            f"ADR repo {factstore.FACT_FILE} — 오늘({env.today.isoformat()}) 기준으로 코드가 유효 · 만료로 나눴다 (만료 칸에는 quote가 없다)", max_lines=400)
     for dr in drafts:
         adr = str(dr.get("adr"))
         path, y = ymap.get(adr, (None, None))
         iid = (y or {}).get("id") or f"adr-{adr}"
-        files = []
+        files = [kf_rel] if kf_rel else []
         if y:
             files.append(b.add_json(fid, f"triage/{iid}/item.json", item_view(y), path,
                                     "항목 yaml — fingerprint · stack · 닫힘 상태 · 사람의 결정은 뺐다 (분류는 사람이 정하기 전 것)"))

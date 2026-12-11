@@ -4,6 +4,7 @@
 - `facts.json` — 한 주의 운영 사실. `flags`가 코드가 세운 「사람이 볼 것」 후보다(`level`: fault 고장 · gap 확인 못 함 · note 알림)
 - `evidence.json` — 증거 목록. `flags.<id>.files`가 그 깃발의 증거 파일, `withheld`가 못 넣은 것(이유 포함), `missing`·`notes`가 찾지 못한 것. `files.<경로>.truncated`가 있으면 잘린 파일이다. `items`는 초안 사전 분류 대상이다
 - `evidence/` — 증거 원문. 파일 이름이 곧 `evidence.json`의 키다
+- `evidence/known-facts.json` — **이미 아는 사실**(ADR repo `radar-facts.yaml`, 사람이 PR로 merge한 것)을 코드가 오늘 날짜로 `valid`(유효)와 `expired`(만료)로 나눈 것. 파일이 있을 때만 있고 초안 사전 분류(`triage`)마다 보인다. `errors`가 비어 있지 않으면 파일이 검사에 걸린 것이니 쓰지 않는다
 - `evidence-d2/<repo>/` — 감시 대상 repo의 manifest · 스택 절 · LICENSE(소스 코드는 없다). 초안이 쓴 사실(라이선스 · 버전 · 의존성)을 맞대어 볼 때만 읽는다. `evidence.json`에서 등급이 D2다. **이 세션은 인터넷에 못 나간다**
 
 ## 낼 것 (`proposals.json`, 출력은 코드로 검사한다 — 하나라도 어기면 통째로 버려진다)
@@ -32,6 +33,11 @@
 - `flag_id` 또는 `item_id` — **하나만**. facts · evidence에 있는 것
 - 질문은 인터넷에 나간다. **감시 대상 repo의 이름 · 파일 내용(`evidence-d2/`에서 읽은 낱말)을 질문 · 이유에 쓰지 않는다** — 공개 기술 이름(모델 · 라이브러리 · 요금제)만. D2에만 있는 낱말이 있으면 검사가 통째로 버린다
 - `d2` 칸은 쓰지 않는다 — 인용이 D2 파일에서 왔는지는 코드가 본다. `record_fact`는 고르지 않는다(찾은 사실에서 코드가 만든다)
+
+### 이미 아는 사실 쓰는 법 (`evidence/known-facts.json`)
+- `valid`의 사실은 근거로 인용해도 된다 — `quote`(file은 `evidence/known-facts.json`)로 대면 되고, 인용 대조는 다른 증거와 똑같다. 사실의 출처 · 확인일 · `validUntil`을 `reasons`나 `unknown`에 같이 적으면 사람이 믿을 만큼 보기 쉽다
+- `expired`의 사실은 **근거가 아니다** — 만료됐으니 지금도 맞는지 모른다. 그 항목은 `unsure`로 두고 `lookups`에 다시 확인할 질문을 낸다. 만료된 사실을 근거로 인용하면 검사가 통째로 버린다(만료 칸에는 `quote`가 없으니 `claim` 따위를 인용하는 것이 그 모양이다)
+- 사실의 `about`이 이 항목의 대상과 **같은 것인지**(이름 · 판 · 요금제)를 먼저 본다 — 비슷한 이름의 다른 것의 사실을 끌어 쓰지 않는다
 
 ## 지킬 것
 - 증거에 없는 것을 쓰지 않는다. 숫자(두 자리 이상)는 facts · 증거에 나오는 것만. 모르면 `unknown`

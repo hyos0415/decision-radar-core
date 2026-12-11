@@ -97,3 +97,64 @@ skos:hiddenLabel a owl:AnnotationProperty ; rdfs:subPropertyOf rdfs:label .
 skos:broaderTransitive a owl:ObjectProperty, owl:TransitiveProperty .
 skos:broader a owl:ObjectProperty ; rdfs:subPropertyOf skos:broaderTransitive ; owl:inverseOf skos:narrower .
 skos:narrower a owl:ObjectProperty .
+
+# ── 사실 (HYO-306, docs/design/role-ops.md §9) ──
+# 파이프라인 운영 역할(찾기 세션)이 공개 웹에서 찾은 사실 — 출처 · 원문 인용 · 확인일 · 유효 기간을 붙여 기록한다.
+# 데이터는 이 레포가 아니라 ADR repo 루트 radar-facts.yaml(YAML-LD)에 있다 (기술 분류와 같은 나눔). 검사: registry/facts.py (이 온톨로지 + shapes.ttl).
+# 사실의 대상이 등록부에 있는 기술이면 technology로 잇는다 — 새 기술 · 요금제는 대개 아직 없어서 about(공개 이름, 글자)만 있다.
+
+radar:Fact a owl:Class ;
+    rdfs:label "사실"@ko ;
+    rdfs:comment "찾은 사실 하나 — 무엇에 대한(about) 어떤 주장(claim)을 어느 출처(source)의 원문 인용(quote)으로 어느 날(checked) 확인했고 언제까지(validUntil) 믿는가."@ko .
+
+radar:about a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:string ;
+    rdfs:label "무엇에 대한"@ko ;
+    rdfs:comment "사실의 대상 — 공개 이름(글자). 등록부에 없는 새 기술 · 요금제도 적을 수 있다."@ko .
+
+radar:technology a owl:ObjectProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range radar:Technology ;
+    rdfs:label "등록된 기술"@ko ;
+    rdfs:comment "대상이 등록부의 기술이면 그 기술. 선택. 반영 도구가 about이 라벨 · 별칭과 맞을 때 붙인다."@ko .
+
+radar:claim a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:string ;
+    rdfs:label "주장"@ko ;
+    rdfs:comment "사실을 한 문장으로."@ko .
+
+radar:source a owl:ObjectProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:label "출처"@ko ;
+    rdfs:comment "원문 주소 (https). 찾기 정책의 허용 도메인 안이어야 한다 — 코드 검사 (registry/facts.py)."@ko .
+
+radar:quote a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:string ;
+    rdfs:label "원문 인용"@ko ;
+    rdfs:comment "그 주소의 원문에 글자 그대로 있는 문장 (공백 차이만 무시)."@ko .
+
+radar:checked a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:date ;
+    rdfs:label "확인일"@ko .
+
+radar:validUntil a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:date ;
+    rdfs:label "유효 기간 끝"@ko ;
+    rdfs:comment "이 날까지 믿는다. 지나면 다시 찾는다. 확인일 + 180일을 넘지 않는다 (코드 검사)."@ko .
+
+radar:foundBy a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:string ;
+    rdfs:label "찾은 곳"@ko ;
+    rdfs:comment "예: ops-lookup 2026-W50."@ko .
+
+radar:lookup a owl:DatatypeProperty ;
+    rdfs:domain radar:Fact ;
+    rdfs:range xsd:string ;
+    rdfs:label "질문"@ko ;
+    rdfs:comment "이 사실을 찾게 한 질문 글. 선택."@ko .
