@@ -8,6 +8,9 @@
 - 출력 폴더 기본 `~/.decision-radar/ops/<주>/diagnose/` — 1단계 보고서 폴더 아래. 증거에는 운영 기록 원문(D1)이 들어 있으니 git · 다른 레포 이력으로 퍼지지 않는 앱 데이터 폴더다
 - 남기는 것: facts.json · evidence.json · evidence/ · result.json · attempts.jsonl(정책 sessions_per_week로 센다) · run/(모델 출력 원본 · inputs.json). proposals.json · .md는 **통과했을 때만**
 - 종료 코드 0 = 통과, 1 = 모델 실행 실패 · 검사 실패(정상 동작 — 버린 것), 2 = 시도 상한을 넘어 실행하지 않음
+- 증거에 D2(감시 대상 repo의 좁은 파일, `evidence-d2/`)가 들어 있다. 인용이 D2 파일에서 왔으면 **코드가** 그 진단 · 분류에 `d2: true`를 붙인다(`mark_d2` — 모델이 쓰면 검사가 실패시킨다).
+  3단계가 이슈 · PR을 만들 때 `d2: true`인 제안의 인용은 싣지 않는다(constraints.md §2-6: D2는 구독 엔진에는 들어가도 되지만 공유 저장 · 게시 경로로는 안 나간다. 이 폴더(앱 데이터 폴더)는 허용)
+- 통과한 제안의 `lookups`(웹에서 찾아볼 질문)는 찾기 세션(`roles/ops/lookup.py`, D2 없음 · 네트워크 있음)이 이어받는다 — `run --stage 2`가 이어서 부른다
 - 이 단계는 아무것도 고치지 않는다 — 제안의 위험도 · 누가 하나는 코드 표(roles/ops/actions.py)가 붙여 마크다운에 적을 뿐이다
 """
 import argparse
@@ -46,6 +49,24 @@ def staged_files(out, ev):
     return files
 
 
+def mark_d2(out, ev):
+    """인용이 D2 파일에서 온 진단 · 분류에 `d2: true`를 코드가 붙인다 (모델이 쓴 d2는 check_proposals가 이미 실패시켰다). → 붙인 개수"""
+    d2 = {f for f, m in ev["files"].items() if m["grade"] == "D2"}
+    n = 0
+    for d in out["diagnoses"]:
+        if any(q["file"] in d2 for q in d["observed"]):
+            d["d2"] = True
+            n += 1
+    for t in out["triage"]:
+        if any(q["file"] in d2 for q in t["reasons"]):
+            t["d2"] = True
+            n += 1
+    return n
+
+
+D2_NOTE = "D2 인용 — 이슈 · PR에 싣지 않는다"
+
+
 def render_md(p, facts, ev):
     """통과한 진단 · 제안 → 사람이 읽는 마크다운. 위험도 · 누가 하나는 코드 표에서 붙는다 — 모델이 쓴 것이 아니다."""
     w = facts["app_runs"]["window"]
@@ -61,6 +82,8 @@ def render_md(p, facts, ev):
         fl = flags[d["flag_id"]]
         out += [f"### `{d['flag_id']}` — {fl['text']}", "", f"({fl['level']})", "", "**관찰** (증거 원문)", ""]
         out += [f"- 「{q['quote']}」 — `{q['file']}`" for q in d["observed"]]
+        if d.get("d2"):
+            out += ["", f"> {D2_NOTE}"]
         out += ["", f"**가설** (확신 {d['confidence']}): {d['hypothesis']}", ""]
         if d["proposed"]:
             out += ["**제안**", "", "| 행동 | 대상 | 내용 | 위험도 | 누가 |", "|---|---|---|---|---|"]
@@ -77,12 +100,17 @@ def render_md(p, facts, ev):
         out += ["기각은 사람이 정한다 — 아래는 후보와 근거 인용이다.", "", "| 항목 | 분류 | 이유 종류 | 근거 |", "|---|---|---|---|"]
         for t in p["triage"]:
             why = "<br>".join(f"「{q['quote'][:90]}」 `{q['file'].split('/', 1)[-1]}`" for q in t["reasons"]) or "—"
+            if t.get("d2"):
+                why += f"<br>({D2_NOTE})"
             out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.TRIAGE_RULES[t['rule']]}) | {why} |")
         out.append("")
     else:
         out += ["이번 주 사전 분류할 초안이 없다.", ""]
     if p["unknown"]:
         out += ["## 알 수 없는 것", ""] + [f"- {x}" for x in p["unknown"]] + [""]
+    if p.get("lookups"):
+        out += ["## 웹에서 찾아볼 것", "", "찾기 세션(D2 없음 · 공개 웹만)이 이어받는다 — 결과는 `lookup/`.", ""]
+        out += [f"- `{x['id']}` ({x.get('flag_id') or x.get('item_id')}): {x['question']} — {x['why']}" for x in p["lookups"]] + [""]
     out += ["## 증거 묶음", "",
             f"파일 {ev['totals']['files']}개 · {ev['totals']['bytes']}바이트 · 못 넣은 것 {len(ev['withheld'])}건 (D2 · D3 · 상한). 목록은 `evidence.json`."]
     for x in ev["withheld"]:
@@ -139,9 +167,10 @@ def main(argv=None, bin=None, loaded=None):
     for name in ("proposals.json", "proposals.md"):   # 지난 시도의 통과본이 이번 사실과 어긋난 채 남지 않게
         (out / name).unlink(missing_ok=True)
     if res["status"] == "passed":
+        nd2 = mark_d2(res["output"], ev)
         (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         (out / "proposals.md").write_text(render_md(res["output"], facts, ev), encoding="utf-8")
-        print(f"  통과 → {out / 'proposals.md'}")
+        print(f"  통과 → {out / 'proposals.md'}" + (f" · D2 인용이 든 제안 {nd2}건(d2 표시)" if nd2 else "") + (f" · 찾을 것 {len(res['output']['lookups'])}건" if res["output"]["lookups"] else ""))
         return 0
     print(f"  {res['status']} — 제안을 사람에게 보내지 않는다 ({out / 'result.json'})")
     for e in res["errors"][:8]:

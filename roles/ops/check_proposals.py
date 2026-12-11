@@ -10,6 +10,10 @@
   5. 초안 — triage의 item이 evidence.json의 items에 있고 빠짐 · 겹침이 없다 · reject_candidate는 rule이 none이 아니고 reasons가 하나 이상 · keep은 rule이 none
   6. 단정 — hypothesis · detail에 단정 어휘(ASSERT)가 있으면 실패. 「원인은 ~이다」는 한 문장에 헤지(HEDGE)가 없을 때만
   7. 숫자 — hypothesis · detail의 두 자리 이상 숫자는 facts · 증거 어디엔가 있다
+  8. 찾기 질문(lookups, HYO-306 2단계 보강) — 최대 5개 · 질문 120자 이하 · id 유일 · flag_id 또는 item_id 하나가 있는 깃발 · 초안을 가리킨다 · 키 모양 글자 없음 ·
+     **D2에만 있는 낱말 금지**: 질문 · 이유에 있는 낱말(4자 이상 영숫자 · `._-`)이 D2 증거 파일(evidence-d2/)에 있고 D1 입력(facts.json · evidence/ 아래)에는 어디에도 없으면 실패한다.
+     찾기 세션은 네트워크가 있으니 D2에서 온 말이 질문으로 밖에 나가면 안 된다 — 이유(오류 문구)에는 그 낱말을 쓰지 않는다(「D2에만 있는 낱말」이라고만)
+  9. 모델이 쓰면 안 되는 것 — `d2` 칸(코드가 인용이 D2 파일에서 왔는지 보고 붙인다 · 3단계가 그 제안의 인용을 이슈 · PR에 싣지 않게) · `record_fact` 행동(찾기 세션의 통과한 사실에서 코드가 만든다)
 
 넣지 않은 것(알고 둔다): 1단계의 영문 낱말 검사 — 첫 실제 실행 전에 멀쩡한 출력을 버릴 위험이 가장 큰 검사라, 진단은 인용 대조에 맡긴다.
 검사하지 않는 것: 인용이 가설을 **뒷받침하는지**(의미) · 한 자리 숫자 · 가설의 어조(단정 어휘 밖).
@@ -23,9 +27,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from roles.ops import actions as act  # noqa: E402
+from roles.ops import evidence as evmod  # noqa: E402   (키 모양 글자 검사 redact만)
 
 MUST = ("fault", "gap")
 MIN_QUOTE = 6
+MAX_LOOKUPS = 5
+MAX_QUESTION = 120
+MAX_WHY = 300
+TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-]*")
+LOOKUP_ID = re.compile(r"^[A-Za-z0-9_\-]{1,20}$")
 NUM = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 # 단정 어휘 — 가설을 사실처럼 쓴 것. 짧은 정규식 목록이고, 걸려도 시도 한 번을 잃을 뿐(sessions_per_week 2)이라 보수적으로 둔다.
 # 「반드시」 「~해야 한다」는 제안 문장에 흔해 넣지 않았다. 「원인」은 「원인 후보」 「원인일 수 있다」처럼 가설로는 쓸 수 있으니 「원인은 ~이다」 모양만 막는다
@@ -37,6 +47,16 @@ HEDGE = re.compile(r"수\s*있|것으로\s*보|보인다|듯하|가설|후보|�
 
 def norm(s):
     return re.sub(r"\s+", "", s)
+
+
+def tokens(text):
+    """4자 이상 영숫자 · `._-` 낱말(소문자, 끝의 `._-`는 뗀다) — D2에만 있는 낱말 검사용."""
+    out = set()
+    for t in TOKEN.findall(text or ""):
+        t = t.rstrip("._-").lower()
+        if len(t) >= 4:
+            out.add(t)
+    return out
 
 
 def _read(p):
@@ -83,8 +103,10 @@ def check(root):
     except ValueError as e:
         return [f"JSON이 아니다: {e}"]
     errs = []
-    if not isinstance(p, dict) or set(p) != {"week", "diagnoses", "triage", "unknown"}:
-        return [f"형식: 칸이 week · diagnoses · triage · unknown이어야 한다 (지금 {sorted(p) if isinstance(p, dict) else type(p).__name__})"]
+    if isinstance(p, dict) and "d2" in p:
+        return ["형식: d2 칸은 코드가 붙인다 — 모델이 쓰면 실패한다"]
+    if not isinstance(p, dict) or set(p) != {"week", "diagnoses", "triage", "unknown", "lookups"}:
+        return [f"형식: 칸이 week · diagnoses · triage · unknown · lookups여야 한다 (지금 {sorted(p) if isinstance(p, dict) else type(p).__name__})"]
     if p["week"] != facts.get("week"):
         errs.append(f"형식: week {p['week']!r} ≠ facts의 {facts.get('week')!r}")
     if not isinstance(p["unknown"], list) or any(not isinstance(x, str) for x in p["unknown"]):
@@ -128,6 +150,9 @@ def check(root):
     for i, d in enumerate(diags):
         w = f"diagnoses[{i}]"
         need = {"flag_id", "observed", "hypothesis", "confidence", "proposed", "unknown"}
+        if isinstance(d, dict) and "d2" in d:
+            errs.append(f"{w}: d2 칸은 코드가 붙인다 — 모델이 쓰면 실패한다")
+            continue
         if not isinstance(d, dict) or set(d) != need:
             errs.append(f"{w}: 칸이 {sorted(need)}이어야 한다")
             continue
@@ -159,6 +184,8 @@ def check(root):
                 continue
             if a["kind"] not in act.ACTIONS:
                 errs.append(f"{wa}: kind {a['kind']!r}가 행동 표에 없다 (roles/ops/actions.py)")
+            elif a["kind"] in act.FACT_KINDS:
+                errs.append(f"{wa}: kind {a['kind']!r}는 찾기 세션의 통과한 사실에서 코드가 만든다 — 진단이 고르는 행동이 아니다")
             if not a["target"].strip() or norm(a["target"]) not in corpus:
                 errs.append(f"{wa}: target {a['target']!r}가 facts · 증거에 나오지 않는다")
             prose(a["detail"], f"{wa}.detail")
@@ -175,6 +202,9 @@ def check(root):
     got = {}
     for i, t in enumerate(tri):
         w = f"triage[{i}]"
+        if isinstance(t, dict) and "d2" in t:
+            errs.append(f"{w}: d2 칸은 코드가 붙인다 — 모델이 쓰면 실패한다")
+            continue
         if not isinstance(t, dict) or set(t) != {"item", "suggestion", "rule", "reasons"}:
             errs.append(f"{w}: 칸이 item · suggestion · rule · reasons여야 한다")
             continue
@@ -197,7 +227,58 @@ def check(root):
         _quotes(t["reasons"], f"{w}.reasons", files, texts, errs)
     for it in sorted(items - set(got)):
         errs.append(f"초안 누락: {it} — 분류가 없다")
+
+    # 찾기 질문
+    _lookups(p["lookups"], flag_ids, items, files, root, facts_text, errs)
     return errs
+
+
+def _lookups(lookups, flag_ids, items, files, root, facts_text, errs):
+    if not isinstance(lookups, list):
+        errs.append("형식: lookups는 목록이어야 한다")
+        return
+    if len(lookups) > MAX_LOOKUPS:
+        errs.append(f"lookups: {len(lookups)}개 > 최대 {MAX_LOOKUPS}개")
+    d1 = tokens(facts_text)
+    d2 = set()
+    for f, meta in files.items():
+        t = _read(root / f) or ""
+        if meta.get("grade") == "D2":
+            d2 |= tokens(t)
+        else:
+            d1 |= tokens(t)
+    d2_only = d2 - d1
+    ids = set()
+    for i, lk in enumerate(lookups):
+        w = f"lookups[{i}]"
+        if isinstance(lk, dict) and "d2" in lk:
+            errs.append(f"{w}: d2 칸은 코드가 붙인다 — 모델이 쓰면 실패한다")
+            continue
+        ok_keys = isinstance(lk, dict) and {"id", "question", "why"} <= set(lk) and set(lk) - {"id", "question", "why"} in ({"flag_id"}, {"item_id"})
+        if not ok_keys:
+            errs.append(f"{w}: 칸이 id · question · why + (flag_id 또는 item_id 하나)여야 한다")
+            continue
+        if not isinstance(lk["id"], str) or not LOOKUP_ID.match(lk["id"]):
+            errs.append(f"{w}: id가 글자 · 숫자 · _ - 20자 이하여야 한다")
+        elif lk["id"] in ids:
+            errs.append(f"{w}: id {lk['id']!r}가 겹친다")
+        else:
+            ids.add(lk["id"])
+        if not _is_str(lk["question"]) or not _is_str(lk["why"]):
+            errs.append(f"{w}: question · why가 비었다")
+            continue
+        if len(lk["question"]) > MAX_QUESTION:
+            errs.append(f"{w}: 질문이 {len(lk['question'])}자 > {MAX_QUESTION}자")
+        if len(lk["why"]) > MAX_WHY:
+            errs.append(f"{w}: 이유가 {len(lk['why'])}자 > {MAX_WHY}자")
+        if "flag_id" in lk and lk["flag_id"] not in flag_ids:
+            errs.append(f"{w}: 없는 flag_id {lk['flag_id']!r}")
+        if "item_id" in lk and lk["item_id"] not in items:
+            errs.append(f"{w}: item_id {lk['item_id']!r}가 증거의 초안 목록에 없다")
+        if evmod.redact(lk["question"] + "\n" + lk["why"])[1]:
+            errs.append(f"{w}: 질문 · 이유에 키 모양 글자가 있다 — 찾기 세션은 네트워크가 있다")
+        if tokens(lk["question"] + "\n" + lk["why"]) & d2_only:
+            errs.append(f"{w}: 질문 · 이유에 D2에만 있는 낱말이 있다 (낱말은 여기 적지 않는다) — 찾기 세션은 네트워크가 있어 D2에서 온 말을 내보낼 수 없다")
 
 
 def main(argv=None):

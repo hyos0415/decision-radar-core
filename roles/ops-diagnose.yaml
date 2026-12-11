@@ -2,7 +2,11 @@
 # 사람이 읽는 역할 한 장은 docs/design/role-ops.md(§7), 축(데이터 등급 · 행동 위험도 · 비용)은 docs/design/constraints.md.
 # 1단계 `ops.yaml`을 넓힌 것이 아니라 단계마다 새 판이다 — 사람이 이 파일을 1단계 판과 diff로 본다.
 # 달라진 것: 입력에 증거 묶음(코드가 깃발마다 원문을 골라 모은 것)이 늘었고, 출력이 보고서에서 진단 · 제안 + 초안 사전 분류로 바뀌었다.
-# 안 달라진 것: D1만 본다 · 읽기 도구만 · max_action A1 — 고치는 일(A2)은 3단계의 새 판이다. 제안이 A2 행동을 가리켜도 제안일 뿐이다.
+# 안 달라진 것: 읽기 도구만 · max_action A1 — 고치는 일(A2)은 3단계의 새 판이다. 제안이 A2 행동을 가리켜도 제안일 뿐이다.
+# 2단계 보강(HYO-306): D2를 **좁게** 열었다 — 감시 대상 repo의 manifest · CLAUDE.md 스택 절 · LICENSE만(`evidence-d2/`). 왜: 「초안이 쓴 라이선스 · 버전이 우리 쪽 사실과 맞나」를
+#   검증하려면 감시 대상 쪽 사실이 필요하다. 소스 코드는 여전히 안 넣는다. D3(키)는 어떤 경우에도 안 넣는다.
+#   **이 세션에는 네트워크가 없다** — 도구는 Read · Grep · Glob뿐이고, 네트워크 도구와 D2는 한 정책에 둘 수 없다(roles/policy.py validate가 거부 — lethal trifecta를 구조로 끊는다).
+#   웹으로 사실을 찾는 일은 별도 세션(roles/ops-lookup.yaml, D2 없음)이 맡고, 이 세션은 찾을 것을 `lookups`로 적을 뿐이다.
 role: ops-diagnose
 title: 파이프라인 운영 (진단 · 제안)
 persona: 증거를 읽고 가설과 할 일만 내며 사실과 짐작을 섞지 않는 야간 당직 운영자
@@ -12,13 +16,14 @@ schema: ops-diagnose.schema.json
 output: proposals.json           # 검사(check_proposals)가 읽는다
 
 data:
-  grades: [D1]                   # 이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록. 감시 대상 repo(D2) · 키(D3)는 코드(evidence.py)가 걸러 못 들어온다
+  grades: [D1, D2]               # D1 = 이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록 · D2 = 감시 대상 repo의 좁은 파일(코드 evidence.py가 고른다). 키(D3)는 못 들어온다
   inputs:
     - {path: facts.json, grade: D1}        # 1단계와 같은 사실 + 깃발 (roles/ops/facts.py)
     - {path: evidence.json, grade: D1}     # 증거 목록 — 파일 → 출처 · 등급 · sha256 · 깃발 · 자른 양 · 못 넣은 것(withheld)
     - {path: "evidence/**", grade: D1}     # 증거 원문 (roles/ops/evidence.py가 복사 · 키 모양 글자는 가림) — 깊이는 깃발마다 다르다
+    - {path: "evidence-d2/**", grade: D2}  # 감시 대상 repo의 manifest · 스택 절 · LICENSE만(소스 없음). 인용이 여기서 왔으면 코드가 제안에 d2: true를 붙인다
 
-tools: [Read, Grep, Glob]        # 읽기 도구만 — 쓰기 · 실행 · 웹 · MCP 없음
+tools: [Read, Grep, Glob]        # 읽기 도구만 — 쓰기 · 실행 · 웹 · MCP 없음 (D2가 있어서 네트워크 도구는 정책 검사에서 거부된다)
 
 actions:
   proposals: A1                  # 진단 · 제안(proposals.json · .md)을 낸다 — 되돌릴 수 있고 나만 본다. 제안 속 행동의 위험도는 코드 표(roles/ops/actions.py)가 붙인다

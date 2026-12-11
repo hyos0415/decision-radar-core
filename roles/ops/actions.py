@@ -24,7 +24,10 @@ ACTIONS = {
     "merge": {"risk": "A3", "who": "human", "desc": "PR을 merge한다"},
     "delete": {"risk": "A3", "who": "human", "desc": "파일 · 브랜치 · 기록을 지운다"},
     "rotate_key": {"risk": "A3", "who": "human", "desc": "키 · 토큰을 바꾼다 (D3)"},
+    # 찾기 세션(roles/ops-lookup.yaml)이 낸 사실의 기록 제안 — 진단이 고르는 열거에는 없다(FACT_KINDS). 코드가 통과한 사실마다 만든다
+    "record_fact": {"risk": "A2", "who": "agent_stage3", "desc": "찾은 사실(출처 · 확인일 · 유효 기간)을 사실 저장소에 기록하는 PR을 연다 (merge는 사람)"},
 }
+FACT_KINDS = ("record_fact",)   # 진단(diagnoses[].proposed)에서는 못 고른다 — 스키마 열거에도 없고 check_proposals가 거른다
 
 WHO_LABEL = {"agent_stage3": "에이전트(3단계)", "human": "사람"}
 

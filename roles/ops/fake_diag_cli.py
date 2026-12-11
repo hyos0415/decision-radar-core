@@ -9,6 +9,8 @@ env RADAR_FAKE_DIAG_MODE:
   assert        단정 어휘 · number  증거에 없는 숫자
   no_reasons    reject_candidate인데 reasons 없음 · bad_rule  없는 rule · keep_rule  keep인데 rule 있음 · bad_item  없는 항목 · drop_item  초안 분류 빠짐 · dup_item  같은 초안 둘
   format        필수 칸 빠짐 · week  다른 주
+  env RADAR_FAKE_DIAG_D2=<항목>  그 항목은 evidence-d2/ 파일을 인용한 reject_candidate
+  env RADAR_FAKE_DIAG_LOOKUPS=<JSON 목록>  이면 그것을 lookups로 낸다(기본 빈 목록) — 찾기 세션 시험용
   turns         턴 99 · error  is_error · notjson  JSON 아닌 출력
 """
 import json
@@ -41,14 +43,18 @@ def build(root):
                       "confidence": "낮음", "proposed": [{"kind": "check_manually", "target": fl["id"], "detail": "증거 파일을 열어 본다"}],
                       "unknown": [] if files else ["증거 파일이 없다"]})
     reject = os.environ.get("RADAR_FAKE_DIAG_REJECT")
+    d2item = os.environ.get("RADAR_FAKE_DIAG_D2")      # 이 항목은 evidence-d2/ 파일을 인용한 reject_candidate (코드가 d2: true를 붙이는지 시험)
     tri = []
     for it, meta in ev["items"].items():
-        if reject and it == reject:
+        if d2item and it == d2item:
+            f = next(x for x in meta["files"] if x.startswith("evidence-d2/"))
+            tri.append({"item": it, "suggestion": "reject_candidate", "rule": "other", "reasons": [{"quote": first_line((root / f).read_text(encoding="utf-8")), "file": f}]})
+        elif reject and it == reject:
             f = meta["files"][0]
             tri.append({"item": it, "suggestion": "reject_candidate", "rule": "other", "reasons": [{"quote": first_line((root / f).read_text(encoding="utf-8")), "file": f}]})
         else:
             tri.append({"item": it, "suggestion": "keep", "rule": "none", "reasons": []})
-    return {"week": facts["week"], "diagnoses": diags, "triage": tri, "unknown": []}, facts, ev
+    return {"week": facts["week"], "diagnoses": diags, "triage": tri, "unknown": [], "lookups": json.loads(os.environ.get("RADAR_FAKE_DIAG_LOOKUPS") or "[]")}, facts, ev
 
 
 def mutate(r, mode, root, facts, ev):

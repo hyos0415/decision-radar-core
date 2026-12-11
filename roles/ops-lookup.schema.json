@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["facts", "unresolved"],
+  "properties": {
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lookup_id", "subject", "claim", "source_url", "quote", "valid_until"],
+        "properties": {
+          "lookup_id": {"type": "string"},
+          "subject": {"type": "string"},
+          "claim": {"type": "string"},
+          "source_url": {"type": "string"},
+          "quote": {"type": "string"},
+          "valid_until": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+        }
+      }
+    },
+    "unresolved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lookup_id", "reason"],
+        "properties": {
+          "lookup_id": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

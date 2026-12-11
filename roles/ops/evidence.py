@@ -7,7 +7,9 @@ facts.json의 깃발마다 진단에 필요한 **원문**을 골라 `<out>/evide
 
 등급 (constraints.md §1)
   D1  이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록 — 넣는다
-  D2  감시 대상 repo(adr/radar-targets.json의 경로, 이 레포 자신은 빼고) 파일 — 2단계에서는 넣지 않는다(열린 결정). `withheld`에 이유와 함께 적는다
+  D2  감시 대상 repo(adr/radar-targets.json의 경로, 이 레포 자신은 빼고) 파일 — **검증용으로 좁게만** 넣는다: manifest(requirements*.txt · pyproject.toml · package.json · compose yaml) ·
+      그 repo CLAUDE.md의 스택/의존성 절 · LICENSE. 소스 코드 등 나머지는 `withheld`에 이유와 함께 적는다. D2는 `evidence-d2/<repo>/` 아래 따로 두고 `evidence.json`에 grade D2로 적는다 —
+      바이트 상한도 따로(MAX_D2_TOTAL). 이 세션에는 네트워크 도구가 없다(정책이 거부 — policy.validate). 인용이 D2에서 왔으면 diagnose.py가 제안에 `d2: true`를 붙인다
   D3  .env · 토큰 · auth.json · 키 파일 — 어떤 경우에도 넣지 않는다. 복사한 글에 키 모양 문자열이 있으면 [가림]으로 바꾼다
 크기: 파일당 줄 수 · 줄 길이 · 전체 바이트 상한 — 자르면 evidence.json에 자른 양을 적고, 상한에 걸려 못 넣은 것은 `withheld`(budget)로 적는다.
 """
@@ -32,6 +34,14 @@ REPO = factsmod.REPO
 MAX_LINES = 160          # 파일당 줄 수
 MAX_LINE_CHARS = 600     # 줄당 글자 수
 MAX_TOTAL = 400_000      # 증거 전체 바이트 (넘으면 나머지는 withheld: budget)
+MAX_D2_TOTAL = 120_000   # D2(감시 대상 repo 파일) 전체 바이트 — D1 상한과 따로 센다
+D2_DIR = "evidence-d2"
+D2_MAX_FILES = 12        # 감시 대상 repo 하나당 manifest 파일 수
+D2_GLOBS = ("requirements*.txt", "pyproject.toml", "package.json", "compose*.yaml", "compose*.yml", "docker-compose*.yaml", "docker-compose*.yml")
+D2_SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", "out"}
+D2_STACK_HEAD = re.compile(r"(?i)스택|의존성|dependenc|stack")
+D2_LICENSE = ("LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "COPYING")
+D2_WHY = "D2 — 이 경로로는 넣지 않는다 (감시 대상 repo는 manifest · 스택 절 · LICENSE만 evidence-d2/ 아래로, 소스 코드는 넣지 않는다)"
 CORPUS_LINES = 60        # 수집 코퍼스 항목 본문 줄 수
 STREAK_WEEKS = 4         # 출처 고장 앞 주 몇 개를 볼까
 FLOW_WINDOW = dt.timedelta(hours=3)
@@ -113,6 +123,7 @@ class Builder:
         self.out, self.env = Path(out), env
         self.files, self.flags, self.items, self.withheld = {}, {}, {}, []
         self.total = 0
+        self.total_d2 = 0
 
     def flag(self, fid):
         return self.flags.setdefault(fid, {"files": [], "withheld": []})
@@ -125,7 +136,7 @@ class Builder:
     def add_text(self, fid, dest, text, source, grade="D1", selection=None, max_lines=MAX_LINES, derived=False):
         """증거 글 하나를 evidence/<dest>에 둔다. 돌려주는 값: 그 상대 경로 · 못 넣으면 None."""
         if grade in ("D2", "D3"):
-            self.withhold(fid, source, grade, "D3 — 어떤 경우에도 넣지 않는다" if grade == "D3" else "D2 — 2단계에서는 넣지 않는다 (열린 결정)")
+            self.withhold(fid, source, grade, "D3 — 어떤 경우에도 넣지 않는다" if grade == "D3" else D2_WHY)
             return None
         lines = text.splitlines()
         total_lines = len(lines)
@@ -157,7 +168,7 @@ class Builder:
         path = Path(path)
         g = self.env.grade_of(path)
         if g != "D1":
-            self.withhold(fid, path, g, "D3 — 어떤 경우에도 넣지 않는다" if g == "D3" else "D2 — 2단계에서는 넣지 않는다 (열린 결정)")
+            self.withhold(fid, path, g, "D3 — 어떤 경우에도 넣지 않는다" if g == "D3" else D2_WHY)
             return None
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -167,6 +178,54 @@ class Builder:
         if lines:
             text = "\n".join(text.splitlines()[lines[0] - 1:lines[1]])
         return self.add_text(fid, dest, text, path, "D1", selection, max_lines)
+
+    def add_d2(self, fid, repo, dest, text, source, selection, max_lines=MAX_LINES):
+        """감시 대상 repo의 글 하나를 `evidence-d2/<repo>/<dest>`에 둔다(좁은 D2). D3 이름 · 키 모양 글자는 여기서도 걸린다. 못 넣으면 None."""
+        if D3_NAME.search(Path(dest).name):
+            self.withhold(fid, source, "D3", "D3 — 어떤 경우에도 넣지 않는다")
+            return None
+        rel = f"{D2_DIR}/{slug(repo)}/{dest}"
+        if rel in self.files:
+            if fid not in self.files[rel]["flags"]:
+                self.files[rel]["flags"].append(fid)
+                self.flag(fid)["files"].append(rel)
+            return rel
+        lines = text.splitlines()
+        kept = [(ln if len(ln) <= MAX_LINE_CHARS else ln[:MAX_LINE_CHARS - 1] + "…") for ln in lines[:max_lines]]
+        body, hidden = redact("\n".join(kept) + "\n")
+        size = len(body.encode("utf-8"))
+        if self.total_d2 + size > MAX_D2_TOTAL:
+            self.withhold(fid, source, "D2", f"budget — D2 전체 상한 {MAX_D2_TOTAL}바이트")
+            return None
+        self.total_d2 += size
+        p = self.out / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+        cut = {"lines_total": len(lines), "lines_kept": len(kept)} if len(lines) > len(kept) or any(len(ln) > MAX_LINE_CHARS for ln in lines[:max_lines]) else None
+        self.files[rel] = {"source": str(source), "grade": "D2", "sha256": sha(body), "bytes": size, "flags": [fid], "selection": selection,
+                           "truncated": cut, "redacted": hidden, "derived": False}
+        self.flag(fid)["files"].append(rel)
+        return rel
+
+    def add_d2_repo(self, fid, iid, repo, root):
+        """감시 대상 repo 하나에서 manifest · CLAUDE.md 스택 절 · LICENSE만 → 넣은 상대 경로 목록. 나머지는 withheld로 적는다."""
+        root = Path(root)
+        got = []
+        for f in d2_manifests(root):
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = f.relative_to(root).as_posix()
+            got.append(self.add_d2(fid, repo, slug(rel), text, f, f"감시 대상 {repo}의 manifest `{rel}` — 의존성 검증용"))
+        stack = d2_stack_sections(root)
+        if stack:
+            got.append(self.add_d2(fid, repo, "CLAUDE-md-stack.md", stack, root / "CLAUDE.md", f"감시 대상 {repo}의 CLAUDE.md 중 스택 · 의존성 절만", 260))
+        lic = next((root / n for n in D2_LICENSE if (root / n).is_file()), None)
+        if lic:
+            got.append(self.add_d2(fid, repo, "LICENSE", lic.read_text(encoding="utf-8", errors="replace"), lic, f"감시 대상 {repo}의 LICENSE (앞부분)", 40))
+        self.withhold(fid, f"{iid}: {root} 소스 코드 · 그 밖의 파일", "D2", "D2 — 좁게 넣는다: manifest · CLAUDE.md 스택 절 · LICENSE만 (소스 코드는 넣지 않는다)")
+        return [g for g in got if g]
 
     def add_json(self, fid, dest, obj, source, selection=None, max_lines=MAX_LINES):
         return self.add_text(fid, dest, json.dumps(obj, ensure_ascii=False, indent=1) + "\n", source, "D1", selection, max_lines, derived=True)
@@ -182,6 +241,37 @@ class Builder:
         keep = sorted({j for i in hit for j in range(max(0, i - around), min(len(lines), i + around + 1))}) or list(range(min(40, len(lines))))
         text = "\n".join(f"{j + 1}: {lines[j]}" for j in keep)
         return self.add_text(fid, dest, text, path, self.env.grade_of(path), selection or f"{needles} 부근 ±{around}줄 (줄 번호를 앞에 붙임)")
+
+
+def d2_manifests(root):
+    """감시 대상 repo에 **실제 있는** manifest — 루트와 한 단계 아래 폴더(infra/ 등). 파일 수 상한."""
+    root = Path(root)
+    bases = [root]
+    if root.is_dir():
+        bases += sorted(d for d in root.iterdir() if d.is_dir() and d.name not in D2_SKIP_DIRS and not d.name.startswith("."))
+    out = []
+    for base in bases:
+        for g in D2_GLOBS:
+            for f in sorted(base.glob(g)):
+                if f.is_file() and f not in out:
+                    out.append(f)
+    return out[:D2_MAX_FILES]
+
+
+def d2_stack_sections(root):
+    """CLAUDE.md에서 제목이 스택 · 의존성인 절만(다음 같은 · 높은 단계 제목 앞까지). 없으면 None."""
+    try:
+        lines = (Path(root) / "CLAUDE.md").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    heads = [(i, len(m.group(1)), m.group(2)) for i, ln in enumerate(lines) for m in [re.match(r"^(#{1,6})\s+(.*)$", ln)] if m]
+    keep = []
+    for k, (i, lvl, title) in enumerate(heads):
+        if not D2_STACK_HEAD.search(title) or any(a <= i < b for a, b in keep):
+            continue
+        end = next((j for j, l2, _ in heads[k + 1:] if l2 <= lvl), len(lines))
+        keep.append((i, end))
+    return "\n\n".join("\n".join(lines[a:b]).rstrip() for a, b in keep) or None
 
 
 # ── 원문 고르기 ──────────────────────────────────────────────────────
@@ -503,12 +593,7 @@ def triage_evidence(b, fl, facts, loaded):
             repo = aff.get("repo")
             for name, root in env.d2_roots():
                 if name == repo:
-                    mf = next((p for p in sorted(root.glob("requirements*.txt")) + sorted(root.glob("pyproject.toml")) + sorted(root.glob("package.json"))), root)
-                    n0 = len(b.withheld)
-                    b.add_file(fid, f"triage/{iid}/target-manifest.txt", mf, f"감시 대상 {repo}의 manifest")   # D2 → withheld로 적힌다
-                    new = len(b.withheld) - n0
-                    for w in b.withheld[n0:] + (b.flag(fid)["withheld"][-new:] if new else []):
-                        w["what"] = f"{iid}: {w['what']}"
+                    files += b.add_d2_repo(fid, iid, repo, root)     # 좁은 D2 — manifest · 스택 절 · LICENSE만. 나머지는 withheld로 적힌다
         b.items[iid] = {"adr": adr, "run_seq": seq, "files": [f for f in files if f]}
 
 
@@ -519,8 +604,9 @@ def build(week, out, env=None, facts=None, loaded=None):
     if facts is None:
         facts = factsmod.collect(week, env.snapshots, env.last_weekly, env.data_dir, loaded=loaded)
     loaded = loaded or factsmod.load_runs(env.data_dir)
-    if (out / "evidence").exists():
-        shutil.rmtree(out / "evidence")
+    for d in ("evidence", D2_DIR):
+        if (out / d).exists():
+            shutil.rmtree(out / d)
     out.mkdir(parents=True, exist_ok=True)
     b = Builder(out, env)
     order = {"fault": 0, "gap": 1, "note": 2}
@@ -542,8 +628,8 @@ def build(week, out, env=None, facts=None, loaded=None):
         except Exception as e:  # noqa: BLE001 — 한 깃발의 증거 실패가 묶음 전체를 막지 않는다. 사실로 남긴다
             b.flag(fl["id"]).setdefault("notes", []).append(f"증거 모으기 오류: {type(e).__name__}: {str(e)[:120]}")
     ev = {"version": 1, "week": week,
-          "limits": {"max_lines": MAX_LINES, "max_line_chars": MAX_LINE_CHARS, "max_total_bytes": MAX_TOTAL},
-          "totals": {"files": len(b.files), "bytes": b.total},
+          "limits": {"max_lines": MAX_LINES, "max_line_chars": MAX_LINE_CHARS, "max_total_bytes": MAX_TOTAL, "max_d2_bytes": MAX_D2_TOTAL},
+          "totals": {"files": len(b.files), "bytes": b.total + b.total_d2, "d1_bytes": b.total, "d2_bytes": b.total_d2},
           "files": dict(sorted(b.files.items())), "flags": b.flags, "items": b.items, "withheld": b.withheld}
     (out / "evidence.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return ev

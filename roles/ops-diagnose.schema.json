@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["week", "diagnoses", "triage", "unknown"],
+  "required": ["week", "diagnoses", "triage", "unknown", "lookups"],
   "properties": {
     "week": {"type": "string"},
     "diagnoses": {
@@ -63,6 +63,22 @@
         }
       }
     },
-    "unknown": {"type": "array", "items": {"type": "string"}}
+    "unknown": {"type": "array", "items": {"type": "string"}},
+    "lookups": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "question", "why"],
+        "properties": {
+          "id": {"type": "string"},
+          "question": {"type": "string", "maxLength": 120},
+          "why": {"type": "string"},
+          "flag_id": {"type": "string"},
+          "item_id": {"type": "string"}
+        }
+      }
+    }
   }
 }

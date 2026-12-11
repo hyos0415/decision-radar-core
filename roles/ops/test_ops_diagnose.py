@@ -130,6 +130,8 @@ def check_root(out):
     for n in ("facts.json", "evidence.json"):
         shutil.copy2(Path(out) / n, r / n)
     shutil.copytree(Path(out) / "evidence", r / "evidence")
+    if (Path(out) / "evidence-d2").is_dir():
+        shutil.copytree(Path(out) / "evidence-d2", r / "evidence-d2")
     return parent, r
 
 
@@ -141,8 +143,9 @@ def result(out):
 
 def test_diagnose_policy_loads_read_only_and_bounded():
     p = rp.load(POLICY)
-    assert p["role"] == "ops-diagnose" and p["tools"] == ["Read", "Grep", "Glob"] and p["data"]["grades"] == ["D1"]
-    assert p["data"]["inputs"] == [{"path": "facts.json", "grade": "D1"}, {"path": "evidence.json", "grade": "D1"}, {"path": "evidence/**", "grade": "D1"}]
+    assert p["role"] == "ops-diagnose" and p["tools"] == ["Read", "Grep", "Glob"] and p["data"]["grades"] == ["D1", "D2"] and "web" not in p
+    assert p["data"]["inputs"] == [{"path": "facts.json", "grade": "D1"}, {"path": "evidence.json", "grade": "D1"}, {"path": "evidence/**", "grade": "D1"},
+                                   {"path": "evidence-d2/**", "grade": "D2"}]
     assert p["max_action"] == "A1" and p["actions"] == {"proposals": "A1"} and p["checks"] == ["check_proposals"] and "check_proposals" in rp.CHECKS
     assert p["limits"]["max_turns"] > rp.load(rp.ROLES / "ops.yaml")["limits"]["max_turns"] and p["engine"]["model"] == "claude-sonnet-5-5"
     cmd = rp.claude_cmd(p, FAKE)
@@ -156,7 +159,8 @@ def test_diagnose_policy_validation_rejects_widening():
     bad = {
         "행동 A2": lambda p: p["actions"].update(fix="A2"),
         "쓰기 도구": lambda p: p.update(tools=["Read", "Write"]),
-        "D2 자리": lambda p: p["data"]["inputs"].append({"path": "target/**", "grade": "D2"}),
+        "D2 자리(grades에 D2가 없을 때)": lambda p: (p["data"].update(grades=["D1"]), p["data"]["inputs"].append({"path": "target/**", "grade": "D2"})),
+        "D3 자리": lambda p: p["data"]["inputs"].append({"path": "keys/**", "grade": "D3"}),
         "맨 앞 **": lambda p: p["data"]["inputs"].append({"path": "**/x.txt", "grade": "D1"}),
         "가운데 **": lambda p: p["data"]["inputs"].append({"path": "a/**/x.txt", "grade": "D1"}),
         "** 하나": lambda p: p["data"]["inputs"].append({"path": "**", "grade": "D1"}),
@@ -176,7 +180,8 @@ def test_action_table_and_schema_agree():
     """모델이 고르는 열거와 코드 표가 어긋나지 않는다 · 위험도 · 누가는 표에만 있다."""
     sch = json.loads(read(rp.ROLES / "ops-diagnose.schema.json"))
     kinds = sch["properties"]["diagnoses"]["items"]["properties"]["proposed"]["items"]["properties"]["kind"]["enum"]
-    assert sorted(kinds) == sorted(act.ACTIONS), (kinds, list(act.ACTIONS))
+    assert sorted(kinds) == sorted(k for k in act.ACTIONS if k not in act.FACT_KINDS), (kinds, list(act.ACTIONS))     # record_fact는 찾기 세션의 사실에서 코드가 만든다 — 진단이 고르는 열거에 없다
+    assert "record_fact" in act.ACTIONS and act.risk_of("record_fact") == "A2" and act.ACTIONS["record_fact"]["who"] == "agent_stage3"
     assert sorted(sch["properties"]["triage"]["items"]["properties"]["rule"]["enum"]) == sorted(act.TRIAGE_RULES)
     assert tuple(sch["properties"]["triage"]["items"]["properties"]["suggestion"]["enum"]) == act.SUGGESTIONS
     assert tuple(sch["properties"]["diagnoses"]["items"]["properties"]["confidence"]["enum"]) == act.CONFIDENCE
@@ -230,8 +235,9 @@ def test_evidence_by_flag_kind():
     # 법무 실패 — 그 메모 항목 (이 세계는 성공한 메모 하나뿐이라 깃발이 없다. 실패는 아래 별도 시험)
     # 모든 파일 · 항목은 evidence.json에 적혔고 파일이 실제로 있다
     for rel, m in ev["files"].items():
-        assert (out / rel).is_file() and m["grade"] == "D1" and len(m["sha256"]) == 64 and m["flags"], rel
-    assert sorted(p.relative_to(out).as_posix() for p in (out / "evidence").rglob("*") if p.is_file()) == sorted(ev["files"])
+        assert (out / rel).is_file() and len(m["sha256"]) == 64 and m["flags"], rel
+        assert (m["grade"] == "D2") == rel.startswith("evidence-d2/"), rel       # D2는 별도 루트 아래에만
+    assert sorted(p.relative_to(out).as_posix() for d in ("evidence", "evidence-d2") if (out / d).is_dir() for p in (out / d).rglob("*") if p.is_file()) == sorted(ev["files"])
 
 
 def test_evidence_legal_failure_and_gap_flags():
@@ -255,14 +261,48 @@ def test_evidence_legal_failure_and_gap_flags():
     assert d["chain:missing"]["observed"][0]["file"] == "facts.json" and d["chain:missing"]["unknown"]
 
 
-def test_evidence_withholds_d2_and_never_d3_and_redacts():
+def test_evidence_d2_is_narrow_and_separate():
+    """D2(감시 대상 repo)는 manifest · 스택 절 · LICENSE만 `evidence-d2/<repo>/` 아래 — 소스는 여전히 withheld. D2 바이트 상한은 따로."""
+    w = DWorld()
+    put(w.mm / "package.json", '{"dependencies": {"left-pad": "1.3.0"}}\n')
+    put(w.mm / "infra/compose.yaml", "services:\n  db:\n    image: postgres:16\n")
+    put(w.mm / "CLAUDE.md", "# mm\n\n## 소개\n소개 INTRO-LINE\n\n## 스택 · 의존성\n표 STACK-D2-LINE\n\n### 하위\n하위 SUB-D2-LINE\n\n## 운영\n운영 OPS-D2-LINE\n")
+    put(w.mm / "LICENSE", "MIT License\n\nCopyright (c) mm\n")
+    put(w.mm / "src/app.py", "SECRET_SOURCE_CODE = 1\n")
+    put(w.mm / ".env", "ANTHROPIC_API_KEY=sk-ant-" + "api03-SECRETSECRETSECRETSECRET\n")
+    put(w.mm / "README.md", "README-LEAK\n")
+    out, ev = w.build()
+    d2 = {k: v for k, v in ev["files"].items() if v["grade"] == "D2"}
+    assert sorted(d2) == sorted(["evidence-d2/medical-mate-ai/requirements.txt", "evidence-d2/medical-mate-ai/package.json", "evidence-d2/medical-mate-ai/infra_compose.yaml",
+                                 "evidence-d2/medical-mate-ai/CLAUDE-md-stack.md", "evidence-d2/medical-mate-ai/LICENSE"]), sorted(d2)
+    text = {k: read(out / k) for k in d2}
+    assert "boto3" in text["evidence-d2/medical-mate-ai/requirements.txt"] and "left-pad" in text["evidence-d2/medical-mate-ai/package.json"] and "postgres:16" in text["evidence-d2/medical-mate-ai/infra_compose.yaml"]
+    stack = text["evidence-d2/medical-mate-ai/CLAUDE-md-stack.md"]
+    assert "STACK-D2-LINE" in stack and "SUB-D2-LINE" in stack and "INTRO-LINE" not in stack and "OPS-D2-LINE" not in stack      # 스택 절만 (하위 절은 같이, 다음 같은 단계 제목 앞까지)
+    assert "MIT License" in text["evidence-d2/medical-mate-ai/LICENSE"]
+    blob = "\n".join(read(p) for p in (out / "evidence").rglob("*") if p.is_file()) + "\n".join(text.values())
+    for leak in ("SECRET_SOURCE_CODE", "README-LEAK", "sk-ant-" + "api03-SECRET", "SECRETSECRETSECRET"):
+        assert leak not in blob, leak                                      # 소스 · README · .env는 어디에도 없다
+    assert ev["totals"]["d2_bytes"] == sum(v["bytes"] for v in d2.values()) and ev["totals"]["bytes"] == ev["totals"]["d1_bytes"] + ev["totals"]["d2_bytes"]
+    w2 = [x for x in ev["withheld"] if x["grade"] == "D2"]
+    assert len(w2) == 1 and "t1" in w2[0]["what"] and "소스 코드" in w2[0]["what"] and "좁게" in w2[0]["reason"], w2           # 나머지는 이유와 함께 withheld
+    assert all(set(m["flags"]) == {"detect:1:drafts"} for m in d2.values())
+    # 감시 대상이 아닌 항목(t0 · t2는 이 레포 자신 = D1)에는 D2가 안 붙는다
+    assert not any(f.startswith("evidence-d2/") for it in ("2026-12-09-detect-t0", "2026-12-09-detect-t2") for f in ev["items"][it]["files"])
+    assert all(f.startswith("evidence-d2/") or f.startswith("evidence/") for f in ev["items"]["2026-12-09-detect-t1"]["files"]) and any(f.startswith("evidence-d2/") for f in ev["items"]["2026-12-09-detect-t1"]["files"])
+    # D2 상한은 따로 — 낮추면 D2만 budget으로 못 들어가고 D1은 그대로
+    old = evmod.MAX_D2_TOTAL
+    evmod.MAX_D2_TOTAL = 40
+    try:
+        out2, ev2 = w.build()
+    finally:
+        evmod.MAX_D2_TOTAL = old
+    assert ev2["totals"]["d2_bytes"] <= 40 and any(x["grade"] == "D2" and x["reason"].startswith("budget") for x in ev2["withheld"]) and ev2["totals"]["d1_bytes"] == ev["totals"]["d1_bytes"]
+
+
+def test_evidence_withholds_other_d2_paths_and_never_d3_and_redacts():
     w = DWorld()
     out, ev = w.build()
-    # 감시 대상(D2) manifest는 넣지 않고 withheld로 — medical-mate-ai에 걸리는 항목(t1)만
-    d2 = [x for x in ev["withheld"] if x["grade"] == "D2"]
-    assert len(d2) == 1 and "t1" in d2[0]["what"] and "mm-radar" in d2[0]["what"] and "열린 결정" in d2[0]["reason"], d2
-    assert d2[0] in [dict(x, flag=d2[0]["flag"]) for x in ev["flags"][d2[0]["flag"]]["withheld"]] or ev["flags"][d2[0]["flag"]]["withheld"]
-    assert not any("boto3" in read(p) for p in (out / "evidence").rglob("*") if p.is_file())          # D2 내용이 어디에도 없다
     # D3(.env)는 직접 시켜도 거부
     b = evmod.Builder(w.tmp / "ev-direct", w.env())
     assert b.add_file("x", "leak/env.txt", w.ops / ".env") is None and b.withheld[-1]["grade"] == "D3" and not b.files
