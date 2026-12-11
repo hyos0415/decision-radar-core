@@ -730,6 +730,13 @@ def test_code_rule_prerelease_overrides_model_and_spares_llama_builds():
     same = {"triage": [{"item": "i1", "suggestion": "reject_candidate", "rule": "prerelease", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
     diagnose.apply_code_rules(same, ev)
     assert "model_suggestion" not in same["triage"][0] and same["triage"][0]["set_by"] == "code"   # 같은 답이면 모델 칸 없음
+    # 반대 방향 — 코드가 아니라고 본 항목(code_rule 없음)에 모델이 prerelease를 고르면 unsure로 내린다 (W48 llama.cpp b12591)
+    rev = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "prerelease", "reasons": [{"quote": '"prerelease": true', "file": "f"}]}]}
+    assert diagnose.apply_code_rules(rev, ev) == 1
+    r2 = rev["triage"][0]
+    assert (r2["suggestion"], r2["rule"], r2["reasons"], r2["model_suggestion"], r2["model_rule"], r2["set_by"]) == ("unsure", "other", [], "reject_candidate", "prerelease", "code"), r2
+    other = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "paid_api", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
+    assert diagnose.apply_code_rules(other, ev) == 0 and "set_by" not in other["triage"][0]    # 코드 몫이 아닌 이유는 그대로
     md = diagnose.render_md({"week": WEEK, "diagnoses": [], "triage": out["triage"], "unknown": [], "lookups": []},
                             {"week": WEEK, "flags": [], "app_runs": {"window": {"from": "2026-12-08T00:00", "to": "2026-12-15T00:00"}}},
                             {"files": {}, "items": {}, "withheld": [], "missing": [], "notes": [], "totals": {"files": 0, "bytes": 0}})

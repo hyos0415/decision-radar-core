@@ -70,6 +70,14 @@ def apply_code_rules(out, ev):
     n = 0
     for t in out["triage"]:
         cr = ((ev.get("items") or {}).get(t["item"]) or {}).get("code_rule")
+        if not cr and t["rule"] in act.CODE_RULES:
+            # 반대 방향 — 코드가 프리릴리스가 아니라고 본 항목을 모델이 그 이유로 고르면 내린다 (W48 llama.cpp b12591: GitHub 표시만 보고 골랐다, #521)
+            t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
+            t.update(suggestion="unsure", rule="other", reasons=[], set_by="code",
+                     code_note=f"모델이 {t['rule']}를 골랐지만 코드 판정(태그 · 빌드 번호)은 아니다 — 사람이 본다")
+            t.pop("d2", None)
+            n += 1
+            continue
         if not cr:
             continue
         if (t["suggestion"], t["rule"]) != ("reject_candidate", cr["rule"]):
@@ -121,7 +129,7 @@ def render_md(p, facts, ev):
             if t.get("d2"):
                 why += f"<br>({D2_NOTE})"
             if t.get("set_by") == "code":
-                why += "<br>(코드가 정함" + (f" — 모델은 {t['model_suggestion']} · {t['model_rule']}" if t.get("model_suggestion") else "") + ")"
+                why = (t["code_note"] if t.get("code_note") else why) + "<br>(코드가 정함" + (f" — 모델은 {t['model_suggestion']} · {t['model_rule']}" if t.get("model_suggestion") else "") + ")"
             out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.ALL_RULES[t['rule']]}) | {why} |")
         out.append("")
     else:
