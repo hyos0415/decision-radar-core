@@ -94,6 +94,10 @@ class Env:
         if not a and os.environ.get("RADAR_ADR_DIR"):
             a = Path(os.environ["RADAR_ADR_DIR"]).parents[1]
         self.adr = Path(a or self.ops_root.parent / "adr")
+        # 시점 재현(roles/ops/replay.py)이 바꿔 끼우는 자리 — 정기 실행에서는 기본값 그대로다
+        self.manifest_dir = "manifest"         # 우리 쪽 사실 증거를 둘 `evidence/` 아래 폴더 (재현은 실행마다 따로 — 시점이 다르다)
+        self.d2_prefix = ""                    # D2 파일 이름 앞에 붙일 것
+        self.draft_fallback = None             # (adr 번호, 초안 표 한 줄) → (글, 출처, 종류) | None — cli-runs에 초안 본문이 없을 때
 
     def d2_roots(self):
         """감시 대상 repo 경로 — 이 레포 자신은 D1이다."""
@@ -219,13 +223,13 @@ class Builder:
             except OSError:
                 continue
             rel = f.relative_to(root).as_posix()
-            got.append(self.add_d2(fid, repo, slug(rel), text, f, f"감시 대상 {repo}의 manifest `{rel}` — 의존성 검증용"))
+            got.append(self.add_d2(fid, repo, self.env.d2_prefix + slug(rel), text, f, f"감시 대상 {repo}의 manifest `{rel}` — 의존성 검증용"))
         stack = d2_stack_sections(root)
         if stack:
-            got.append(self.add_d2(fid, repo, "CLAUDE-md-stack.md", stack, root / "CLAUDE.md", f"감시 대상 {repo}의 CLAUDE.md 중 스택 · 의존성 절만", 260))
+            got.append(self.add_d2(fid, repo, self.env.d2_prefix + "CLAUDE-md-stack.md", stack, root / "CLAUDE.md", f"감시 대상 {repo}의 CLAUDE.md 중 스택 · 의존성 절만", 260))
         lic = next((root / n for n in D2_LICENSE if (root / n).is_file()), None)
         if lic:
-            got.append(self.add_d2(fid, repo, "LICENSE", lic.read_text(encoding="utf-8", errors="replace"), lic, f"감시 대상 {repo}의 LICENSE (앞부분)", 40))
+            got.append(self.add_d2(fid, repo, self.env.d2_prefix + "LICENSE", lic.read_text(encoding="utf-8", errors="replace"), lic, f"감시 대상 {repo}의 LICENSE (앞부분)", 40))
         self.withhold(fid, f"{iid}: {root} 소스 코드 · 그 밖의 파일", "D2", "D2 — 좁게 넣는다: manifest · CLAUDE.md 스택 절 · LICENSE만 (소스 코드는 넣지 않는다)")
         return [g for g in got if g]
 
@@ -474,16 +478,20 @@ def legal_evidence(b, fl, facts):
 
 # ── 초안 사전 분류 (note: detect N건) ────────────────────────────────
 
+OPS_MANIFESTS = ("requirements.txt", "product/requirements.txt", "arena/requirements.txt", "registry/requirements.txt", "desktop/package.json", "infra/compose.yaml")
+ADR_STATE_FILES = ("radar-slots.yaml", "radar-technologies.yaml")
+
+
 def manifest_files(env):
     """우리 쪽 사실 — 이 레포 manifest · CLAUDE.md 스택 절 · ADR repo 자리 · 기술 분류."""
     root = env.ops_root
     out = []
-    for g in ("requirements.txt", "product/requirements.txt", "arena/requirements.txt", "registry/requirements.txt", "desktop/package.json", "infra/compose.yaml"):
+    for g in OPS_MANIFESTS:
         if (root / g).is_file():
-            out.append(("manifest/" + slug(g), root / g, None))
-    for n in ("radar-slots.yaml", "radar-technologies.yaml"):
+            out.append((f"{env.manifest_dir}/" + slug(g), root / g, None))
+    for n in ADR_STATE_FILES:
         if (env.adr / n).is_file():
-            out.append(("manifest/" + n, env.adr / n, None))
+            out.append((f"{env.manifest_dir}/" + n, env.adr / n, None))
     return out
 
 
@@ -580,7 +588,7 @@ def triage_evidence(b, fl, facts, loaded):
         b.add_file(fid, dest, p, sel or "우리 쪽 사실 — 전체 (줄 상한 안에서)", max_lines=260)
     stack = claude_md_stack(env.ops_root)
     if stack:
-        b.add_text(fid, "manifest/CLAUDE-md-stack.md", stack, env.ops_root / "CLAUDE.md", "D1", "CLAUDE.md의 「작업 기기」 줄 · 「스택」 절(평가셋 앞까지). 「알려진 병목」 절은 뺀다", 260)
+        b.add_text(fid, f"{env.manifest_dir}/CLAUDE-md-stack.md", stack, env.ops_root / "CLAUDE.md", "D1", "CLAUDE.md의 「작업 기기」 줄 · 「스택」 절(평가셋 앞까지). 「알려진 병목」 절은 뺀다", 260)
     drafts = [x for x in doc.get("drafts") or [] if isinstance(x, dict)]
     ymap = find_item_yamls(env, doc)
     tz = dt.datetime.now().astimezone().tzinfo
@@ -608,11 +616,18 @@ def triage_evidence(b, fl, facts, loaded):
             files.append(b.add_json(fid, f"triage/{iid}/item.json", item_view(y), path,
                                     "항목 yaml — fingerprint · stack · 닫힘 상태 · 사람의 결정은 뺐다 (분류는 사람이 정하기 전 것)"))
         body = next(((d, r) for d, r in runs if r.get("agent") == "detect-draft" and (r.get("structured_output") or {}).get("title") == dr.get("title")), None)
+        draft_source = None
         if body:
+            draft_source = "cli-runs"
             files.append(b.add_json(fid, f"triage/{iid}/draft.json", body[1].get("structured_output"), body[0] / "result.json", "초안 본문 — 초안 작성 호출의 structured_output"))
             files.append(b.add_file(fid, f"triage/{iid}/draft-prompt.txt", body[0] / "seen.txt", "초안 작성 호출이 받은 후보 · 소식 · 관련 ADR (seen.txt)", max_lines=40))
         else:
-            b.flag(fid).setdefault("notes", []).append(f"{iid}: 초안 본문(cli-runs detect-draft)을 못 찾았다")
+            fb = env.draft_fallback(adr, dr) if env.draft_fallback else None
+            if fb:       # 시점 재현 — (글, 출처, 종류): ADR repo에 처음 커밋된 판 · 닫힌 PR의 파일(detect가 쓴 초안, 사람이 고치기 전)
+                draft_source = fb[2]
+                files.append(b.add_text(fid, f"triage/{iid}/draft.md", fb[0], fb[1], "D1", f"초안 본문 — {fb[2]} (detect가 쓴 초안, 사람이 고치기 전)", 200))
+            else:
+                b.flag(fid).setdefault("notes", []).append(f"{iid}: 초안 본문(cli-runs detect-draft)을 못 찾았다")
         cit = corpus_items(env, doc.get("input") or facts["week"], (y or {}).get("sources") or [])
         for sid, c in cit.items():
             keep = {k: c.get(k) for k in ("id", "title", "url", "created_at", "meta")}
@@ -624,7 +639,18 @@ def triage_evidence(b, fl, facts, loaded):
             for name, root in env.d2_roots():
                 if name == repo:
                     files += b.add_d2_repo(fid, iid, repo, root)     # 좁은 D2 — manifest · 스택 절 · LICENSE만. 나머지는 withheld로 적힌다
-        b.items[iid] = {"adr": adr, "run_seq": seq, "files": [f for f in files if f]}
+        b.items[iid] = {"adr": adr, "run_seq": seq, "draft_source": draft_source, "files": [f for f in files if f]}
+
+
+def write_evidence(b, week, out, extra=None):
+    """Builder가 모은 것 → `evidence.json`을 쓰고 돌려준다 (build와 시점 재현이 같이 쓴다)."""
+    ev = {"version": 1, "week": week,
+          "limits": {"max_lines": MAX_LINES, "max_line_chars": MAX_LINE_CHARS, "max_total_bytes": MAX_TOTAL, "max_d2_bytes": MAX_D2_TOTAL},
+          "totals": {"files": len(b.files), "bytes": b.total + b.total_d2, "d1_bytes": b.total, "d2_bytes": b.total_d2},
+          "files": dict(sorted(b.files.items())), "flags": b.flags, "items": b.items, "withheld": b.withheld}
+    ev.update(extra or {})
+    (Path(out) / "evidence.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return ev
 
 
 def build(week, out, env=None, facts=None, loaded=None):
@@ -657,12 +683,7 @@ def build(week, out, env=None, facts=None, loaded=None):
                 legal_evidence(b, fl, facts)
         except Exception as e:  # noqa: BLE001 — 한 깃발의 증거 실패가 묶음 전체를 막지 않는다. 사실로 남긴다
             b.flag(fl["id"]).setdefault("notes", []).append(f"증거 모으기 오류: {type(e).__name__}: {str(e)[:120]}")
-    ev = {"version": 1, "week": week,
-          "limits": {"max_lines": MAX_LINES, "max_line_chars": MAX_LINE_CHARS, "max_total_bytes": MAX_TOTAL, "max_d2_bytes": MAX_D2_TOTAL},
-          "totals": {"files": len(b.files), "bytes": b.total + b.total_d2, "d1_bytes": b.total, "d2_bytes": b.total_d2},
-          "files": dict(sorted(b.files.items())), "flags": b.flags, "items": b.items, "withheld": b.withheld}
-    (out / "evidence.json").write_text(json.dumps(ev, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    return ev
+    return write_evidence(b, week, out)
 
 
 def main(argv=None):
