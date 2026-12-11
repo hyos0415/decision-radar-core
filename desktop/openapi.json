@@ -3991,6 +3991,128 @@
         ],
         "title": "CheckRowRequest"
       },
+      "ClassLink": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "relation": {
+            "type": "string",
+            "enum": [
+              "broader",
+              "partOf"
+            ],
+            "title": "Relation"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "relation"
+        ],
+        "title": "ClassLink"
+      },
+      "ClassSlot": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "alternatives": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Alternatives"
+          },
+          "alternatives_more": {
+            "type": "integer",
+            "title": "Alternatives More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "alternatives",
+          "alternatives_more"
+        ],
+        "title": "ClassSlot"
+      },
+      "Classification": {
+        "properties": {
+          "known": {
+            "type": "boolean",
+            "title": "Known"
+          },
+          "technology_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technology Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "path": {
+            "items": {
+              "$ref": "#/components/schemas/ClassLink"
+            },
+            "type": "array",
+            "title": "Path"
+          },
+          "siblings": {
+            "items": {
+              "$ref": "#/components/schemas/ClassLink"
+            },
+            "type": "array",
+            "title": "Siblings"
+          },
+          "siblings_more": {
+            "type": "integer",
+            "title": "Siblings More"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/ClassSlot"
+            },
+            "type": "array",
+            "title": "Slots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "known",
+          "path",
+          "siblings",
+          "siblings_more",
+          "slots"
+        ],
+        "title": "Classification"
+      },
       "CliStatus": {
         "properties": {
           "installed": {
@@ -4262,6 +4384,16 @@
               }
             ],
             "title": "Last Checked"
+          },
+          "classification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Classification"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "markdown": {
             "type": "string",
@@ -5113,6 +5245,16 @@
             ],
             "title": "Message",
             "description": "pending: 작업 한 줄(오류·linked 이유) / revisit: 충족된 조건 문장 / check: 후보 · 자리 수 한 줄"
+          },
+          "classification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Classification"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "draft": {
             "anyOf": [

@@ -79,6 +79,7 @@ from common.core import SKILL_RADAR, Ctx, RadarError, radar  # noqa: E402
 from common.env import MODEL as REAL_MODEL, load_dotenv  # noqa: E402
 from common.schemas import AdrDraft, RevisitCondition  # noqa: E402
 import yaml  # noqa: E402
+from classification import classification  # noqa: E402
 
 STATE_FILE = "capture-checkpoint.sqlite"
 META_FILE = "app-meta.json"
@@ -845,6 +846,7 @@ class RadarService:
         if rec and rec["state"] == "queued":  # 답을 접수했고 반영 중이다 — Inbox에서도 숨겨져 있다 (HYO-217)
             raise ServiceError(404, f"{item_id}: 답을 반영하고 있어요")
         d = self._detail(item_id)
+        d["classification"] = classification(self.ctx(), d.get("technology"))
         return {**d, "answer_error": rec.get("error")} if rec and rec["state"] == "error" else d
 
     def _detail(self, item_id):
@@ -1948,6 +1950,7 @@ class RadarService:
         for row in self.decisions():
             if row["id"] == adr_id:
                 return {**row, "markdown": open(os.path.join(self.adr_dir, row["file"]), encoding="utf-8").read(),
+                        "classification": classification(self.ctx(), row.get("technology")),
                         "experiment": self.experiment_plan(adr_id), "experiments": self.experiments(adr_id)}
         raise ServiceError(404, f"ADR {adr_id}가 없다")
 

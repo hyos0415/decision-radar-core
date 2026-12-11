@@ -243,7 +243,31 @@ class RedraftRequest(BaseModel):
     why: str = Field(default="", description="기각을 취소하는 사유 한 줄 (기각을 처음 취소할 때 필수 — 다시 초안만 할 때는 비워도 된다)")
 
 
+class ClassLink(BaseModel):
+    id: str
+    label: str
+    relation: Literal["broader", "partOf"]
+
+
+class ClassSlot(BaseModel):
+    id: str
+    name: str
+    alternatives: list[str]
+    alternatives_more: int
+
+
+class Classification(BaseModel):
+    known: bool
+    technology_id: Optional[str] = None
+    label: Optional[str] = None
+    path: list[ClassLink]
+    siblings: list[ClassLink]
+    siblings_more: int
+    slots: list[ClassSlot]
+
+
 class InboxDetail(InboxItem):
+    classification: Optional[Classification] = None
     draft: Optional[AdrDraft] = Field(description="편집용 초안. detect는 초안 파일을 읽어 만든다 — 못 읽으면 null")
     markdown: str = Field(description="저장될(된) ADR 파일")
     changes: list[str] = Field(description="대기 중 바뀐 점 (지문 비교). 비면 그대로")
@@ -391,6 +415,7 @@ class ExperimentResult(BaseModel):
 
 
 class DecisionDetail(Decision):
+    classification: Optional[Classification] = None
     markdown: str
     experiment: Optional[ExperimentPlan] = Field(default=None, description="실험해 보기 (HYO-116) — 이 결정에 맞는 레시피")
     experiments: list[ExperimentResult] = Field(default_factory=list, description="이 결정의 지난 실험, 최근 것 먼저")
