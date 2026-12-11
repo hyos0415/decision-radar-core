@@ -240,9 +240,13 @@ def is_prerelease_item(item):
     GitHub 릴리스의 prerelease 표시 또는 태그(item_tag)가 is_prerelease 모양. 제목은 보지 않는다 — 태그 없는 항목(모델 · 글 · 공지 ·
     벤더 문서)은 프리릴리스가 아니다(「Nightly builds …」 같은 소식 제목이 걸리지 않게)."""
     item = item or {}
+    tag = item_tag(item)
+    if tag and _BUILD_TAG.fullmatch(tag.strip()):
+        # llama.cpp `b12859` — 빌드 번호. llama.cpp는 GitHub prerelease 표시를 거의 모든 빌드에 단다(W46~W50 650개 중 정식 표시 3개).
+        # 표시대로 빼면 llama.cpp 소식이 전부 사라진다 — 사람은 표시 달린 빌드 초안을 채택했다(b12340 · b12859). 빌드 번호는 표시를 안 본다 (2026-12-11)
+        return False
     if (item.get("meta") or {}).get("prerelease") is True:
         return True
-    tag = item_tag(item)
     return bool(tag) and is_prerelease(tag)
 
 

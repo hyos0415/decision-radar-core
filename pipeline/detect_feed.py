@@ -30,7 +30,7 @@
 + interest.json(pipeline.interest, HYO-187)이 있으면 관심사 질의 주 10건 (kind new_technology). `--all-kept`면 관문이 남긴 것 전부.
 버린 이유(결정표의 행)는 여기 옮기지 않는다 — `lane_a.json`·`gate-calls.jsonl`에 이미 있다 (깔때기 화면은 만들지 않는다, 10/8).
 프리릴리스(알파 · 베타 · rc …)는 어느 길로 왔든 detect에 넣지 않는다 (HYO-298, 사용자 12/08 「확실히 검증된 라인업만」) — 이번 주 목록에는 남고
-깔때기 줄에 「프리릴리스 뺌 N」, 탈락 추적에 이유가 남는다. 판정은 `policy.is_prerelease_item` (GitHub `prerelease` 표시 또는 태그가 관문의 프리릴리스 모양 — 제목은 안 본다).
+깔때기 줄에 「프리릴리스 뺌 N」, 탈락 추적에 이유가 남는다. 판정은 `policy.is_prerelease_item` (GitHub `prerelease` 표시 또는 태그가 관문의 프리릴리스 모양 — 제목은 안 본다. llama.cpp 빌드 번호 `b12859`는 표시를 안 본다 — 거의 모든 빌드에 표시가 달린다, 2026-12-11).
 
 1차 출처 링크 (HYO-174, doc-pipeline.md ④ 「글의 링크」): HN · Reddit 글은 근거가 아니라서(R2) detect가 1차 출처를 찾아야 하는데, 모델은
 스냅숏만 연다. W45 Terra 글이 가리킨 공식 모델 문서가 `404 not in snapshot index`였다. 그래서 글의 링크 중 1차 출처
