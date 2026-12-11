@@ -146,6 +146,11 @@ def chain_section(path, week):
         sec.update(available=True, week=d.get("week"), started=d.get("started"), finished=d.get("finished"), targets=_cut(d.get("targets") or ""),
                    steps=[{"name": s.get("name"), "ok": s.get("ok"), "skipped": bool(s.get("skipped")), "seconds": s.get("seconds"),
                            "detail": _cut(s.get("detail") or ""), **({"warn": True} if s.get("warn") else {})} for s in d.get("steps") or []])
+        steps = sec["steps"]
+        sec["summary"] = {"total": len(steps),
+                          "ok": sum(s["ok"] is True and not s["skipped"] for s in steps),
+                          "skipped": sum(s["skipped"] for s in steps),
+                          "failed": sum(s["ok"] is False and not s["skipped"] for s in steps)}
     return sec
 
 

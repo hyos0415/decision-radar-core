@@ -636,6 +636,25 @@ def test_plists():
     repo = Path("/r/jhs-decisions")
     pl = schedule_mac.plists(_ns(), repo)
     w, a = pl["weekly"], pl["aws"]
+    assert set(pl) == {"weekly", "aws", "ops"}
+    o = pl["ops"]
+    assert o["Label"] == "com.decision-radar.ops-weekly"
+    assert o["ProgramArguments"] == [str(repo / ".venv/bin/python"), "-m", "roles.ops.weekly"]
+    assert o["StartCalendarInterval"] == {"Weekday": 2, "Hour": 19, "Minute": 30}
+    assert o["EnvironmentVariables"] == w["EnvironmentVariables"]
+    assert o["WorkingDirectory"] == str(repo)
+    assert o["StandardOutPath"] == o["StandardErrorPath"] == str(repo / "collector/out/last-ops.log")
+    assert schedule_mac.plists(_ns(ops_day="Monday", ops_time="20:05"), repo)["ops"]["StartCalendarInterval"] == {"Weekday": 1, "Hour": 20, "Minute": 5}
+    # 기존 두 plist의 전체 직렬화가 그대로인지 확인한다(필드 추가도 검출).
+    for kind, day, module_args in (("weekly", 2, ["collector.weekly"]), ("aws", 4, ["collector.run", "--label", "aws", "--sources", "vendor", "--only", "aws-bedrock"])):
+        expected = {"Label": f"com.decision-radar.collector-{kind}",
+                    "ProgramArguments": [str(repo / ".venv/bin/python"), "-m"] + module_args,
+                    "WorkingDirectory": str(repo),
+                    "EnvironmentVariables": {"PYTHONIOENCODING": "utf-8", "PATH": ":".join(schedule_mac.BASE_PATH)},
+                    "StartCalendarInterval": {"Weekday": day, "Hour": 16, "Minute": 0},
+                    "StandardOutPath": str(repo / f"collector/out/last-{kind}.log"),
+                    "StandardErrorPath": str(repo / f"collector/out/last-{kind}.log")}
+        assert plistlib.dumps(pl[kind]) == plistlib.dumps(expected)
     assert w["StartCalendarInterval"] == {"Weekday": 2, "Hour": 16, "Minute": 0}, w["StartCalendarInterval"]
     assert a["StartCalendarInterval"] == {"Weekday": 4, "Hour": 16, "Minute": 0}
     assert w["ProgramArguments"] == [str(repo / ".venv" / "bin" / "python"), "-m", "collector.weekly"]
@@ -654,7 +673,7 @@ def test_plist_claude_path():
     """launchd는 셸 PATH를 안 읽는다 — 설치 때 찾은 claude를 RADAR_CLAUDE_BIN과 PATH 맨 앞에 넣는다 (HYO-182)."""
     repo = Path("/r/jhs-decisions")
     pl = schedule_mac.plists(_ns(), repo, "/Users/u/.local/bin/claude")
-    for kind in ("weekly", "aws"):
+    for kind in ("weekly", "aws", "ops"):
         env = pl[kind]["EnvironmentVariables"]
         assert env["RADAR_CLAUDE_BIN"] == "/Users/u/.local/bin/claude", env
         dirs = env["PATH"].split(":")
@@ -662,6 +681,17 @@ def test_plist_claude_path():
         assert plistlib.loads(plistlib.dumps(pl[kind])) == pl[kind]
     same = schedule_mac.launch_env("/opt/homebrew/bin/claude")["PATH"]
     assert same == ":".join(schedule_mac.BASE_PATH), same          # 겹치는 폴더는 한 번만
+
+
+def test_ops_claude_with_codex_leaves_existing_plists_unchanged():
+    repo = Path("/r")
+    before = schedule_mac.plists(_ns(), repo, codex="/x/codex", codex_model="test-model")
+    after = schedule_mac.plists(_ns(), repo, codex="/x/codex", codex_model="test-model", ops_claude="/c/claude")
+    for kind in ("weekly", "aws"):
+        assert plistlib.dumps(before[kind]) == plistlib.dumps(after[kind])
+    env = after["ops"]["EnvironmentVariables"]
+    assert env["RADAR_CLAUDE_BIN"] == "/c/claude" and env["RADAR_AGENT"] == "codex"
+    assert "/c" in env["PATH"].split(":")
 
 
 def test_require_claude():
