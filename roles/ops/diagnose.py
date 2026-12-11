@@ -1,0 +1,153 @@
+"""파이프라인 운영 · 진단 · 제안 실행 (HYO-306 2단계). 설계 docs/design/role-ops.md §7.
+
+  python -m roles.ops.diagnose --week 2026-W50 [--out 폴더] [--snapshots ..] [--last-weekly ..] [--data-dir ..] [--adr ..] [--policy roles/ops-diagnose.yaml] [--dry-run]
+  python -m roles.ops.run --week 2026-W50 --stage 2 …      (같은 것 — 1단계 진입점에서 단계를 고른다)
+
+사실 모으기(코드) → 증거 묶음(코드, roles/ops/evidence.py) → 정책 실행기(roles/policy.py: 실행 루트에 facts.json · evidence.json · evidence/**만 · 읽기 도구 · 구독 `claude -p`)
+→ check_proposals → 통과하면 proposals.json + proposals.md.
+- 출력 폴더 기본 `~/.decision-radar/ops/<주>/diagnose/` — 1단계 보고서 폴더 아래. 증거에는 운영 기록 원문(D1)이 들어 있으니 git · 다른 레포 이력으로 퍼지지 않는 앱 데이터 폴더다
+- 남기는 것: facts.json · evidence.json · evidence/ · result.json · attempts.jsonl(정책 sessions_per_week로 센다) · run/(모델 출력 원본 · inputs.json). proposals.json · .md는 **통과했을 때만**
+- 종료 코드 0 = 통과, 1 = 모델 실행 실패 · 검사 실패(정상 동작 — 버린 것), 2 = 시도 상한을 넘어 실행하지 않음
+- 이 단계는 아무것도 고치지 않는다 — 제안의 위험도 · 누가 하나는 코드 표(roles/ops/actions.py)가 붙여 마크다운에 적을 뿐이다
+"""
+import argparse
+import datetime as dt
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from roles import policy as rp  # noqa: E402
+from roles.ops import actions as act, evidence as evmod, facts as factsmod  # noqa: E402
+
+DEFAULT_POLICY = rp.ROLES / "ops-diagnose.yaml"
+PROMPT = "현재 폴더의 facts.json과 evidence.json을 먼저 읽고, 깃발마다 그 증거 파일만 열어 진단 · 제안과 초안 사전 분류를 낸다."
+
+
+def default_out(week):
+    return Path.home() / ".decision-radar" / "ops" / week / "diagnose"
+
+
+def attempts(out):
+    p = Path(out) / "attempts.jsonl"
+    return [x for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.is_file() else []
+
+
+def staged_files(out, ev):
+    """출력 폴더의 facts.json · evidence.json · evidence/** → rp.run이 받는 files (등급은 evidence.json이 말한다)."""
+    out = Path(out)
+    files = {"facts.json": {"text": (out / "facts.json").read_text(encoding="utf-8"), "grade": "D1", "origin": "roles/ops/facts.py"},
+             "evidence.json": {"text": (out / "evidence.json").read_text(encoding="utf-8"), "grade": "D1", "origin": "roles/ops/evidence.py"}}
+    for rel, meta in ev["files"].items():
+        files[rel] = {"text": (out / rel).read_text(encoding="utf-8"), "grade": meta["grade"], "origin": meta["source"]}
+    return files
+
+
+def render_md(p, facts, ev):
+    """통과한 진단 · 제안 → 사람이 읽는 마크다운. 위험도 · 누가 하나는 코드 표에서 붙는다 — 모델이 쓴 것이 아니다."""
+    w = facts["app_runs"]["window"]
+    flags = {x["id"]: x for x in facts["flags"]}
+    out = [f"# 운영 진단 · 제안 — {p['week']} ({w['from'][:10].replace('-', '.')} ~ {w['to'][:10].replace('-', '.')})", "",
+           "> 가설과 제안이다 — 고치지 않았다. 사람이 보고 동의하거나 뺀다. 위험도 · 누가 하나는 코드 표(`roles/ops/actions.py`)가 붙였다.", ""]
+    if w.get("in_progress"):
+        out += ["> 이 주는 아직 끝나지 않았다 — 숫자는 중간값이다.", ""]
+    out += ["## 깃발별 진단", ""]
+    if not p["diagnoses"]:
+        out += ["고장 · 확인 못 함 깃발이 없다.", ""]
+    for d in p["diagnoses"]:
+        fl = flags[d["flag_id"]]
+        out += [f"### `{d['flag_id']}` — {fl['text']}", "", f"({fl['level']})", "", "**관찰** (증거 원문)", ""]
+        out += [f"- 「{q['quote']}」 — `{q['file']}`" for q in d["observed"]]
+        out += ["", f"**가설** (확신 {d['confidence']}): {d['hypothesis']}", ""]
+        if d["proposed"]:
+            out += ["**제안**", "", "| 행동 | 대상 | 내용 | 위험도 | 누가 |", "|---|---|---|---|---|"]
+            for a in d["proposed"]:
+                out.append(f"| `{a['kind']}` | {a['target']} | {a['detail']} | {act.risk_of(a['kind'])} | {act.who_label(a['kind'])} |")
+            out.append("")
+        if d["unknown"]:
+            out += ["**알 수 없는 것**", ""] + [f"- {x}" for x in d["unknown"]] + [""]
+        miss = ev["flags"].get(d["flag_id"], {})
+        if miss.get("withheld"):
+            out += ["**못 넣은 증거**", ""] + [f"- {x['what']} — {x['reason']}" for x in miss["withheld"]] + [""]
+    out += ["## 초안 사전 분류", ""]
+    if p["triage"]:
+        out += ["기각은 사람이 정한다 — 아래는 후보와 근거 인용이다.", "", "| 항목 | 분류 | 이유 종류 | 근거 |", "|---|---|---|---|"]
+        for t in p["triage"]:
+            why = "<br>".join(f"「{q['quote'][:90]}」 `{q['file'].split('/', 1)[-1]}`" for q in t["reasons"]) or "—"
+            out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.TRIAGE_RULES[t['rule']]}) | {why} |")
+        out.append("")
+    else:
+        out += ["이번 주 사전 분류할 초안이 없다.", ""]
+    if p["unknown"]:
+        out += ["## 알 수 없는 것", ""] + [f"- {x}" for x in p["unknown"]] + [""]
+    out += ["## 증거 묶음", "",
+            f"파일 {ev['totals']['files']}개 · {ev['totals']['bytes']}바이트 · 못 넣은 것 {len(ev['withheld'])}건 (D2 · D3 · 상한). 목록은 `evidence.json`."]
+    for x in ev["withheld"]:
+        out.append(f"- 못 넣음 [{x['grade']}] {x['what']} — {x['reason']}")
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None, bin=None, loaded=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--week", required=True, help="YYYY-Www")
+    ap.add_argument("--out", help="출력 폴더 (기본 ~/.decision-radar/ops/<주>/diagnose)")
+    ap.add_argument("--snapshots")
+    ap.add_argument("--last-weekly")
+    ap.add_argument("--data-dir", help="앱 데이터 폴더 (기본 RADAR_APP_DATA > ~/.decision-radar)")
+    ap.add_argument("--adr", help="ADR repo 폴더 (기본 RADAR_ADR_REPO > <운영 레포 부모>/adr)")
+    ap.add_argument("--policy", default=str(DEFAULT_POLICY))
+    ap.add_argument("--dry-run", action="store_true", help="증거 묶음만 임시 폴더에 만들어 요약을 보인다 (모델 · 출력 폴더 없음)")
+    a = ap.parse_args(argv)
+    if not factsmod.WEEK_RE.match(a.week):
+        raise SystemExit(f"주 형식이 아니다: {a.week}")
+    pol = rp.load(a.policy)
+    out = Path(a.out) if a.out else default_out(a.week)
+    env = evmod.Env(a.week, a.snapshots, a.last_weekly, a.data_dir, a.adr)
+    loaded = loaded or factsmod.load_runs(env.data_dir)
+    facts = factsmod.collect(a.week, env.snapshots, env.last_weekly, env.data_dir, loaded=loaded)
+    lv = {}
+    for fl in facts["flags"]:
+        lv[fl["level"]] = lv.get(fl["level"], 0) + 1
+    print(f"운영 진단 {a.week}: 실행 기록 {len(facts['app_runs']['runs'])}건({facts['app_runs']['state']}) · 깃발 {lv or '없음'}")
+    if a.dry_run:
+        with tempfile.TemporaryDirectory(prefix="ops-evidence-") as td:
+            ev = evmod.build(a.week, td, env, facts, loaded)
+        print(f"  증거 {ev['totals']['files']}개 · {ev['totals']['bytes']}바이트 · 못 넣은 것 {len(ev['withheld'])} · 초안 {len(ev['items'])}")
+        print("  명령: " + " ".join(x if len(x) < 60 else x[:57] + "…" for x in rp.claude_cmd(pol, bin)))
+        print("(--dry-run: 돌리지 않았다)")
+        return 0
+    n = len(attempts(out))
+    if n >= pol["limits"]["sessions_per_week"]:
+        print(f"시도 {n}회 — 정책 상한 {pol['limits']['sessions_per_week']}을 넘어 실행하지 않는다 ({out / 'attempts.jsonl'})")
+        return 2
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "facts.json").write_text(json.dumps(facts, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    ev = evmod.build(a.week, out, env, facts, loaded)
+    print(f"  증거 {ev['totals']['files']}개 · {ev['totals']['bytes']}바이트 · 못 넣은 것 {len(ev['withheld'])} · 초안 {len(ev['items'])}")
+    try:
+        res = rp.run(pol, staged_files(out, ev), PROMPT, keep=out / "run", bin=bin)
+    except rp.PolicyError as e:   # 정책 밖 입력 — 실행하지 않았다
+        res = {"status": "run_failed", "errors": [f"정책: {e}"], "meta": {}, "output": None}
+    with open(out / "attempts.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "status": res["status"]}, ensure_ascii=False) + "\n")
+    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "meta": res["meta"],
+                                                 "policy": {"role": pol["role"], "sha256": pol["_sha256"]}, "cli_version": rp.cli_version(bin)},
+                                                ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    for name in ("proposals.json", "proposals.md"):   # 지난 시도의 통과본이 이번 사실과 어긋난 채 남지 않게
+        (out / name).unlink(missing_ok=True)
+    if res["status"] == "passed":
+        (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        (out / "proposals.md").write_text(render_md(res["output"], facts, ev), encoding="utf-8")
+        print(f"  통과 → {out / 'proposals.md'}")
+        return 0
+    print(f"  {res['status']} — 제안을 사람에게 보내지 않는다 ({out / 'result.json'})")
+    for e in res["errors"][:8]:
+        print(f"    {e[:160]}")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,216 @@
+"""진단 · 제안 검사 (HYO-306 2단계, docs/design/role-ops.md §7). 코드 — 프롬프트가 아니다.
+
+  python -m roles.ops.check_proposals <실행 루트>   — 실행 루트의 proposals.json을 facts.json · evidence.json · evidence/와 대 본다. 0 = 통과, 1 = 실패(사유 출력)
+
+주 검사는 **인용 대조**다(법무 check_memo 방식): 모든 `quote`가 그 `file`(증거 파일 또는 facts.json)에 글자 그대로 있어야 한다. 공백 · 줄바꿈 차이만 무시한다.
+  1. 형식 — 칸 · 형 · 열거값(confidence · suggestion · rule · kind) · `week`가 facts와 같다
+  2. 인용 — 모든 observed · reasons의 quote가 그 file에 있다(file은 evidence.json에 적힌 증거 또는 facts.json) · 너무 짧은 인용(6글자 미만)은 안 된다
+  3. 깃발 — facts의 fault · gap 깃발마다 진단이 정확히 하나 · 없는 flag_id 금지 · 진단마다 observed 하나 이상
+  4. 행동 — proposed의 kind가 행동 표(roles/ops/actions.py)에 있다 · target이 facts · 증거 어디엔가 나오는 이름이다
+  5. 초안 — triage의 item이 evidence.json의 items에 있고 빠짐 · 겹침이 없다 · reject_candidate는 rule이 none이 아니고 reasons가 하나 이상 · keep은 rule이 none
+  6. 단정 — hypothesis · detail에 단정 어휘(ASSERT)가 있으면 실패. 「원인은 ~이다」는 한 문장에 헤지(HEDGE)가 없을 때만
+  7. 숫자 — hypothesis · detail의 두 자리 이상 숫자는 facts · 증거 어디엔가 있다
+
+넣지 않은 것(알고 둔다): 1단계의 영문 낱말 검사 — 첫 실제 실행 전에 멀쩡한 출력을 버릴 위험이 가장 큰 검사라, 진단은 인용 대조에 맡긴다.
+검사하지 않는 것: 인용이 가설을 **뒷받침하는지**(의미) · 한 자리 숫자 · 가설의 어조(단정 어휘 밖).
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from roles.ops import actions as act  # noqa: E402
+
+MUST = ("fault", "gap")
+MIN_QUOTE = 6
+NUM = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+# 단정 어휘 — 가설을 사실처럼 쓴 것. 짧은 정규식 목록이고, 걸려도 시도 한 번을 잃을 뿐(sessions_per_week 2)이라 보수적으로 둔다.
+# 「반드시」 「~해야 한다」는 제안 문장에 흔해 넣지 않았다. 「원인」은 「원인 후보」 「원인일 수 있다」처럼 가설로는 쓸 수 있으니 「원인은 ~이다」 모양만 막는다
+ASSERT = [re.compile(p) for p in (r"원인이다", r"때문이다", r"때문입니다", r"때문에\s*(?:실패했|죽었|고장났|멈췄)다",
+                                   r"확실히", r"틀림없", r"분명히", r"명백히", r"의심의 여지가 없")]
+CAUSE_IS = re.compile(r"원인은[^.。\n]{0,40}(?:이다|입니다|이었다|였다)")        # 「원인은 ~이다」 — 한 문장 안에서, 아래 HEDGE가 없을 때만 단정이다
+HEDGE = re.compile(r"수\s*있|것으로\s*보|보인다|듯하|가설|후보|가능성|추정|짐작|알 수 없|모른다|불명|않을까")
+
+
+def norm(s):
+    return re.sub(r"\s+", "", s)
+
+
+def _read(p):
+    try:
+        return Path(p).read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def _is_str(x):
+    return isinstance(x, str) and bool(x.strip())
+
+
+def _quotes(items, where, files, texts, errs):
+    if not isinstance(items, list):
+        errs.append(f"{where}: 목록이어야 한다")
+        return
+    for i, q in enumerate(items):
+        w = f"{where}[{i}]"
+        if not isinstance(q, dict) or set(q) != {"quote", "file"} or not _is_str(q.get("quote")) or not _is_str(q.get("file")):
+            errs.append(f"{w}: {{quote, file}} 모양이어야 한다")
+            continue
+        f, quote = q["file"], q["quote"]
+        if f != "facts.json" and f not in files:
+            errs.append(f"{w}: file {f!r}가 증거에 없다 (evidence.json의 files · facts.json 중 하나여야 한다)")
+            continue
+        if len(norm(quote)) < MIN_QUOTE:
+            errs.append(f"{w}: 인용이 너무 짧다({MIN_QUOTE}글자 미만) — {quote!r}")
+            continue
+        if norm(quote) not in texts[f]:
+            errs.append(f"{w}: 인용이 {f}에 없다 — {quote[:60]!r}")
+
+
+def check(root):
+    """실행 루트 → 오류 목록 (빈 목록이면 통과)."""
+    root = Path(root)
+    prop_text, facts_text, ev_text = _read(root / "proposals.json"), _read(root / "facts.json"), _read(root / "evidence.json")
+    if prop_text is None:
+        return ["proposals.json이 없다"]
+    if facts_text is None or ev_text is None:
+        return ["facts.json · evidence.json이 없다 — 대 볼 것이 없다"]
+    try:
+        p, facts, ev = json.loads(prop_text), json.loads(facts_text), json.loads(ev_text)
+    except ValueError as e:
+        return [f"JSON이 아니다: {e}"]
+    errs = []
+    if not isinstance(p, dict) or set(p) != {"week", "diagnoses", "triage", "unknown"}:
+        return [f"형식: 칸이 week · diagnoses · triage · unknown이어야 한다 (지금 {sorted(p) if isinstance(p, dict) else type(p).__name__})"]
+    if p["week"] != facts.get("week"):
+        errs.append(f"형식: week {p['week']!r} ≠ facts의 {facts.get('week')!r}")
+    if not isinstance(p["unknown"], list) or any(not isinstance(x, str) for x in p["unknown"]):
+        errs.append("형식: unknown은 글 목록이어야 한다")
+
+    files = ev.get("files") or {}
+    texts = {"facts.json": norm(facts_text)}
+    for f in files:
+        t = _read(root / f)
+        if t is None:
+            errs.append(f"증거 파일 {f}가 실행 루트에 없다 — evidence.json과 어긋난다")
+        else:
+            texts[f] = norm(t)
+    corpus = "\n".join(texts.values())
+    raw_corpus = facts_text + ev_text + "\n".join(_read(root / f) or "" for f in files)
+    nums = {float(t.replace(",", "")) for t in NUM.findall(raw_corpus)}
+
+    def prose(s, where):
+        hit = next((m for rx in ASSERT for m in [rx.search(s)] if m), None)
+        if hit is None:
+            for sent in re.split(r"(?<=[.。!?])\s+|\n", s):
+                m = CAUSE_IS.search(sent)
+                if m and not HEDGE.search(sent):
+                    hit = m
+                    break
+        if hit:
+            errs.append(f"단정: {where}에 단정 어휘 — 「{hit.group(0)[:30]}」 (가설은 「~일 수 있다」로)")
+        for t in NUM.findall(s):
+            v = float(t.replace(",", ""))
+            if v >= 10 and v not in nums:
+                errs.append(f"숫자: {where}의 {t}가 facts · 증거에 없다")
+
+    # 깃발 ↔ 진단
+    flag_ids = {x["id"]: x for x in facts.get("flags") or []}
+    must = [i for i, x in flag_ids.items() if x["level"] in MUST]
+    seen = {}
+    diags = p["diagnoses"] if isinstance(p["diagnoses"], list) else None
+    if diags is None:
+        errs.append("형식: diagnoses는 목록이어야 한다")
+        diags = []
+    for i, d in enumerate(diags):
+        w = f"diagnoses[{i}]"
+        need = {"flag_id", "observed", "hypothesis", "confidence", "proposed", "unknown"}
+        if not isinstance(d, dict) or set(d) != need:
+            errs.append(f"{w}: 칸이 {sorted(need)}이어야 한다")
+            continue
+        fid = d["flag_id"]
+        if fid not in flag_ids:
+            errs.append(f"{w}: 없는 flag_id {fid!r}")
+        elif fid in seen:
+            errs.append(f"{w}: flag_id {fid!r} 진단이 둘이다")
+        seen[fid] = d
+        if not _is_str(d["hypothesis"]):
+            errs.append(f"{w}: hypothesis가 비었다")
+        else:
+            prose(d["hypothesis"], f"{w}.hypothesis")
+        if d["confidence"] not in act.CONFIDENCE:
+            errs.append(f"{w}: confidence {d['confidence']!r} ∉ {act.CONFIDENCE}")
+        if not isinstance(d["observed"], list) or not d["observed"]:
+            errs.append(f"{w}: observed가 비었다 — 인용 없는 진단은 없다")
+        else:
+            _quotes(d["observed"], f"{w}.observed", files, texts, errs)
+        if not isinstance(d["unknown"], list) or any(not isinstance(x, str) for x in d["unknown"]):
+            errs.append(f"{w}: unknown은 글 목록이어야 한다")
+        if not isinstance(d["proposed"], list):
+            errs.append(f"{w}: proposed는 목록이어야 한다")
+            continue
+        for j, a in enumerate(d["proposed"]):
+            wa = f"{w}.proposed[{j}]"
+            if not isinstance(a, dict) or set(a) != {"kind", "target", "detail"} or not all(isinstance(a.get(k), str) for k in a):
+                errs.append(f"{wa}: {{kind, target, detail}} 모양이어야 한다")
+                continue
+            if a["kind"] not in act.ACTIONS:
+                errs.append(f"{wa}: kind {a['kind']!r}가 행동 표에 없다 (roles/ops/actions.py)")
+            if not a["target"].strip() or norm(a["target"]) not in corpus:
+                errs.append(f"{wa}: target {a['target']!r}가 facts · 증거에 나오지 않는다")
+            prose(a["detail"], f"{wa}.detail")
+    for fid in must:
+        if fid not in seen:
+            errs.append(f"깃발 누락: {fid} ({flag_ids[fid]['level']}) — 진단이 없다")
+
+    # 초안 사전 분류
+    items = set((ev.get("items") or {}))
+    tri = p["triage"] if isinstance(p["triage"], list) else None
+    if tri is None:
+        errs.append("형식: triage는 목록이어야 한다")
+        tri = []
+    got = {}
+    for i, t in enumerate(tri):
+        w = f"triage[{i}]"
+        if not isinstance(t, dict) or set(t) != {"item", "suggestion", "rule", "reasons"}:
+            errs.append(f"{w}: 칸이 item · suggestion · rule · reasons여야 한다")
+            continue
+        if t["item"] not in items:
+            errs.append(f"{w}: item {t['item']!r}가 증거의 초안 목록에 없다")
+        elif t["item"] in got:
+            errs.append(f"{w}: item {t['item']!r} 분류가 둘이다")
+        got[t["item"]] = t
+        if t["suggestion"] not in act.SUGGESTIONS:
+            errs.append(f"{w}: suggestion {t['suggestion']!r} ∉ {act.SUGGESTIONS}")
+        if t["rule"] not in act.TRIAGE_RULES:
+            errs.append(f"{w}: rule {t['rule']!r}가 목록에 없다 (roles/ops/actions.py)")
+        if t["suggestion"] == "keep" and t["rule"] != "none":
+            errs.append(f"{w}: keep인데 rule이 {t['rule']!r} — none이어야 한다")
+        if t["suggestion"] == "reject_candidate":
+            if t["rule"] == "none":
+                errs.append(f"{w}: reject_candidate인데 rule이 none")
+            if not isinstance(t["reasons"], list) or not t["reasons"]:
+                errs.append(f"{w}: reject_candidate는 reasons(인용)가 하나 이상이어야 한다 — 근거 없는 기각 후보는 없다")
+        _quotes(t["reasons"], f"{w}.reasons", files, texts, errs)
+    for it in sorted(items - set(got)):
+        errs.append(f"초안 누락: {it} — 분류가 없다")
+    return errs
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        print(__doc__.splitlines()[0])
+        return 2
+    errs = check(argv[0])
+    for e in errs:
+        print(e)
+    print("통과" if not errs else f"실패 {len(errs)}건")
+    return 1 if errs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

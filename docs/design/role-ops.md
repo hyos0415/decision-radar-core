@@ -1,6 +1,6 @@
 # 역할 한 장 — 파이프라인 운영 (HYO-306)
 
-상태: **1단계 점검 보고(A0 → 보고서 A1)만 구현** (2026-12-11). 제약 층(`constraints.md`, HYO-290) 위의 두 번째 역할. 첫 역할(법무, `role-legal.md`)이 만든 틀 — 정책 파일 `roles/ops.yaml` · 실행기 `roles/policy.py` · 코드 검사 · 가짜 claude 오프라인 테스트 — 을 그대로 쓴다.
+상태: **1단계 점검 보고(A0 → 보고서 A1) · 2단계 진단 · 제안(A1) 구현** (2026-12-11, 2단계는 §7 — 가짜 claude로만 검증했고 실제 `claude -p` 실행은 아직 안 했다). 제약 층(`constraints.md`, HYO-290) 위의 두 번째 역할. 첫 역할(법무, `role-legal.md`)이 만든 틀 — 정책 파일 `roles/ops.yaml` · 실행기 `roles/policy.py` · 코드 검사 · 가짜 claude 오프라인 테스트 — 을 그대로 쓴다.
 
 페르소나(한 줄): 숫자를 지어내지 않고 이상한 것만 짚어 주는 야간 당직 운영자.
 
@@ -9,7 +9,7 @@
 | 단계 | 하는 일 | 위험도 | 상태 |
 |---|---|---|---|
 | 1. 점검 보고 | 읽기만 — 한 주 운영 사실을 모아 보고서 한 장. 고치지 않는다 | A1(보고서를 낸다) | **구현** (이 문서) |
-| 2. 진단 · 제안 | 이상 항목의 원인 후보와 고치는 방법을 제안 — 사람이 승인 | A1 | 아직 |
+| 2. 진단 · 제안 | 이상 항목의 원인 후보와 고치는 방법을 제안 — 사람이 승인 | A1 | **구현** (§7) |
 | 3. 실행 | 정해 둔 되돌릴 수 있는 조치(예: 실패한 단계 다시 돌리기)를 사람 승인 없이 | A2 | 아직 — A3(레포 변경 · push · 게시)은 사람 |
 
 ## 1. 하는 일 · 하지 않는 일
@@ -92,4 +92,96 @@
 - 사슬 끝 · 앱 정기 실행과의 연결(예약) — 이번 범위 밖. 어디에 둘지(사슬 `ops` 단계 · 앱 정기 실행 · launchd 따로)는 첫 실제 보고서를 본 뒤
 - 사슬 요약(`last-weekly.json`)이 가장 최근 한 번만 남아 지난 주 비교가 비어 있다 — 주마다 보관할지(`radar-snapshots`에 얹을지)
 - 첫 실제 `claude -p` 실행 — 보고서 품질(깃발 선택 · 문장 · 낱말 검사가 너무 엄격해 멀쩡한 보고서를 버리는지)은 실제로 돌려 봐야 안다. 영문 낱말 검사가 가장 의심스럽다
-- 2단계 진단 · 제안으로 올릴 조건 — 몇 주 보고서에서 깃발이 놓친 것 · 헛깃발이 어느 정도인지 본 뒤
+- 2단계 진단 · 제안으로 올릴 조건 — 몇 주 보고서에서 깃발이 놓친 것 · 헛깃발이 어느 정도인지 본 뒤 (2단계는 아래 §7에 구현했다. 이 조건은 **실제 실행 뒤에** 다시 본다)
+
+## 7. 2단계 — 진단 · 제안 (A1, 2026-12-11)
+
+1단계가 말하는 「이런 깃발이 섰다」 다음 질문 — **왜, 그래서 무엇을** — 을 맡는다. 깃발마다 원인 **가설**과 할 일을 **제안**하고, detect가 올린 초안을 **사전 분류**한다. 고치지 않는다(실행은 3단계). 사람은 제안을 보고 동의하거나 뺀다.
+정책은 1단계 판(`roles/ops.yaml`)을 넓힌 것이 아니라 새 판 `roles/ops-diagnose.yaml`(+ `ops-diagnose.prompt.md` · `ops-diagnose.schema.json`)이다 — 사람이 두 판을 diff로 본다. 안 달라진 것: D1만 · 읽기 도구만 · `max_action: A1`. 달라진 것: 입력에 증거 묶음이 늘었고 · 턴 상한 10 → 40 · 시간 300 → 900초 · 검사가 `check_proposals`.
+턴 상한을 40으로 한 근거: 1단계는 파일 하나를 읽는다. 여기는 깃발마다 증거 서너 개 + 초안 12건 × 서너 개 + 우리 쪽 사실 열 개 안팎(W50 실제 묶음 68개)을 열어 보고, 병렬로 읽어도 오가는 턴이 는다. 첫 실제 실행의 `num_turns`를 보고 조인다.
+
+### 7.1 증거 묶음 (코드 — `roles/ops/evidence.py`, 모델 없음)
+
+`python -m roles.ops.evidence --week 2026-W50 --out 폴더` — 깃발마다 원문을 골라 `evidence/` 아래에 복사하고 `evidence.json`을 만든다. 무엇이 증거인지는 코드가 정한다(규율 1). 읽기만 한다.
+
+| 깃발 | 들어가는 증거 |
+|---|---|
+| 사슬 단계 실패 (`chain:<단계>`) | `collector/out/last-weekly-steps.log`에서 **그 주의 그 단계 구간**(`=== <시각> python -m <모듈>`로 나뉜 한 덩어리 — 단계 이름 → 모듈은 `STEP_MODULE`). 관문이면 `pipeline/out/<주>/gate-calls.jsonl`의 error 줄 |
+| 출처 고장 (`source:<key>`) | `<주>/source-health.json`의 그 항목 전체 · 앞 4주 같은 항목(streak, 코드가 만든 요약) · 그 출처의 수집 코드 `collector/sources/<이름>.py` · `vendors.yaml` · `pool.yaml` · `source-health.yaml`의 해당 줄 부근(±8줄) · 그 주 수집 단계 로그 |
+| 앱 실행 실패 · hold · 못 다룬 항목 · 모델 오류 (`<flow>:<seq>:…`) | DB `radar.runs`(또는 `runs.jsonl`)의 그 doc 전체(초안 · verdicts 목록만 개수로) · `~/.decision-radar/cli-runs/` 중 그 실행 시간대(실행 시각 ~ 다음 실행, 최대 3시간)에 **실패한** 호출의 `result.json` |
+| detect 초안 (`detect:<seq>:drafts`, note) | 초안마다: ADR repo `.radar/items/<항목>.yaml`(adr 번호 + 실행 시각으로 찾는다. fingerprint · stack · 닫힘 상태 · **사람의 결정은 뺀다** — 분류는 사람이 정하기 전 것이고, 넣으면 과거 확인이 답 베끼기가 된다) · 초안 본문(cli-runs `detect-draft`의 structured_output, 제목으로 맞춘다) + 그 호출이 받은 `seen.txt` · 그 소식의 수집 코퍼스 원문(`<주>/items.jsonl`, id로 찾음). 공통: 같은 실행의 초안 표(`run-<seq>-drafts.json`, 계열 · 겹침을 대 보라고) · 요약 줄과 건너뛴 항목 · 우리 쪽 사실(이 레포 `requirements*.txt` · `desktop/package.json` · `infra/compose.yaml` · ADR repo `radar-slots.yaml` · `radar-technologies.yaml` · CLAUDE.md의 「작업 기기」 줄과 「스택」 절). CLAUDE.md의 「알려진 병목」 절은 **뺀다**(지난 기각 이유의 사람 말이라 답 베끼기) |
+| 법무 실패 (`legal:…`) | `legal/<주>/index.json`의 그 메모 항목 · 규제 받기 실패는 `regulation/<주>/index.json`의 그 항목 |
+| gap(사슬 요약 없음 · DB 꺼짐 · 실행 기록 없음) | 증거 파일 없음 — `facts.json`이 증거다(진단의 인용 파일이 `facts.json`일 수 있다). 증거가 빈 것도 사실이다 |
+
+**등급.** 이 레포 · ADR repo · radar-snapshots · 앱 데이터 폴더의 운영 기록은 D1. 감시 대상 repo(`adr/radar-targets.json`의 경로, 이 레포 자신은 뺀다)는 **D2 — 2단계에서는 넣지 않는다**(기본값, 열린 결정). 필요했는데 못 넣은 증거는 `evidence.json`의 `withheld`(무엇 · 등급 · 이유)와 깃발별 `withheld`에 적히고 마크다운에도 나온다. D3(`.env` · `auth.json` · 토큰 · 키 파일 이름)는 어떤 경우에도 넣지 않고, 복사한 글에 키 모양 문자열(`sk-…` · `ghp_…` · `AKIA…` · `Bearer …` · `api_key=…` 등)이 있으면 `[가림]`으로 바꾼다(가린 개수는 파일별 `redacted`).
+**상한.** 파일당 160줄 · 줄당 600글자 · 전체 400,000바이트. 자르면 `truncated: {lines_total, lines_kept}`로 적고, 전체 상한에 걸려 못 넣은 것은 `withheld`(budget)다 — fault 깃발이 먼저 채운다. 찾지 못한 원문은 깃발별 `missing` · `notes`로 적는다(조용히 비지 않는다).
+`evidence.json`: `files{경로 → source · grade · sha256 · bytes · flags · selection(무엇을 골랐나) · truncated · redacted · derived(코드가 만든 요약인가)}` · `flags{id → files · withheld · missing · notes}` · `items{초안 항목 → files}` · `withheld[]` · `totals` · `limits`.
+
+### 7.2 계약 — `proposals.json` (스키마 `roles/ops-diagnose.schema.json`)
+
+```json
+{
+  "week": "2026-W50",
+  "diagnoses": [{"flag_id": "chain:slots", "observed": [{"quote": "증거 원문 그대로", "file": "evidence/chain/slots-step-log.txt"}],
+                 "hypothesis": "~일 수 있다(가설)", "confidence": "높음 | 중간 | 낮음",
+                 "proposed": [{"kind": "rerun_step", "target": "slots", "detail": "…"}], "unknown": []}],
+  "triage": [{"item": "2026-12-08-detect-electron-builder", "suggestion": "keep | reject_candidate | unsure", "rule": "prerelease", "reasons": [{"quote": "…", "file": "evidence/triage/…"}]}],
+  "unknown": []
+}
+```
+- 깃발(fault · gap)마다 진단 정확히 하나. 관찰(`observed`)은 증거 원문의 인용이고 `hypothesis`는 가설이다 — 둘을 섞지 않는다
+- **행동 표**(`roles/ops/actions.py`, 코드): `kind` → 위험도(A0~A3) · 누가 하나. 모델은 `kind`만 고르고 위험도 · 누가는 쓰지 않는다(쓰면 형식에서 걸린다) — 마크다운을 그릴 때 코드가 붙인다.
+
+| kind | 위험도 | 누가 | 뜻 |
+|---|---|---|---|
+| `observe` · `check_manually` | A0 | 사람 | 더 지켜본다 · 직접 열어 본다 |
+| `reinstall_app` | A1 | 에이전트(3단계) | 설치본 다시 묶어 설치 |
+| `rerun_step` · `open_issue` · `fix_pr` · `slots_pr` | A2 | 에이전트(3단계) | 다시 돌리기 · 이슈 · 고치는 PR · 자리 데이터 PR (merge는 사람) |
+| `retire_source` · `reject_draft` | A2 | **사람** | 출처 빼기 · 초안 기각 — PR 자체는 A2지만 결정은 사람의 몫 |
+| `merge` · `delete` · `rotate_key` | A3 | 사람 | 되돌릴 수 없거나 밖으로 나간다 |
+- 사전 분류 이유 목록(`TRIAGE_RULES`): `prerelease` · `gpu_only` · `not_on_subscription` · `duplicate` · `same_family_bigger` · `wrong_fact` · `other`(+ keep의 `none`). 기각은 사람이 정한다 — 후보와 인용만 낸다
+
+### 7.3 검사 (코드 — `roles/ops/check_proposals.py`, 정책 `checks: [check_proposals]`)
+
+주 검사는 **인용 대조**(법무 `check_memo` 방식, 공백 · 줄바꿈 차이만 무시). 하나라도 걸리면 `proposals.json`은 사람에게 가지 않는다.
+1. 형식 — 칸 · 열거값 · `week` · 위험도 칸이 있으면 실패
+2. 인용 — 모든 `quote`가 그 `file`(증거 또는 `facts.json`)에 글자 그대로 · 파일이 증거 목록에 있다 · 6글자 미만 인용은 안 된다
+3. 깃발 — fault · gap마다 진단 하나(누락 · 중복 · 없는 `flag_id` 실패) · 진단마다 `observed` 하나 이상
+4. 행동 — `kind`가 표에 있다 · `target`이 facts · 증거에 나오는 이름이다
+5. 초안 — `item`이 증거의 초안 목록에 있고 빠짐 · 겹침이 없다 · `reject_candidate`는 `rule` ≠ none + `reasons` 하나 이상 · `keep`은 `rule` = none
+6. 단정 어휘 — `hypothesis` · `detail`에 「원인이다」 「때문이다」 「확실히」 「분명히」 「틀림없」 「명백히」 따위가 있으면 실패. **판단**: 막는다. 근거: 가설을 사실처럼 쓴 문장이 사람의 동의를 사는 것이 이 단계의 가장 큰 위험이라, 문장 몇 개를 잃는 비용(시도 한 번)이 더 싸다. 대신 목록을 좁게 두었다 — 「원인은 ~이다」는 한 문장에 헤지(「수 있」 「보인다」 「가설」 「알 수 없」 …)가 없을 때만 걸린다. 「반드시」 · 「~해야 한다」는 제안 문장에 흔해 넣지 않았다
+7. 숫자 — `hypothesis` · `detail`의 **두 자리 이상** 숫자가 facts · 증거 어디엔가 있다. 한 자리 숫자는 우연히 맞을 수 있어 보지 않는다(알고 둔다)
+
+**넣지 않은 것**: 1단계의 영문 낱말 검사 — 첫 실제 실행 전에 멀쩡한 출력을 버릴 위험이 가장 큰 검사라 인용 대조에 맡겼다. **검사하지 않는 것**: 인용이 가설을 **뒷받침하는지**(의미) · 가설의 어조(단정 어휘 밖) · 한 자리 숫자 · `target`이 맞는 대상을 가리키는지(이름이 나오는지만).
+회귀 `roles/ops/test_ops_diagnose.py`: 좋은 출력이 통과하고(무력하지 않다) 지어낸 인용 · 다른 파일의 인용 · 깃발 누락 · 없는 flag_id · 표에 없는 kind · 없는 target · 모델이 쓴 위험도 · 단정 · 없는 숫자 · reasons 없는 reject_candidate · 없는 rule · 초안 빠짐 · 형식 깨짐 · 다른 주가 전부 걸리고, 멀쩡한 가설 문장(「원인은 알 수 없다」 등)은 안 걸린다.
+
+### 7.4 실행
+
+`python -m roles.ops.run --week 2026-W50 --stage 2` (= `python -m roles.ops.diagnose …`) — 사실 모으기 → 증거 묶음 → 정책 실행기(실행 루트에 `facts.json` · `evidence.json` · `evidence/**`만 · 읽기 도구 · `claude -p`) → `check_proposals` → 통과하면 `proposals.json` + `proposals.md`. 출력 `~/.decision-radar/ops/<주>/diagnose/`(증거 원문이 있으니 앱 데이터 폴더). 시도 상한 `sessions_per_week: 2`는 1단계와 같은 방식(`attempts.jsonl`). `--dry-run`은 증거 묶음을 임시 폴더에 만들어 요약만 보인다. 사슬 · 앱 연결(예약)은 1단계와 같이 범위 밖.
+`proposals.md`: 깃발별 관찰(인용 + 파일) · 가설(확신) · 제안 표(코드가 붙인 위험도 · 「에이전트(3단계) / 사람」) · 알 수 없는 것 · 못 넣은 증거, 그리고 초안 사전 분류 표.
+
+### 7.5 과거 데이터로 본 증거 범위 — W50 기각 4건 (규율 3)
+
+실제 W50(12/08) 데이터로 증거 묶음을 만들어(모델 없음) 사람이 기각한 4건의 사유를 뒷받침하는 원문 줄이 들어 있는지 봤다 — `python roles/ops/test_ops_diagnose.py --real-w50`(데이터가 없는 기기에서는 시험이 건너뛴다).
+
+| 초안 | 사람의 기각 사유 | 증거에 있는 것 | 빠진 것 |
+|---|---|---|---|
+| adr PR #112 electron-builder 27.0.0-alpha.16 | 프리릴리스 | 버전 문자열 `27.0.0-alpha.16`(항목 yaml · 소식 원문) · 초안 본문의 「알파 프리릴리스」 | 없음 — 가장 쉽다 |
+| adr PR #119 Yuanbao 2B | 같은 계열 더 큰 모델 | 같은 실행의 초안 표에 0.4B 초안 · 항목 yaml의 `broader`가 0.4B를 가리킴 · 초안 본문이 0.4B 형제를 언급 | 「더 큰 모델을 또 올릴 가치가 없다」는 판단은 증거가 아니라 규칙이다 — 계열 사실은 있고 판단은 모델 몫 |
+| adr PR #117 Nemotron | CUDA 전용 | 초안 본문의 「bfloat16 Transformers 예제는 CUDA GPU를 요구한다」 · CLAUDE.md 「작업 기기는 M1 Mac」 | **모델 카드 원문** — 수집 코퍼스의 HF 항목은 본문이 비고 태그뿐이고(`text` 0자), 카드는 초안을 쓸 때 `snapshot_fetch`로 실시간에 읽고 **어디에도 저장되지 않는다**. CUDA 사실은 초안 본문이 요약한 한 줄에만 있다 |
+| adr PR #111 Fable 5.2 | Pro 구독으로 못 씀 | Fable의 가격 · 쓸 수 있는 곳(소식 원문 · 초안 본문) · `radar-slots.yaml`의 「Claude Pro 구독 안에서 부를 수 있음」 prefer(지금 판) | **Fable이 Pro 구독에 안 든다는 문장은 어디에도 없다.** 게다가 지금 판 slots의 그 prefer 줄은 W50 Fable 초안이 **계기가 되어 12/08에 사용자 결정으로 들어간 것**(slots 파일 주석)이라 초안이 올라온 17:54 당시에는 증거에도 없었다고 본다 — 오늘 판으로 만든 묶음에는 들어 있어 이 칸은 오염됐다(git 이력으로 그 시점 파일을 되살려 확인하는 일은 이 작업 범위 밖). 구독 범위는 사용자 머릿속 사실이다 |
+
+요약: 4건 중 2건(프리릴리스 · 같은 계열)은 증거만으로 규칙이 선다. CUDA는 초안 요약 한 줄에 기대고(원본 카드가 없다), Pro 구독은 증거 밖의 사실이다 — 후자는 사전 분류가 `unsure`를 내거나(권장) 자리 데이터에 「구독 범위」 사실을 넣는 일(3단계의 `slots_pr`)이 먼저다.
+
+### 7.6 열린 결정 · 정책 형식에서 모자란 칸
+
+- **D2를 넣을까** — 기본은 넣지 않는다(`withheld`). W50에서 이게 막은 것: medical-mate-ai에 걸린 초안(Amazon Ergo · MedGemma · PII 두 건 · anthropic)의 감시 대상 manifest. 이 사전 분류의 판단 근거(우리 쪽 사실)는 대부분 이 레포 · ADR repo에 있어 지금은 모자라지 않았다. 열려면 사용자 결정 + 정책에 `grades: [D1, D2]` 판을 새로 올리고 D2 증거가 `~/.decision-radar`에 사본으로 남는 것을 받아들여야 한다
+- **모델 카드 원문을 증거로 남길까** — 위 §7.5의 CUDA 건. detect 초안 단계가 `snapshot_fetch`로 읽은 카드(앞 8000자)를 `cli-runs`에 남기면 증거가 된다(`detect-draft` 출력 옆). 이 레포 코드(`pipeline/`)를 고치는 일이라 별도 이슈
+- **「구독 범위」를 자리 데이터에 사실로** — 위 Fable 건. `radar-slots.yaml`에 모델별 구독 가용성이 없다
+- **정책 형식에서 모자란 칸**
+  - 입력 glob의 재귀 — `evidence/**`가 필요했다. `policy.py`를 **맨 끝 조각의 `**`만** 받게 최소한으로 넓혔다(앞 · 가운데 `**`는 여전히 거부 — 법무 시험의 `**/*.md` 거부가 그대로다)
+  - 입력을 **만드는 코드**를 가리키는 칸이 없다 — 1단계와 같은 불편. 증거 묶음 코드(`evidence.py`)도 `diagnose.py`가 안다
+  - **파일마다 등급**을 정책이 아닌 증거 묶음 코드가 정한다 — 정책은 자리(glob)의 등급 하나만 말한다. 파일 단위 등급(D1/D2 혼합 폴더)을 정책 자리로 말할 수 없다. D2를 열 때 문제가 된다
+  - **단계 전체 한도**(턴 · 시간)와 **파일 읽기 횟수** 한도가 따로 없다 — `max_turns`로만 센다
+  - 정책의 `actions`가 「이 역할이 하는 행동」(`proposals: A1`)인데 제안 속 행동의 위험도(A2 · A3)는 정책 밖 코드 표(`actions.py`)에 있다 — 3단계에서 둘을 한 곳에서 맞추는 검사가 필요하다(1단계 §5에 적은 것과 같은 필요)
+- 첫 실제 `claude -p` 실행 — 가설의 질 · 인용 검사가 너무 엄격해 멀쩡한 출력을 버리는지 · 턴 상한 40이 맞는지 · 증거 68개를 다 읽는지는 돌려 봐야 안다
