@@ -1,0 +1,15 @@
+# 판단 없는 record_fact는 코드가 실행한다. LLM 역할의 A1 경계는 넓히지 않는다.
+# 단계마다 기존 판을 고치지 않고 새 정책 판을 올려 diff로 검토한다.
+role: ops-act
+title: 운영 사실 PR 실행기
+design: docs/design/role-ops.md §12
+mode: code
+actions: {record_fact: A2}
+max_action: A2
+repo:
+  allowed_paths: [radar-facts.yaml]
+  base_branch: main
+  branch_prefix: ops/facts-
+limits: {max_prs_per_week: 1, max_facts_per_pr: 5}
+approver: repo-owner
+checks: [recheck, facts_validate]

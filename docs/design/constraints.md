@@ -72,6 +72,7 @@ A3의 「사람」에는 나중에 **누가** 칸이 붙는다(조직이면 벤�
 | 공개 core push는 묻는다 | A3 → 사람 | **약속** | 메모 |
 | 공개 내보내기에서 비공개 경로 · 이름을 막거나 바꾼다 | D1 · D2 → D0 경계 | **코드** | `scripts/export_public.py`(차단 목록 · `REPLACE`) · `test_export_public.py` |
 | 앱의 ADR repo 쓰기는 허용 목록 경로만 | A2 · A3 범위 | **코드** | `product/radar/export.py`(허용 목록 — ADR · 항목 · `radar-technologies.yaml`) |
+| 운영 코드 실행기의 ADR repo A2 쓰기는 `radar-facts.yaml`만 · 임시 clone · 브랜치 push · PR만 | A2 · D2 경계 | **코드** | `roles/ops-act.yaml` · `roles/act_policy.py` · `roles/ops/open_fact_pr.py` |
 | 앱 실사용 모드는 명시 + 실제 ADR repo일 때만 | A3 범위 | **코드** | `RADAR_APP_MODE=real` 시작 검사 (desktop/README.md) |
 | detect · revisit는 ADR status를 바꾸지 않는다 · 판정 · 비교는 스크립트 | A3 → 사람 | **코드** | `radar.py` (R8 · 규율 1) |
 | eval 에이전트는 정답지 · 이 레포 경로에 닿지 않는다 | I2 | **코드** | `eval/runner` `prepare_runroot` · `answer_key_access` · `test_leak.py` |

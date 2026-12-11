@@ -410,3 +410,17 @@ W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 �
 - 12/14 얼리기 뒤에는 이유 목록을 다시 고정한다(사전 등록).
 - **변경 (같은 날, 사용자)** — `paid_api`는 기각 이유가 아니라 **비용 알림**이다. W48 Gemini 4 Neon은 결제해서 써 볼 생각으로 남겼고, 기각도 「지금은 안 함」에 가깝다(사용자). 모델이 이 이유로 기각 후보 · 판단 불가를 내면 `apply_code_rules`가 keep으로 올려 두고 알림 문구 · 비용 근거 인용을 보인다(`actions.NOTICE_RULES`). 프리릴리스는 양방향 — 코드 판정이 아닌 항목에 모델이 `prerelease`를 고르면 unsure로 내린다(W48 llama.cpp b12591, #526).
 - **변경 (같은 날, 사용자 — 다시)** — `paid_api`는 keep이 아니라 **판단 불가(unsure) + 「결제 판단 필요」**. GPT-6.2(기각)도 잡히긴 해야 하고 Gemini 4 Neon(남김)은 결제해서 써 보고 싶었다 — 가른 것은 「지금 결제할 마음」이라 증거에 없다. 기각을 권하지도 넘기지도 않고 사람이 정할 것으로 보인다. 다음 판(GPT-6.3 등)은 다른 소식이라 기각과 상관없이 올라온다.
+
+## 12. 3단계 첫 조각 — 사실 PR 코드 실행기 (A2, 2026-12-11)
+
+`python -m roles.ops.open_fact_pr --week 2026-W50 --adr <ADR 작업 사본>`은 찾기의 `fact-proposals.json`을 임시 clone에서 반영하고 diff · 브랜치 · PR 제목 · 본문을 출력한다. 기본은 dry-run이다. `--open`을 명시해야 브랜치를 push하고 PR을 연다. **첫 실제 ADR PR은 사용자 지시 뒤에 사용자가 연다.** 이번 구현과 검증에서는 임시 bare remote · 가짜 gh만 썼다.
+
+`record_fact`에는 판단이 없으므로 모델 세션 대신 코드(`roles/ops/open_fact_pr.py`)가 실행한다(규율 1). `roles/policy.py`의 「LLM 역할은 A2를 가질 수 없다」는 그대로다. §5와 기존 실행기 설명의 「validate를 넓힌다」는 `rerun_step`처럼 모델 세션에 쓰기 도구를 줄 때의 이야기이며 이번 범위가 아니다. 단계별로 새 정책 판을 올리는 원칙에 따라 `roles/ops-act.yaml` · `roles/act_policy.py`를 따로 둔다.
+
+정책 검사는 모르는 칸 · 행동 · 검사, 행동 표(`ACTIONS`)와 다른 위험도, 사람이 맡은 행동, A3, 위험한 경로 · 브랜치, 양의 정수가 아닌 한도를 거부한다. 정책의 행동 목록과 실행기의 `IMPLEMENTED_ACTIONS`는 정확히 같아야 한다. 현재 구현은 `record_fact` 하나다. 검사는 `recheck` · `facts_validate`이며 기존 `record_facts` CLI가 원문 재검사 · 줄 단위 반영 · 실패 복구 · 사실 파일 검사를 수행한다.
+
+`--adr`는 필수이며 origin URL을 읽는 데만 쓴다. 사용자 작업 사본의 HEAD · index · 파일을 바꾸지 않는다. origin을 임시 폴더에 clone한 뒤 `origin/main` 위에서 작업하고, 파일이 없으면 새로 만든다. 허용 변경은 `radar-facts.yaml` 하나이며 앱의 `export.py` 허용 목록은 넓히지 않는다(`GhPr`만 재사용). D2 제안은 제외하고 건수를 알린다. 사실 칸 · 찾기 질문과 승인 안내만 PR 본문에 싣고 진단 · 증거 묶음은 싣지 않는다. claim이 quote의 의미에 뒷받침되는지는 코드가 검사하지 않으므로 사람이 PR에서 본다. **merge가 승인이다.**
+
+기본 한도는 주당 실제 연 PR 1개 · PR당 사실 5개다. 사실 수 초과는 자르지 않고 거부한다. 같은 주 브랜치 또는 열린 PR이 있으면 중단하고, 바뀐 것이 없으면 PR을 열지 않는다. 커밋 하나와 force 없는 브랜치 push만 하며 실제 PR 결과를 `~/.decision-radar/ops/<주>/act/result.json` · `attempts.jsonl`에 남긴다. 종료 코드 0은 반영 · dry-run · 할 일 없음, 1은 입력 · 검사 · 허용 경로 실패, 2는 이미 있음 · 한도에 따른 실행 거부다. push 뒤 PR 생성이 실패하면 브랜치를 남기고 오류를 알린다. 자동 재시도 · 삭제는 하지 않는다.
+
+`rerun_step` · `open_issue` · `fix_pr` · `slots_pr`, 주간 사슬 연결, merge · 브랜치 삭제 · PR 닫기는 구현하지 않았다. 여기서 자동화는 찾기 결과부터 PR까지 명령 하나로 실행한다는 뜻이다. 회귀 `roles/ops/test_open_fact_pr.py`는 bare remote와 가짜 gh로 작업 사본 불변 · 새 파일 · 갱신 · 중복 · 한도 · 재검사 · D2 · 허용 경로를 확인하고 `--mutations`로 가드를 끈 결함의 검출을 확인한다.
