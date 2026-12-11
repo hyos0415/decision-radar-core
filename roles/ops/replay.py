@@ -409,6 +409,8 @@ def main(argv=None, bin=None, web_env=None, loaded=None):
             with tempfile.TemporaryDirectory(prefix="ops-replay-evidence-") as td:
                 ev, infos, _ = build_evidence(a.week, td, runs, loaded, a.tag, o)
             print_summary(a.week, summary(ev, infos, adr))
+            coded = sorted(i for i, x in (ev.get("items") or {}).items() if x.get("code_rule"))
+            print(f"  코드가 정하는 이유 {len(coded)}건" + (f": {', '.join(coded)}" if coded else ""))
             print("(--dry-run: 돌리지 않았다 — 모델 · 웹 없음, 출력 폴더 없음)")
             return 0
         if len(sessions(rdir)) >= a.max_sessions:
@@ -439,6 +441,9 @@ def main(argv=None, bin=None, web_env=None, loaded=None):
         for e in res["errors"][:8]:
             print(f"    {e[:160]}")
         return 1
+    ncode = diagnose.apply_code_rules(res["output"], ev)
+    if ncode:
+        print(f"  코드가 정한 이유로 덮어씀 {ncode}건 (프리릴리스)")
     nd2 = diagnose.mark_d2(res["output"], ev)
     (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     (out / "proposals.md").write_text(diagnose.render_md(res["output"], facts, ev), encoding="utf-8")

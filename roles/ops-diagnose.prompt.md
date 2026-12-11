@@ -21,7 +21,10 @@
 ### 2. `triage` — `evidence.json`의 `items`(초안)마다 정확히 하나
 - `item` — items의 키 그대로
 - `suggestion` — `keep`(올려 둔다) · `reject_candidate`(기각 후보) · `unsure`(증거로 못 가른다)
-- `rule` — 이유 종류: `none`(keep일 때) · `prerelease` 알파·베타·rc · `gpu_only` CUDA/GPU 전용(실행 기기는 M1이고 CUDA가 없다) · `not_on_subscription` Claude Pro 구독으로 못 쓰는 모델 · `duplicate` 이미 있거나 같은 실행의 다른 초안과 겹침 · `same_family_bigger` 같은 계열의 더 큰 모델이 이미 올라옴 · `wrong_fact` 초안이 쓴 사실이 우리 쪽 사실(`evidence/manifest/…`)과 어긋남 · `other`. `reject_candidate`는 `none`이 아니어야 하고 `keep`은 `none`이어야 한다
+- `rule` — 이유 종류: `none`(keep일 때) · `prerelease` 알파·베타·rc · `gpu_only` CUDA/GPU 전용(실행 기기는 M1이고 CUDA가 없다) · `not_on_subscription` Claude Pro 구독으로 못 쓰는 모델 · `paid_api` 구독 밖 종량제 API로만 쓰는 모델 · 서비스(Claude 아닌 회사 API 포함 — 자리 조건 prefer와 대 본다) · `runtime_fit` 그 자리의 실행 환경에서 도는지 안 보임(온디바이스 자리는 llama.cpp(GGUF) · 폰 NPU 추론, 로컬은 M1 mps · cpu) · `slot_mismatch` 자리 조건(역할 · kinds · lang)과 모델 종류(pipeline_tag) · 언어가 안 맞음 · `unclear_use` 초안이 어느 레포의 어느 자리 · 구성 요소에 쓰는지 대지 못함 · `not_used` 우리 스택 · 자리에 없는 것의 변경 · 은퇴 알림 · `duplicate` 이미 있거나 같은 실행의 다른 초안과 겹침 · `same_family_bigger` 같은 계열의 더 큰 모델이 이미 올라옴 · `wrong_fact` 초안이 쓴 사실이 우리 쪽 사실(`evidence/manifest/…`)과 어긋남 · `other`(위 어디에도 안 맞을 때만). `reject_candidate`는 `none`이 아니어야 하고 `keep`은 `none`이어야 한다
+- **코드가 이미 정한 것** — `evidence.json`의 `items.<id>.code_rule`이 있으면(지금은 `prerelease` — 소식의 태그 · GitHub 표시를 코드가 봤다) 그 항목은 코드가 기각 후보로 정한다. 당신이 무엇을 내든 코드가 덮어쓰니 같은 값을 내면 된다
+- **쓸 곳** — 초안은 「어느 레포의 어느 자리 · 구성 요소에 어떻게 쓰나」를 대야 한다. 초안 본문 · 항목의 영향 범위에서 그것을 찾고, 구체적 레포 · 자리 · 구성 요소가 없거나 「검토」 「참고」뿐이면 `reject_candidate` · `unclear_use`로 두고 그 빈약한 줄을 인용한다. 자리가 있으면 그 자리 조건(`radar-slots.yaml`)과 소식 · 초안이 맞는지(`slot_mismatch` · `runtime_fit` · `paid_api`)를 본다
+- **비용 · 실행 환경을 모를 때** — 자리 조건이 요구하는 것(구독 · 실행 환경)을 소식 · 초안이 말하지 않으면 짐작하지 말고 `unsure`로 두고 `lookups`에 묻는다(예: 그 모델의 GGUF · llama.cpp 지원 여부, API만 있는지 가중치가 공개됐는지)
 - `reasons` — `reject_candidate`면 증거 인용(`quote` · `file`) 하나 이상. 인용에 없는 사유로 기각 후보를 만들지 않는다. 우리 쪽 사실(자리 · manifest · 스택 절)과 초안 · 소식의 인용을 둘 다 대는 것이 좋다
 - 기각은 **사람이 정한다**. 당신은 후보만 낸다. 인용으로 뒷받침이 안 되면 `unsure`다 — 아는 것을 증거처럼 쓰지 않는다
 - 모델 카드 원문은 증거에 없을 수 있다(초안 본문이 요약한 것만 있다). 그 사실이 증거 어디에도 없으면 근거 없이 rule을 고르지 말고 `unsure`로 두고 `unknown`에 적는다

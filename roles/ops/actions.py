@@ -40,8 +40,16 @@ TRIAGE_RULES = {
     "duplicate": "이미 있는 결정 · 같은 실행의 다른 초안과 겹친다",
     "same_family_bigger": "이미 올라온 같은 계열의 더 큰 모델",
     "wrong_fact": "초안이 쓴 사실(라이선스 · 우리 버전 · 우리 스택)이 우리 쪽 사실과 어긋난다",
+    # 2026-12-11 추가 — 연습 주(W47 · W48) 사람 사유에서 (W48 판단 20건 중 8건이 other였다). W49 · W50 사유는 근거로 쓰지 않았다(시험 주)
+    "paid_api": "구독 밖 종량제 API로만 쓰는 모델 · 서비스 — 자리 조건 prefer(구독)와 어긋난다 (Claude 아닌 회사 API 포함)",
+    "runtime_fit": "그 자리의 실행 환경에서 도는지 안 보인다 — 온디바이스는 llama.cpp(GGUF) · 폰 NPU 추론, 로컬은 M1(mps · cpu). CUDA 전용은 gpu_only",
+    "slot_mismatch": "자리 조건(radar-slots.yaml 역할 · kinds · lang)과 모델 종류(pipeline_tag) · 언어가 안 맞는다",
+    "unclear_use": "초안이 어느 레포의 어느 자리 · 구성 요소에 쓰는지 대지 못한다",
+    "not_used": "우리 스택 · 자리에 없는 것의 변경 · 은퇴 알림",
     "other": "그 밖",
 }
+# 코드가 정하는 이유 — 모델 판단보다 먼저다 (규율 1). 증거 묶음(evidence.items.<id>.code_rule)에 적히고 통과한 출력을 코드가 덮어쓴다
+CODE_RULES = ("prerelease",)
 # check_failed — **코드만** 붙인다(항목 단위 검사, HYO-306 #518): 한 초안의 근거 인용이 검사에 걸리면 그 항목만 unsure · check_failed로 내리고 나머지는 살린다.
 # 모델이 낸 출력에 check_failed가 있으면 구조 오류(전체 실패) — 스키마 열거(TRIAGE_RULES)에도 없다. 그래서 TRIAGE_RULES는 모델이 고르는 목록이고, 표시 · 읽기는 ALL_RULES를 쓴다
 CHECK_FAILED = "check_failed"

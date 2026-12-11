@@ -50,7 +50,7 @@
         "properties": {
           "item": {"type": "string"},
           "suggestion": {"type": "string", "enum": ["keep", "reject_candidate", "unsure"]},
-          "rule": {"type": "string", "enum": ["none", "prerelease", "gpu_only", "not_on_subscription", "duplicate", "same_family_bigger", "wrong_fact", "other"]},
+          "rule": {"type": "string", "enum": ["none", "prerelease", "gpu_only", "not_on_subscription", "duplicate", "same_family_bigger", "wrong_fact", "paid_api", "runtime_fit", "slot_mismatch", "unclear_use", "not_used", "other"]},
           "reasons": {
             "type": "array",
             "items": {

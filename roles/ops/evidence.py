@@ -28,6 +28,7 @@ if __package__ in (None, ""):
 
 import yaml  # noqa: E402
 
+from pipeline.importance import policy as gatepolicy  # noqa: E402   (프리릴리스 판정 — 관문 · detect와 같은 함수)
 from registry import facts as factstore  # noqa: E402   (사실 저장소 radar-facts.yaml — RDF 없이 그냥 YAML로 읽는 함수만 쓴다)
 from roles.ops import facts as factsmod  # noqa: E402
 
@@ -629,17 +630,32 @@ def triage_evidence(b, fl, facts, loaded):
             else:
                 b.flag(fid).setdefault("notes", []).append(f"{iid}: 초안 본문(cli-runs detect-draft)을 못 찾았다")
         cit = corpus_items(env, doc.get("input") or facts["week"], (y or {}).get("sources") or [])
+        code_rule = None
         for sid, c in cit.items():
             keep = {k: c.get(k) for k in ("id", "title", "url", "created_at", "meta")}
             text = (c.get("text") or "")
-            files.append(b.add_text(fid, f"triage/{iid}/source-{slug(sid)}.txt", json.dumps(keep, ensure_ascii=False, indent=1) + "\n--- 본문 ---\n" + text,
-                                    env.snapshots / (doc.get("input") or facts["week"]) / "items.jsonl", "D1", "수집 코퍼스의 그 소식(id로 찾음) — 본문 앞부분", CORPUS_LINES + 20, derived=True))
+            rel = b.add_text(fid, f"triage/{iid}/source-{slug(sid)}.txt", json.dumps(keep, ensure_ascii=False, indent=1) + "\n--- 본문 ---\n" + text,
+                             env.snapshots / (doc.get("input") or facts["week"]) / "items.jsonl", "D1", "수집 코퍼스의 그 소식(id로 찾음) — 본문 앞부분", CORPUS_LINES + 20, derived=True)
+            files.append(rel)
+            if rel and code_rule is None and gatepolicy.is_prerelease_item(c):
+                code_rule = prerelease_rule(c, rel)
         for aff in ((y or {}).get("scope") or {}).get("affected") or []:
             repo = aff.get("repo")
             for name, root in env.d2_roots():
                 if name == repo:
                     files += b.add_d2_repo(fid, iid, repo, root)     # 좁은 D2 — manifest · 스택 절 · LICENSE만. 나머지는 withheld로 적힌다
         b.items[iid] = {"adr": adr, "run_seq": seq, "draft_source": draft_source, "files": [f for f in files if f]}
+        if code_rule:
+            b.items[iid]["code_rule"] = code_rule
+
+
+def prerelease_rule(item, rel):
+    """코드가 정하는 프리릴리스 기각 후보 (규율 1) — 관문 · detect와 같은 판정 `pipeline.importance.policy.is_prerelease_item`
+    (llama.cpp 빌드 번호는 GitHub 표시를 안 본다 — HYO-298 #521). 근거 인용은 증거 파일에 실제로 있는 글자: GitHub 표시 줄 또는 태그."""
+    meta = item.get("meta") or {}
+    tag = gatepolicy.item_tag(item)
+    quote = '"prerelease": true' if meta.get("prerelease") is True else f'"tag": "{tag}"'
+    return {"rule": "prerelease", "reasons": [{"quote": quote, "file": rel}], "why": f"태그 {tag!r} — 프리릴리스(코드 판정)"}
 
 
 def write_evidence(b, week, out, extra=None):

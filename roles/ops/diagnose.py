@@ -64,6 +64,22 @@ def mark_d2(out, ev):
     return n
 
 
+def apply_code_rules(out, ev):
+    """증거 묶음이 코드로 정한 이유(`items.<id>.code_rule`, 지금은 프리릴리스)를 통과한 출력에 덮어쓴다 (규율 1 — 모델 판단보다 먼저).
+    모델이 다르게 냈으면 `model_suggestion` · `model_rule`로 남긴다. 근거 인용은 코드가 증거 파일에서 고른 글자라 검사를 다시 안 거친다. → 덮어쓴 개수"""
+    n = 0
+    for t in out["triage"]:
+        cr = ((ev.get("items") or {}).get(t["item"]) or {}).get("code_rule")
+        if not cr:
+            continue
+        if (t["suggestion"], t["rule"]) != ("reject_candidate", cr["rule"]):
+            t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
+        t.update(suggestion="reject_candidate", rule=cr["rule"], reasons=list(cr["reasons"]), set_by="code")
+        t.pop("d2", None)
+        n += 1
+    return n
+
+
 D2_NOTE = "D2 인용 — 이슈 · PR에 싣지 않는다"
 
 
@@ -104,6 +120,8 @@ def render_md(p, facts, ev):
                 why = f"원래 {t['original_suggestion']} — 검사 실패로 내림: " + "<br>".join(e[:140] for e in t["check_errors"])
             if t.get("d2"):
                 why += f"<br>({D2_NOTE})"
+            if t.get("set_by") == "code":
+                why += "<br>(코드가 정함" + (f" — 모델은 {t['model_suggestion']} · {t['model_rule']}" if t.get("model_suggestion") else "") + ")"
             out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.ALL_RULES[t['rule']]}) | {why} |")
         out.append("")
     else:
@@ -169,6 +187,9 @@ def main(argv=None, bin=None, loaded=None):
     for name in ("proposals.json", "proposals.md"):   # 지난 시도의 통과본이 이번 사실과 어긋난 채 남지 않게
         (out / name).unlink(missing_ok=True)
     if res["status"] == "passed":
+        ncode = apply_code_rules(res["output"], ev)
+        if ncode:
+            print(f"  코드가 정한 이유로 덮어씀 {ncode}건 (프리릴리스)")
         nd2 = mark_d2(res["output"], ev)
         (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         (out / "proposals.md").write_text(render_md(res["output"], facts, ev), encoding="utf-8")

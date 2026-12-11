@@ -399,3 +399,12 @@ W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 �
 **채점** — `rule: check_failed`는 unsure로 센다(지표 `check_failed_n` 추가, 기존 지표 이름은 그대로). `--exclude-file <yaml>` = `{exclude: [{item: <id>, why: <사유>}]}` — **그 시점 증거로 볼 수 없던 결정**을 사유와 함께 뺀다. `score.json`의 `excluded_manual`과 `score.md`의 「제외」 표에 사유가 남고 `excluded_manual_n`에 `--exclude id,id`와 함께 센다. W47용 로컬 파일 `~/.decision-radar/ops/replay/exclude-2026-W47.yaml`(레포에 넣지 않는다): k6 · langfuse — 11/20에 감시 대상에서 fineprint · finance_verifier를 뺐다(HYO-203).
 
 **회귀** — 실제 원출력(W48 진단 · W47 찾기, 없으면 건너뜀)이 이제 통과한다: W48은 zerank-2-reranker 한 건만 unsure · check_failed로 내려가고 나머지 19건은 원래 분류 그대로, W47은 흠 있는 Fable 사실만 빠지고 Langfuse 사실은 검사대로 남는다. 고치기 전 코드에서 이 테스트들이 실패하는 것도 확인했다.
+
+### 11.8 이유 종류 추가 · 프리릴리스는 코드가 · 쓸 곳 기준 (2026-12-11, 연습 주 근거)
+**근거는 연습 주(W47 · W48)뿐이다** — W48 기각 14건의 사람 사유를 12/11 대화로 받았다(`~/.decision-radar/ops/replay/labels-2026-W48.json`, 3주 뒤 기억). W49 · W50 사유는 쓰지 않았다(시험 주). 프롬프트에 W48 사건 이름을 예시로 넣지 않는다(`test_replay`가 막는다).
+
+- **이유 종류 5개 추가** (`actions.TRIAGE_RULES` · 스키마 열거) — W48 판단 20건 중 8건이 `other`였다. `paid_api`(구독 밖 종량제 API — 사람 사유 「OpenAI 비싼 모델」) · `runtime_fit`(그 자리 실행 환경에서 도는지 — 「온디바이스면 llama.cpp · NPU 추론 가능 여부」) · `slot_mismatch`(자리 조건과 종류 · 언어 — 에이전트가 이미 맞힌 3건의 이유) · `unclear_use`(어느 레포 · 자리에 쓰는지 못 댐 — 「어디에 적용할지 모르겠음」 「어느 프로젝트에서 뭘 하는지 모르겠음」) · `not_used`(우리가 안 쓰는 것의 변경 · 은퇴 알림).
+- **프리릴리스는 코드가 정한다** (규율 1) — 증거 묶음이 소식마다 관문 · detect와 같은 `pipeline.importance.policy.is_prerelease_item`을 불러 `items.<id>.code_rule`에 적고, 통과한 출력을 `diagnose.apply_code_rules`가 덮어쓴다(`set_by: code`, 모델 답은 `model_suggestion` · `model_rule`). 근거 인용은 증거 파일에 실제로 있는 글자(`"prerelease": true` 또는 태그 줄). 재현 dry-run으로 본 범위: W47 · W49 openai-agents 알파 · W50 electron-builder 알파 — 셋 다 사람이 기각했다. llama.cpp 빌드는 붙지 않는다.
+- **llama.cpp 빌드는 프리릴리스가 아니다** — W48 llama.cpp b12591의 사람 사유가 「프리릴리스면 기각」이었는데, 확인해 보니 llama.cpp는 거의 모든 빌드에 GitHub prerelease 표시를 단다(W46~W50 650개). 사람은 표시 달린 b12340 · b12859를 채택했다. HYO-298(12/08)도 표시만 보고 빼서 W51부터 llama.cpp 소식이 전부 사라질 뻔했다 — #521에서 빌드 번호 태그는 표시를 안 보게 고쳤다. b12591의 진짜 이유는 모르는 것으로 채점에서 뺀다.
+- **쓸 곳 기준** (프롬프트) — 초안이 구체적 레포 · 자리 · 구성 요소를 못 대면 `unclear_use` 기각 후보, 자리 조건이 요구하는 것(구독 · 실행 환경)을 소식 · 초안이 말하지 않으면 짐작하지 말고 `unsure` + `lookups`.
+- 12/14 얼리기 뒤에는 이유 목록을 다시 고정한다(사전 등록).
