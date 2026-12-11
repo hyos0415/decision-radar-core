@@ -13,7 +13,7 @@ env RADAR_FAKE_DIAG_MODE:
    구조 · 안전: model_check_failed  모델이 rule check_failed를 씀 · tri_and_format  항목 오류 + 형식 오류가 같이)
   env RADAR_FAKE_DIAG_D2=<항목>  그 항목은 evidence-d2/ 파일을 인용한 reject_candidate
   env RADAR_FAKE_DIAG_LOOKUPS=<JSON 목록>  이면 그것을 lookups로 낸다(기본 빈 목록) — 찾기 세션 시험용
-  turns         턴 99 · error  is_error · notjson  JSON 아닌 출력
+  turns         턴 999 · error  is_error · notjson  JSON 아닌 출력
 """
 import json
 import os
@@ -140,7 +140,7 @@ def main():
         print("not json")
         return 0
     r, facts, ev = build(root)
-    res = {"type": "result", "subtype": "success", "is_error": mode == "error", "num_turns": 99 if mode == "turns" else 12,
+    res = {"type": "result", "subtype": "success", "is_error": mode == "error", "num_turns": 999 if mode == "turns" else 12,
            "total_cost_usd": 0.4, "modelUsage": {"claude-sonnet-5-5": {}}, "permission_denials": [],
            "structured_output": None if mode == "error" else mutate(r, mode, root, facts, ev)}
     print(json.dumps(res, ensure_ascii=False))
