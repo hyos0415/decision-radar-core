@@ -343,7 +343,15 @@ def test_w50_case_names_are_gone_from_prompts_and_rule_text():
     from roles.ops import actions
     assert not any(b in str(actions.TRIAGE_RULES) for b in banned)
     assert "Pro 구독으로 쓸 수 있나" not in read(rp.ROLES / "ops-lookup.prompt.md")
-    assert sorted(actions.TRIAGE_RULES) == sorted(["none", "prerelease", "gpu_only", "not_on_subscription", "duplicate", "same_family_bigger", "wrong_fact", "other"]), "이유 종류는 바꾸지 않는다"
+    # 변경 (2026-12-11, 연습 주 W47 · W48 사람 사유 — W48 판단 20건 중 8건이 other): paid_api · runtime_fit · slot_mismatch · unclear_use · not_used를 더했다.
+    # 12/14 얼리기 뒤에는 다시 고정한다 (사전 등록 — role-ops §11)
+    assert sorted(actions.TRIAGE_RULES) == sorted(["none", "prerelease", "gpu_only", "not_on_subscription", "duplicate", "same_family_bigger", "wrong_fact",
+                                                   "paid_api", "runtime_fit", "slot_mismatch", "unclear_use", "not_used", "other"]), "이유 종류는 등록 없이 바꾸지 않는다"
+    # 연습 주(W48) 사건 이름도 예시로 넣지 않는다 — 규칙은 일반 기준만
+    for name in ("ops-diagnose.prompt.md", "ops-lookup.prompt.md"):
+        t = read(rp.ROLES / name)
+        for b in ("jina", "pplx", "lookatmyquant", "Repo-Premium", "GPT-6.2", "zerank", "Haru", "DNA-VL", "GLiNER", "Opus 4.5"):
+            assert b not in t, f"{name}에 W48 사건 이름이 예시로 남았다: {b}"
 
 
 # ── 채점 ───────────────────────────────────────────────────────────

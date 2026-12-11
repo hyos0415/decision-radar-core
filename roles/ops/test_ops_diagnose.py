@@ -10,6 +10,7 @@ import copy
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -702,6 +703,50 @@ def test_real_w48_original_output_now_passes_with_only_zerank_downgraded():
               "· 기각 %d중 후보 %d 불확실 %d 놓침 %d" % (s["human_reject_n"], s["human_reject_reject_candidate"], s["human_reject_unsure"], s["human_reject_keep"]),
               "· 남김 %d중 잘못 잡음 %d 불확실 %d 남김 %d" % (s["human_keep_n"], s["human_keep_reject_candidate"], s["human_keep_unsure"], s["human_keep_keep"]))
     shutil.rmtree(td)
+
+
+def test_code_rule_prerelease_overrides_model_and_spares_llama_builds():
+    """2026-12-11 (연습 W47 · W48): 프리릴리스는 코드가 정한다(규율 1). 판정은 관문 · detect와 같은 함수 — llama.cpp 빌드 번호는
+    GitHub 표시가 있어도 프리릴리스가 아니다(HYO-298 #521). 통과한 출력을 코드가 덮어쓰고 모델 답은 model_* 칸에 남긴다."""
+    alpha = {"id": "github-release:openai/openai-agents-python@v0.24.0-alpha.7", "meta": {"tag": "v0.24.0-alpha.7", "prerelease": True}}
+    llama = {"id": "github-release:ggml-org/llama.cpp@b12591", "meta": {"tag": "b12591", "prerelease": True}}
+    tagonly = {"id": "github-release:acme/x@v2.0.0-rc.1", "meta": {"tag": "v2.0.0-rc.1"}}
+    from pipeline.importance import policy as gp
+    assert gp.is_prerelease_item(alpha) and not gp.is_prerelease_item(llama) and gp.is_prerelease_item(tagonly)
+    r = evmod.prerelease_rule(alpha, "evidence/triage/i1/source-a.txt")
+    assert r["rule"] == "prerelease" and r["reasons"] == [{"quote": '"prerelease": true', "file": "evidence/triage/i1/source-a.txt"}]
+    assert evmod.prerelease_rule(tagonly, "f")["reasons"][0]["quote"] == '"tag": "v2.0.0-rc.1"'
+    # 인용은 증거 파일에 실제로 있는 글자다 — triage_evidence가 쓰는 것과 같은 json.dumps(indent=1) 모양
+    for it, rr in ((alpha, r), (tagonly, evmod.prerelease_rule(tagonly, "f"))):
+        body = json.dumps({k: it.get(k) for k in ("id", "title", "url", "created_at", "meta")}, ensure_ascii=False, indent=1)
+        assert rr["reasons"][0]["quote"] in body, (rr, body)
+    ev = {"items": {"i1": {"code_rule": r}, "i2": {}}}
+    out = {"triage": [{"item": "i1", "suggestion": "keep", "rule": "none", "reasons": []},
+                      {"item": "i2", "suggestion": "keep", "rule": "none", "reasons": []}]}
+    assert diagnose.apply_code_rules(out, ev) == 1
+    t = out["triage"][0]
+    assert (t["suggestion"], t["rule"], t["set_by"], t["model_suggestion"], t["model_rule"]) == ("reject_candidate", "prerelease", "code", "keep", "none"), t
+    assert t["reasons"] == r["reasons"] and out["triage"][1] == {"item": "i2", "suggestion": "keep", "rule": "none", "reasons": []}
+    same = {"triage": [{"item": "i1", "suggestion": "reject_candidate", "rule": "prerelease", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
+    diagnose.apply_code_rules(same, ev)
+    assert "model_suggestion" not in same["triage"][0] and same["triage"][0]["set_by"] == "code"   # 같은 답이면 모델 칸 없음
+    md = diagnose.render_md({"week": WEEK, "diagnoses": [], "triage": out["triage"], "unknown": [], "lookups": []},
+                            {"week": WEEK, "flags": [], "app_runs": {"window": {"from": "2026-12-08T00:00", "to": "2026-12-15T00:00"}}},
+                            {"files": {}, "items": {}, "withheld": [], "missing": [], "notes": [], "totals": {"files": 0, "bytes": 0}})
+    assert "코드가 정함 — 모델은 keep · none" in md and "prerelease" in md
+    # 실제 W47 재현 증거가 있으면 — openai-agents alpha 초안에 code_rule이 붙는다 (llama.cpp 초안에는 안 붙는다)
+    src = REPLAY_ROOT / "2026-W47-t1" / "diagnose" / "evidence" / "triage"
+    if src.is_dir():
+        for d in src.iterdir():
+            for f in d.glob("source-*.txt"):
+                txt = read(f).split("\n--- 본문 ---\n", 1)[0]      # 긴 줄은 잘려 있어 json으로 못 읽는다 — 판정에 쓰는 칸만 다시 만든다
+                sid = re.search(r'"id": "([^"]+)"', txt)
+                tag = re.search(r'"tag": "([^"]+)"', txt)
+                head = {"id": sid.group(1) if sid else "", "meta": {"tag": tag.group(1) if tag else None, "prerelease": '"prerelease": true' in txt}}
+                if "openai-agents" in d.name:
+                    assert gp.is_prerelease_item(head), head
+                if "llama-cpp" in d.name:
+                    assert not gp.is_prerelease_item(head), head
 
 
 def main():
