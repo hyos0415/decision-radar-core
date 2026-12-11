@@ -1003,6 +1003,46 @@ export interface components {
        */
       row: string
     }
+    /** ClassLink */
+    ClassLink: {
+      /** Id */
+      id: string
+      /** Label */
+      label: string
+      /**
+       * Relation
+       * @enum {string}
+       */
+      relation: 'broader' | 'partOf'
+    }
+    /** ClassSlot */
+    ClassSlot: {
+      /** Id */
+      id: string
+      /** Name */
+      name: string
+      /** Alternatives */
+      alternatives: string[]
+      /** Alternatives More */
+      alternatives_more: number
+    }
+    /** Classification */
+    Classification: {
+      /** Known */
+      known: boolean
+      /** Technology Id */
+      technology_id?: string | null
+      /** Label */
+      label?: string | null
+      /** Path */
+      path: components['schemas']['ClassLink'][]
+      /** Siblings */
+      siblings: components['schemas']['ClassLink'][]
+      /** Siblings More */
+      siblings_more: number
+      /** Slots */
+      slots: components['schemas']['ClassSlot'][]
+    }
     /**
      * CliStatus
      * @description 구독 CLI(`claude`, 엔진이 codex-cli면 `codex`) 상태 — `claude --version` · `claude auth status --json`(codex는 `codex --version` · `codex login status`)을 읽기만 한다. 이메일·조직은 담지 않는다.
@@ -1082,6 +1122,7 @@ export interface components {
       revisit_summary: components['schemas']['RevisitSummary']
       /** Last Checked */
       last_checked: string | null
+      classification?: components['schemas']['Classification'] | null
       /** Markdown */
       markdown: string
       /** @description 실험해 보기 (HYO-116) — 이 결정에 맞는 레시피 */
@@ -1423,6 +1464,7 @@ export interface components {
        * @description pending: 작업 한 줄(오류·linked 이유) / revisit: 충족된 조건 문장 / check: 후보 · 자리 수 한 줄
        */
       message?: string | null
+      classification?: components['schemas']['Classification'] | null
       /** @description 편집용 초안. detect는 초안 파일을 읽어 만든다 — 못 읽으면 null */
       draft: components['schemas']['AdrDraft'] | null
       /**

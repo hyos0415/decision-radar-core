@@ -11,6 +11,7 @@ import { ProposalsView } from './ProposalsView'
 import { PageHeader, Status } from './Status'
 import { Button } from './ui/button'
 import { COPY } from '../../../copy'
+import { Classification } from './Classification'
 
 const E = COPY.decisions.experiment
 const EXPERIMENT_POLL_MS = 3000
@@ -230,6 +231,7 @@ function Panel({ id, onClose }: { id: string; onClose: () => void }): React.JSX.
               )}
             </div>
 
+            <Classification value={d.classification} />
             <section className="panel-section">
               <h3>{COPY.decisions.revisitConditions}</h3>
               {d.revisit.length === 0 ? (

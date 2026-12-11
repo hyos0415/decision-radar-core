@@ -24,6 +24,17 @@ const term = {
 }
 
 export const COPY = {
+  classification: {
+    title: '분류',
+    parents: '분류 위치 · 상위 (가까운 순)',
+    root: '최상위 분류',
+    siblings: '같은 분류의 다른 기술 · 형제와 하위',
+    slots: '맡는 자리',
+    alternatives: '같은 자리의 다른 기술',
+    unknown: '분류에 아직 없음',
+    relation: { broader: '한 종류', partOf: '일부' },
+    more: (n: number): string => `외 ${n}개`
+  },
   term,
 
   // 라벨 — 키는 API 값이다. 쓰는 쪽(lib/format.ts · lib/inbox.ts)이 키 목록을 타입으로 검사한다

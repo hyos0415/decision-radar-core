@@ -207,12 +207,94 @@ def main():
         scenario_hyo271(tmp)
         scenario_hyo275_codex(tmp)
         scenario_hyo271_usage(tmp)
+        scenario_classification(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{'OK' if not FAILS else 'FAILED'} — 실패 {len(FAILS)}")
     return 1 if FAILS else 0
+
+
+def scenario_classification(tmp):
+    """HYO-180(#553): 상세 응답만 보강하며 분류·자리·ADR은 읽기만 한다."""
+    import yaml
+    from classification import classification
+    from radar.tech_classify import radar_module
+
+    data = os.path.join(tmp, "classification")
+    devdata.seed(data)
+    with _Env(RADAR_TECHNOLOGIES=None, RADAR_SLOTS=None):
+        svc = RadarService(data)
+        client = TestClient(server.create_app(svc))
+        row = client.get("/decisions").json()["items"][0]
+        url = "/decisions/" + row["id"]
+        baseline = client.get(url).json()
+        item = client.get("/inbox").json()["items"][0]
+        item_url = "/inbox/" + item["id"]
+        item_baseline = client.get(item_url).json()
+        check("분류: 파일 없음에도 상세 성공 · null", baseline["classification"] is None
+              and item_baseline["classification"] is None)
+        root = os.path.abspath(os.path.join(svc.adr_dir, "..", ".."))
+        path = os.path.join(root, "radar-technologies.yaml")
+        slot_path = os.path.join(root, "radar-slots.yaml")
+        with open(slot_path, "w", encoding="utf-8") as f:
+            yaml.safe_dump({"version": 2, "slots": [{"id": "judge", "name": "판정 모델"}]}, f, allow_unicode=True)
+        r = radar_module(svc.radar_py)
+
+        def node(oid, label, **extra):
+            return {"@id": "tech:" + oid, "@type": "Technology", "label": label, **extra}
+
+        graph = [node("root", "계열"), node("suite", "제품군"),
+                 node("parent", "상위", broader=["tech:root"]),
+                 node("current", "대표 기술", alt=[row["technology"], item["technology"]],
+                      broader=["tech:parent"], partOf=["tech:suite"], slots=["slot:judge"]),
+                 node("child", "하위", partOf=["tech:current"]),
+                 node("unrelated", "무관한 기술", broader=["tech:root"])]
+        graph += [node(f"peer{i}", f"형제 {i:02}", broader=["tech:parent"], slots=["slot:judge"]) for i in range(10)]
+        doc = {"@context": r.TECH_CONTEXT, "@graph": graph}
+
+        def write_doc(value):
+            with open(path, "w", encoding="utf-8") as f:
+                yaml.safe_dump(value, f, allow_unicode=True, sort_keys=False)
+
+        write_doc(doc)
+        before = {p: open(p, "rb").read() for p in [path, slot_path] + glob.glob(os.path.join(svc.adr_dir, "*.md"))}
+        response = client.get(url)
+        detail = response.json()
+        got = detail["classification"]
+        check("분류: 결정 상세 200 · 별칭의 대표 이름", response.status_code == 200 and got is not None
+              and got["known"] and got["technology_id"] == "tech:current" and got["label"] == "대표 기술", got)
+        check("분류: 상위 방향 · 가까운 순 · 관계 종류", got is not None and got["path"] == [
+            {"id": "tech:parent", "label": "상위", "relation": "broader"},
+            {"id": "tech:suite", "label": "제품군", "relation": "partOf"},
+            {"id": "tech:root", "label": "계열", "relation": "broader"}], got)
+        expected_peers = [{"id": "tech:child", "label": "하위", "relation": "partOf"}] + [
+            {"id": f"tech:peer{i}", "label": f"형제 {i:02}", "relation": "broader"} for i in range(7)]
+        check("분류: 직접 형제·하위만 · 본인·상위·무관 제외 · 상한 8", got is not None
+              and got["siblings"] == expected_peers and got["siblings_more"] == 3, got)
+        check("분류: 자리 이름 · 다른 기술만 · 상한 8", got is not None and got["slots"] == [
+            {"id": "slot:judge", "name": "판정 모델", "alternatives": [f"형제 {i:02}" for i in range(8)], "alternatives_more": 2}], got)
+        check("분류: Inbox 상세도 같은 분류", client.get(item_url).json()["classification"] == got)
+        check("분류: 기존 결정·Inbox 응답 필드 불변", {k: v for k, v in detail.items() if k != "classification"}
+              == {k: v for k, v in baseline.items() if k != "classification"}
+              and {k: v for k, v in client.get(item_url).json().items() if k != "classification"}
+              == {k: v for k, v in item_baseline.items() if k != "classification"})
+        check("분류: 파일 읽기만", all(open(p, "rb").read() == b for p, b in before.items()))
+        unknown = classification(svc.ctx(), "처음 보는 기술")
+        check("분류: 모르는 이름 known false", unknown == {"known": False, "technology_id": None, "label": None,
+              "path": [], "siblings": [], "siblings_more": 0, "slots": []}, unknown)
+        graph[3]["alt"] = []
+        write_doc(doc)
+        check("분류: 알려지지 않은 ADR·Inbox도 200 · known false", client.get(url).json()["classification"]["known"] is False
+              and client.get(item_url).json()["classification"]["known"] is False)
+        for bad in ({"@context": {}, "@graph": graph}, {"@context": r.TECH_CONTEXT, "@graph": [node("bad", "오류", broader=["tech:missing"])]}, "깨진 YAML 매핑 아님"):
+            write_doc(bad)
+            for endpoint in (url, item_url):
+                res = client.get(endpoint)
+                check("분류: 오류 파일에도 상세 200 · null", res.status_code == 200 and res.json()["classification"] is None, res.text)
+        os.remove(path)
+        check("분류: 실행 중 파일 삭제도 null", client.get(url).json()["classification"] is None)
 
 
 def _git(cwd, *args):

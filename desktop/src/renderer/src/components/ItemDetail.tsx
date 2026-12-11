@@ -29,6 +29,7 @@ import {
 import { Button } from './ui/button'
 import { Status } from './Status'
 import { COPY } from '../../../copy'
+import { Classification } from './Classification'
 
 type StaleState = { kind: 'approve' | 'edit'; draft?: AdrDraft; changes: string[] }
 
@@ -228,6 +229,8 @@ export function ItemDetail({
             {!isCheck && <span>{detail.number_note || COPY.item.numberNote}</span>}
           </div>
         </header>
+
+        <Classification value={detail.classification} />
 
         {detail.changes.length > 0 && (
           <div className="callout">
