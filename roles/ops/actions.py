@@ -42,6 +42,10 @@ TRIAGE_RULES = {
     "wrong_fact": "초안이 쓴 사실(라이선스 · 우리 버전 · 우리 스택)이 우리 쪽 사실과 어긋난다",
     "other": "그 밖",
 }
+# check_failed — **코드만** 붙인다(항목 단위 검사, HYO-306 #518): 한 초안의 근거 인용이 검사에 걸리면 그 항목만 unsure · check_failed로 내리고 나머지는 살린다.
+# 모델이 낸 출력에 check_failed가 있으면 구조 오류(전체 실패) — 스키마 열거(TRIAGE_RULES)에도 없다. 그래서 TRIAGE_RULES는 모델이 고르는 목록이고, 표시 · 읽기는 ALL_RULES를 쓴다
+CHECK_FAILED = "check_failed"
+ALL_RULES = {**TRIAGE_RULES, CHECK_FAILED: "근거 인용이 검사에 걸려 내렸다 — 사람이 직접 본다 (코드가 붙인 값)"}
 SUGGESTIONS = ("keep", "reject_candidate", "unsure")
 CONFIDENCE = ("높음", "중간", "낮음")
 

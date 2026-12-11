@@ -21,7 +21,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from roles import policy as rp  # noqa: E402
-from roles.ops import actions as act, check_facts, facts as factsmod  # noqa: E402
+from roles.ops import actions as act, check_facts, facts as factsmod, items as itemchk  # noqa: E402
 
 DEFAULT_POLICY = rp.ROLES / "ops-lookup.yaml"
 PROMPT = "현재 폴더의 lookups.json만 읽고, 질문마다 공개 웹에서 찾아 사실(원문 인용 포함) 또는 못 찾은 이유를 낸다."
@@ -107,7 +107,7 @@ def main(argv=None, bin=None, web_env=None):
         res = {"status": "run_failed", "errors": [f"정책: {e}"], "meta": {}, "output": None}
     with open(out / "attempts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "status": res["status"]}, ensure_ascii=False) + "\n")
-    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "meta": res["meta"],
+    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "item_errors": res.get("item_errors"), "meta": res["meta"],
                                                  "policy": {"role": pol["role"], "sha256": pol["_sha256"]}, "cli_version": rp.cli_version(bin)},
                                                 ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     for name in ("facts.json", "fact-proposals.json", "fact-proposals.md"):   # 지난 시도의 통과본이 이번과 어긋난 채 남지 않게
@@ -125,6 +125,8 @@ def main(argv=None, bin=None, web_env=None):
         (out / "facts.json").write_text(json.dumps(facts_doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         (out / "fact-proposals.json").write_text(json.dumps({"week": a.week, "proposals": props}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         (out / "fact-proposals.md").write_text(render_md(a.week, lookups, found, props), encoding="utf-8")
+        if res.get("item_errors"):
+            print("  " + itemchk.header(res["item_errors"]))
         print(f"  통과 → {out / 'fact-proposals.md'} · 사실 {len(props)}건 · 못 찾음 {len(found['unresolved'])}건")
         return 0
     print(f"  {res['status']} — 사실을 사람에게 보내지 않는다 ({out / 'result.json'})")

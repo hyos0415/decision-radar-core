@@ -24,7 +24,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from roles import policy as rp  # noqa: E402
-from roles.ops import actions as act, evidence as evmod, facts as factsmod  # noqa: E402
+from roles.ops import actions as act, evidence as evmod, facts as factsmod, items as itemchk  # noqa: E402
 
 DEFAULT_POLICY = rp.ROLES / "ops-diagnose.yaml"
 PROMPT = "현재 폴더의 facts.json과 evidence.json을 먼저 읽고, 깃발마다 그 증거 파일만 열어 진단 · 제안과 초안 사전 분류를 낸다."
@@ -100,9 +100,11 @@ def render_md(p, facts, ev):
         out += ["기각은 사람이 정한다 — 아래는 후보와 근거 인용이다.", "", "| 항목 | 분류 | 이유 종류 | 근거 |", "|---|---|---|---|"]
         for t in p["triage"]:
             why = "<br>".join(f"「{q['quote'][:90]}」 `{q['file'].split('/', 1)[-1]}`" for q in t["reasons"]) or "—"
+            if t.get("check_errors"):   # 코드가 내린 항목 — 원래 분류와 걸린 검사를 보인다 (D2 인용 원문은 오류 문장에 짧게만 들어 있다)
+                why = f"원래 {t['original_suggestion']} — 검사 실패로 내림: " + "<br>".join(e[:140] for e in t["check_errors"])
             if t.get("d2"):
                 why += f"<br>({D2_NOTE})"
-            out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.TRIAGE_RULES[t['rule']]}) | {why} |")
+            out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.ALL_RULES[t['rule']]}) | {why} |")
         out.append("")
     else:
         out += ["이번 주 사전 분류할 초안이 없다.", ""]
@@ -161,7 +163,7 @@ def main(argv=None, bin=None, loaded=None):
         res = {"status": "run_failed", "errors": [f"정책: {e}"], "meta": {}, "output": None}
     with open(out / "attempts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "status": res["status"]}, ensure_ascii=False) + "\n")
-    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "meta": res["meta"],
+    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "item_errors": res.get("item_errors"), "meta": res["meta"],
                                                  "policy": {"role": pol["role"], "sha256": pol["_sha256"]}, "cli_version": rp.cli_version(bin)},
                                                 ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     for name in ("proposals.json", "proposals.md"):   # 지난 시도의 통과본이 이번 사실과 어긋난 채 남지 않게
@@ -170,6 +172,8 @@ def main(argv=None, bin=None, loaded=None):
         nd2 = mark_d2(res["output"], ev)
         (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         (out / "proposals.md").write_text(render_md(res["output"], facts, ev), encoding="utf-8")
+        if res.get("item_errors"):
+            print("  " + itemchk.header(res["item_errors"]))
         print(f"  통과 → {out / 'proposals.md'}" + (f" · D2 인용이 든 제안 {nd2}건(d2 표시)" if nd2 else "") + (f" · 찾을 것 {len(res['output']['lookups'])}건" if res["output"]["lookups"] else ""))
         return 0
     print(f"  {res['status']} — 제안을 사람에게 보내지 않는다 ({out / 'result.json'})")

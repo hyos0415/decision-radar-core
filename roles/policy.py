@@ -77,6 +77,10 @@ def _check_facts(root):
     return check_facts.check(str(root))
 
 
+# 항목 단위 검사(HYO-306 #518): 이 검사들은 오류를 구조 · 안전(전체 실패)과 항목(그 항목만 내림)으로 나눈다. 모듈이 check_items · apply_items · check(post=True)를 낸다.
+# 나머지 검사(법무 메모 · 점검 보고)는 예전 그대로 하나라도 걸리면 전체 실패다
+ITEM_CHECKS = {"check_proposals": "roles.ops.check_proposals", "check_facts": "roles.ops.check_facts"}
+
 CHECKS = {"check_memo": _check_memo, "check_report": _check_report, "check_proposals": _check_proposals, "check_facts": _check_facts}   # 이름 → 실행 루트를 받아 오류 목록을 돌려주는 함수
 
 
@@ -352,9 +356,28 @@ def run(policy, files, prompt, keep=None, keep_copy=(), bin=None, web_env=None):
             else:
                 out["output"] = structured
                 (root / policy["output"]).write_text(json.dumps(structured, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-                errs = []
+                errs, found = [], {}
                 for c in policy["checks"]:
-                    errs += [f"{c}: {e}" for e in CHECKS[c](root)]
+                    if c in ITEM_CHECKS:
+                        mod = importlib.import_module(ITEM_CHECKS[c])
+                        fatal, items = mod.check_items(root)
+                        errs += [f"{c}: {e}" for e in fatal]
+                        if items:
+                            found[c] = (mod, items)
+                    else:
+                        errs += [f"{c}: {e}" for e in CHECKS[c](root)]
+                if not errs and found:   # 항목 오류만 있다 — 그 항목만 내리고 나머지는 살린다. 내린 뒤 출력을 엄격히 다시 본다(안전망)
+                    info = {"downgraded": [], "dropped": []}
+                    cur = structured
+                    (root / (policy["output"] + ".raw")).write_text(json.dumps(structured, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                    for c, (mod, items) in found.items():
+                        cur, one = mod.apply_items(cur, items)
+                        info["downgraded"] += one["downgraded"]
+                        info["dropped"] += one["dropped"]
+                        (root / policy["output"]).write_text(json.dumps(cur, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+                        errs += [f"{c}(내린 뒤): {e}" for e in mod.check(root, post=True)]
+                    out["output"] = cur
+                    out["item_errors"] = dict(info, n=len(info["downgraded"]) + len(info["dropped"]))
                 out["errors"] = errs
                 out["status"] = "check_failed" if errs else "passed"
         if keep:
@@ -362,7 +385,7 @@ def run(policy, files, prompt, keep=None, keep_copy=(), bin=None, web_env=None):
             if keep.exists():
                 shutil.rmtree(keep)
             keep.mkdir(parents=True)
-            for name in (policy["output"], *keep_copy, *(("web-log.jsonl",) if policy.get("web") else ())):
+            for name in (policy["output"], policy["output"] + ".raw", *keep_copy, *(("web-log.jsonl",) if policy.get("web") else ())):
                 if (root / name).is_file():
                     shutil.copy2(root / name, keep / name)
             if policy.get("web") and (root / "web").is_dir():

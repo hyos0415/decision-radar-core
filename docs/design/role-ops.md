@@ -383,3 +383,19 @@ W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 �
 
 ### 11.6 사전 등록
 *(비워 둔다 — 12/14 얼릴 때 채운다.)*
+
+### 11.7 항목 단위 검사 · 채점에서 미래 정보 제외 (2026-12-11, #518)
+**왜 바꿨나** — 12/11 연습 재현에서 흠 하나가 출력 전체를 버렸다. W48 진단은 20건 triage 중 `triage[17].reasons[1]`의 인용이 `"en",`(6글자 미만) 하나라서 19건이 같이 사라졌고, W47 찾기는 `facts[0]`(Fable)의 인용을 모델이 바꿔 써 저장 원문에 없다는 이유로 사실 전부가 0건이 됐다. 사람에게 아무것도 안 가면 연습이 안 된다. 인용 대조 자체는 그대로 둔다 — **무엇을 버리는지**의 단위만 바꾼다.
+
+**두 종류로 나눈다** (`roles/ops/items.py` · `check_proposals.check_items` · `check_facts.check_items`)
+| 종류 | 처리 | 무엇이 여기 드나 |
+|---|---|---|
+| 항목 오류 | 그 항목만 내리고 나머지는 통과 | 한 초안(triage)의 근거 인용 대조 실패(너무 짧다 · 그 파일에 없다 · 파일이 증거 목록에 없다 · 만료된 사실에서만 맞는다) · 한 행동 제안(`diagnoses[].proposed[]`)의 target 불일치 · 단정 어휘 · 증거에 없는 숫자 · 한 사실의 허용 밖 주소 · web-log에 없는 주소 · 인용이 저장 원문에 없다 · 인용이 짧다 · 유효 기간 모양 · 범위 밖 · claim 길이 · 빈 subject · claim |
+| 구조 · 안전 오류 | 예전처럼 **출력 전체** 실패 | JSON 형식 · 필수 최상위 칸 · 칸 모양 · 알 수 없는 suggestion · rule · kind · `check_failed`를 모델이 냄 · 개수 상한 · 증거에 없는 초안 id · 깃발 누락 · 진단의 인용(깃발마다 진단이 필수라 하나를 빼면 깃발 누락이 된다) · 가설 단정 · lookups 검사 전부(D2에만 있는 낱말 포함) · 초안 분류의 일관성(keep인데 rule 있음 · 근거 없는 reject_candidate) · lookup 누락 · 겹침 · 없는 lookup_id · D2 칸 · 판단이 애매한 것 |
+항목 오류와 구조 오류가 같이 있으면 전체 실패다.
+
+**내리는 모양** — 초안은 `suggestion: unsure` · `rule: check_failed`(코드만 붙인다 — `actions.CHECK_FAILED` · 모델이 내면 구조 오류, 스키마 열거 `TRIAGE_RULES`에도 없다) · `reasons: []` · `original_suggestion` · `check_errors: [오류 문장]`. 행동 제안은 `proposed`에서 빼고 사실은 `facts`에서 빼 `unresolved`로 옮긴다(질문마다 정확히 한 곳 원칙). `result.json`에 `item_errors: {downgraded, dropped, n}`을 남기고 머리 출력에 「항목 오류 N건 — 그 항목만 내림」을 적는다. 내린 뒤 출력은 엄격 검사(`check(post=True)`)를 한 번 더 통과해야 사람에게 간다. 모델이 낸 원출력은 `run/proposals.json.raw` · `run/found.json.raw`로 남는다. D2 파일을 인용한 항목의 오류 문장에는 인용 글자를 싣지 않는다(오류 문장이 proposals.json · .md에 들어가므로).
+
+**채점** — `rule: check_failed`는 unsure로 센다(지표 `check_failed_n` 추가, 기존 지표 이름은 그대로). `--exclude-file <yaml>` = `{exclude: [{item: <id>, why: <사유>}]}` — **그 시점 증거로 볼 수 없던 결정**을 사유와 함께 뺀다. `score.json`의 `excluded_manual`과 `score.md`의 「제외」 표에 사유가 남고 `excluded_manual_n`에 `--exclude id,id`와 함께 센다. W47용 로컬 파일 `~/.decision-radar/ops/replay/exclude-2026-W47.yaml`(레포에 넣지 않는다): k6 · langfuse — 11/20에 감시 대상에서 fineprint · finance_verifier를 뺐다(HYO-203).
+
+**회귀** — 실제 원출력(W48 진단 · W47 찾기, 없으면 건너뜀)이 이제 통과한다: W48은 zerank-2-reranker 한 건만 unsure · check_failed로 내려가고 나머지 19건은 원래 분류 그대로, W47은 흠 있는 Fable 사실만 빠지고 Langfuse 사실은 검사대로 남는다. 고치기 전 코드에서 이 테스트들이 실패하는 것도 확인했다.

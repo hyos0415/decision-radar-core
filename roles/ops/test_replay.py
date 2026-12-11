@@ -421,8 +421,58 @@ def test_score_metric_names_are_fixed():
     tmp, adr, root = score_world()
     s = score_replay.score_dir(root / f"{WEEK}-t1", adr)
     names = {"week", "tag", "replay_dir", "scored_n", "human_reject_n", "human_reject_reject_candidate", "human_reject_unsure", "human_reject_keep", "human_keep_n", "human_keep_reject_candidate",
-             "human_keep_unsure", "human_keep_keep", "reason_kind_counts", "reason_kind_counts_reject_candidate", "other_n", "excluded_no_truth_n", "excluded_manual_n", "missing_triage_n", "items"}
+             "human_keep_unsure", "human_keep_keep", "reason_kind_counts", "reason_kind_counts_reject_candidate", "other_n", "excluded_no_truth_n", "excluded_manual_n", "missing_triage_n", "items",
+             "check_failed_n", "excluded_manual"}   # 뒤 둘은 #518에서 더했다 — 기존 이름은 그대로
     assert set(s) == names, set(s) ^ names
+    shutil.rmtree(tmp)
+
+
+def test_score_check_failed_counts_as_unsure_and_is_reported():
+    """#518: 코드가 내린 항목(rule check_failed)은 unsure로 센다 — 예전 모양(suggestion이 그대로 남은 출력)이어도. check_failed_n에 센다."""
+    tmp, adr, root = score_world()
+    pj = root / f"{WEEK}-t1" / "diagnose" / "proposals.json"
+    p = json.loads(read(pj))
+    for t in p["triage"]:
+        if t["item"].endswith("-detect-r1"):          # 사람 기각 · 원래 reject_candidate — 코드가 내렸다(새 모양)
+            t.update(original_suggestion="reject_candidate", suggestion="unsure", rule="check_failed", reasons=[], check_errors=["triage[0].reasons[0]: 인용이 너무 짧다"])
+        if t["item"].endswith("-detect-k2"):          # 사람 남김 · 잘못 잡음이었던 것 — suggestion이 그대로여도 check_failed면 unsure
+            t.update(rule="check_failed")
+    write(pj, json.dumps(p))
+    s = score_replay.score_dir(root / f"{WEEK}-t1", adr)
+    assert s["check_failed_n"] == 2
+    assert (s["human_reject_n"], s["human_reject_reject_candidate"], s["human_reject_unsure"], s["human_reject_keep"]) == (4, 1, 2, 1), s          # r1이 후보에서 불확실로
+    assert (s["human_keep_n"], s["human_keep_reject_candidate"], s["human_keep_unsure"], s["human_keep_keep"]) == (4, 0, 2, 2), s                  # k2가 잘못 잡음에서 불확실로
+    assert s["reason_kind_counts"]["check_failed"] == 2
+    shutil.rmtree(tmp)
+
+
+def test_score_exclude_file_keeps_reasons_and_is_shown():
+    """#518: --exclude-file {exclude: [{item, why}]} — 사유와 함께 빼고 score.json · score.md에 보인다. --exclude id,id와 함께 쓰면 합쳐 센다."""
+    tmp, adr, root = score_world()
+    ex = tmp / "exclude.yaml"
+    write(ex, yaml.safe_dump({"exclude": [{"item": "2026-12-08-detect-r1", "why": "WHY-R1 그 시점 증거로 볼 수 없던 결정"}, {"item": "k2", "why": "WHY-K2 감시 대상에서 뺌"}]}, allow_unicode=True))
+    rc = score_replay.main(["--week", WEEK, "--tag", "t1", "--adr", str(adr), "--root", str(root), "--exclude-file", str(ex), "--exclude", "r4"])
+    assert rc == 0
+    s = json.loads(read(root / f"{WEEK}-t1" / "score.json"))
+    assert s["excluded_manual_n"] == 3 and s["human_reject_n"] == 2 and s["human_keep_n"] == 3, s                  # r1 · r4(기각) · k2(남김)이 빠졌다
+    why = {r["item"].split("-detect-")[1]: r["why"] for r in s["excluded_manual"]}
+    assert why["r1"].startswith("WHY-R1") and why["k2"].startswith("WHY-K2") and why["r4"] == "", why
+    md = read(root / f"{WEEK}-t1" / "score.md")
+    assert "제외 — 그 시점 증거로 볼 수 없던 결정" in md and "WHY-R1" in md and "WHY-K2" in md and "check_failed_n" in md
+    # 모양이 틀린 파일은 조용히 넘어가지 않는다
+    for bad in ({"exclude": [{"item": "r1"}]}, {"exclude": []}, {"nope": 1}, {"exclude": [{"item": "r1", "why": " "}]}):
+        write(ex, yaml.safe_dump(bad))
+        try:
+            score_replay.load_exclude_file(ex)
+        except SystemExit:
+            continue
+        raise AssertionError(f"모양이 틀린 --exclude-file이 통과했다: {bad}")
+    # 합친 표에도 제외 표가 이어진다
+    shutil.copytree(root / f"{WEEK}-t1", root / "2026-W49-t1")
+    write(ex, yaml.safe_dump({"exclude": [{"item": "k2", "why": "WHY-K2"}]}))
+    rc = score_replay.main(["--weeks", f"2026-W49,{WEEK}", "--tag", "t1", "--adr", str(adr), "--root", str(root), "--exclude-file", str(ex)])
+    c = json.loads(read(root / "_combined" / f"2026-W49+{WEEK}-t1" / "score.json"))
+    assert rc == 0 and c["excluded_manual_n"] == 2 and len(c["excluded_manual"]) == 2 and "제외 — 그 시점" in read(root / "_combined" / f"2026-W49+{WEEK}-t1" / "score.md")
     shutil.rmtree(tmp)
 
 

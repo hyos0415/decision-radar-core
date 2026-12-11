@@ -35,7 +35,7 @@ import yaml  # noqa: E402
 
 from registry import facts as factstore  # noqa: E402
 from roles import policy as rp  # noqa: E402
-from roles.ops import diagnose, evidence as evmod, facts as factsmod, score_replay  # noqa: E402
+from roles.ops import diagnose, evidence as evmod, facts as factsmod, items as itemchk, score_replay  # noqa: E402
 
 DEFAULT_POLICY = rp.ROLES / "ops-diagnose.yaml"
 DEFAULT_ROOT = Path.home() / ".decision-radar" / "ops" / "replay"
@@ -430,7 +430,7 @@ def main(argv=None, bin=None, web_env=None, loaded=None):
     log_session(rdir, "diagnose", res["status"])
     with open(out / "attempts.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "status": res["status"]}, ensure_ascii=False) + "\n")
-    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "meta": res["meta"], "replay": True,
+    (out / "result.json").write_text(json.dumps({"week": a.week, "status": res["status"], "errors": res["errors"][:30], "item_errors": res.get("item_errors"), "meta": res["meta"], "replay": True,
                                                  "policy": {"role": pol["role"], "sha256": pol["_sha256"]}, "cli_version": rp.cli_version(bin)}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     for name in ("proposals.json", "proposals.md"):
         (out / name).unlink(missing_ok=True)
@@ -442,6 +442,8 @@ def main(argv=None, bin=None, web_env=None, loaded=None):
     nd2 = diagnose.mark_d2(res["output"], ev)
     (out / "proposals.json").write_text(json.dumps(res["output"], ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     (out / "proposals.md").write_text(diagnose.render_md(res["output"], facts, ev), encoding="utf-8")
+    if res.get("item_errors"):
+        print("  " + itemchk.header(res["item_errors"]))
     print(f"  통과 → {out / 'proposals.md'}" + (f" · D2 인용이 든 제안 {nd2}건(d2 표시)" if nd2 else "") + (f" · 찾을 것 {len(res['output']['lookups'])}건" if res["output"]["lookups"] else ""))
     if a.no_lookup or not res["output"]["lookups"]:
         return 0

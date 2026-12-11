@@ -9,6 +9,8 @@ env RADAR_FAKE_DIAG_MODE:
   assert        단정 어휘 · number  증거에 없는 숫자
   no_reasons    reject_candidate인데 reasons 없음 · bad_rule  없는 rule · keep_rule  keep인데 rule 있음 · bad_item  없는 항목 · drop_item  초안 분류 빠짐 · dup_item  같은 초안 둘
   format        필수 칸 빠짐 · week  다른 주
+  (항목 단위 검사, #518 — 항목 오류: tri_fake_quote · tri_short · tri_no_file  첫 초안을 인용이 틀린 reject_candidate로 · act_assert · act_number · bad_target  첫 행동 제안 하나의 흠.
+   구조 · 안전: model_check_failed  모델이 rule check_failed를 씀 · tri_and_format  항목 오류 + 형식 오류가 같이)
   env RADAR_FAKE_DIAG_D2=<항목>  그 항목은 evidence-d2/ 파일을 인용한 reject_candidate
   env RADAR_FAKE_DIAG_LOOKUPS=<JSON 목록>  이면 그것을 lookups로 낸다(기본 빈 목록) — 찾기 세션 시험용
   turns         턴 99 · error  is_error · notjson  JSON 아닌 출력
@@ -101,6 +103,20 @@ def mutate(r, mode, root, facts, ev):
             r["triage"].pop(0)
         elif mode == "dup_item":
             r["triage"].append(dict(t0))
+    elif mode in ("tri_fake_quote", "tri_short", "tri_no_file", "model_check_failed", "tri_and_format") and r["triage"]:
+        t0 = r["triage"][0]
+        f = ev["items"][t0["item"]]["files"][0]
+        q = {"tri_fake_quote": "존재하지 않는 지어낸 문장이다 zzz-qqq", "tri_short": "ab"}.get(mode, first_line((root / f).read_text(encoding="utf-8")))
+        t0.update(suggestion="reject_candidate", rule="other", reasons=[{"quote": q, "file": "evidence/없는/파일.txt" if mode == "tri_no_file" else f}])
+        if mode == "model_check_failed":
+            t0.update(suggestion="unsure", rule="check_failed", reasons=[])
+        elif mode == "tri_and_format":
+            t0["reasons"][0]["quote"] = "존재하지 않는 지어낸 문장이다 zzz-qqq"
+            r.pop("unknown")
+    elif mode == "act_assert":
+        d0["proposed"][0]["detail"] = "원인은 네트워크 단절이다."
+    elif mode == "act_number":
+        d0["proposed"][0]["detail"] = "대기 987654초를 기다린다."
     elif mode == "format":
         r.pop("unknown")
     elif mode == "week":

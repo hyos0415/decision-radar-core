@@ -1,6 +1,6 @@
 """시점 재현 채점 (HYO-306, 설계 docs/design/role-ops.md §11). 코드만 — 모델 없음. 읽기만 한다(재현 폴더에 score.json · score.md만 쓴다).
 
-  python -m roles.ops.score_replay --week 2026-W48 [--tag t1] [--exclude id,id] [--adr ../adr] [--root ~/.decision-radar/ops/replay]
+  python -m roles.ops.score_replay --week 2026-W48 [--tag t1] [--exclude id,id] [--exclude-file 제외.yaml] [--adr ../adr] [--root ~/.decision-radar/ops/replay]
   python -m roles.ops.score_replay --weeks 2026-W47,2026-W48 [--tag t1]      (여러 주를 합친 표 — 폴더 `<root>/_combined/<주들>-<태그>/`)
 
 재현 폴더(`roles/ops/replay.py`가 만든 `<주>-<태그>/diagnose/`)의 초안 사전 분류(proposals.json의 triage)를 **정답 = 지금 ADR repo 항목 상태**와 맞춰 본다.
@@ -12,7 +12,10 @@
   human_reject_n · human_reject_reject_candidate · human_reject_unsure · human_reject_keep
   human_keep_n · human_keep_reject_candidate(잘못 잡음) · human_keep_unsure · human_keep_keep
   reason_kind_counts(채점한 항목 전부의 rule) · reason_kind_counts_reject_candidate(기각 후보의 rule) · other_n
-  excluded_no_truth_n(정답 없음) · excluded_manual_n(--exclude) · missing_triage_n(분류가 없는 항목)
+  excluded_no_truth_n(정답 없음) · excluded_manual_n(--exclude · --exclude-file 합쳐서) · missing_triage_n(분류가 없는 항목)
+  check_failed_n(채점한 항목 중 코드가 검사 실패로 내린 것 — rule check_failed. 에이전트 분류는 unsure로 센다. 항목 단위 검사, HYO-306 #518)
+`--exclude-file`(yaml) `{exclude: [{item: <id>, why: <사유>}]}` — 그 시점 증거로는 볼 수 없던 결정(예: 11/20에 감시 대상에서 뺀 repo)을 사유와 함께 뺀다.
+ score.json의 `excluded_manual`에 {item, why}로 남고 score.md에 「제외 — 그 시점 증거로 볼 수 없던 결정」 표로 보인다. `--exclude id,id`는 그대로(사유 없음).
 """
 import argparse
 import datetime as dt
@@ -84,8 +87,22 @@ def _excluded(item_id, excl):
     return any(item_id == x or item_id.endswith("-" + x) or item_id.endswith("-detect-" + x) for x in excl)
 
 
-def score_dir(rdir, adr, exclude=()):
-    """재현 폴더 하나 → 채점 dict."""
+def load_exclude_file(path):
+    """`--exclude-file` yaml → [{item, why}]. 모양이 틀리면 SystemExit — 조용히 안 빼면 채점이 달라진다."""
+    try:
+        y = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        raise SystemExit(f"--exclude-file을 읽을 수 없다: {path} ({type(e).__name__})")
+    rows = y.get("exclude") if isinstance(y, dict) else None
+    if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) or not isinstance(r.get("item"), str) or not r["item"].strip() or not isinstance(r.get("why"), str) or not r["why"].strip() for r in rows):
+        raise SystemExit(f"--exclude-file 모양: {{exclude: [{{item: <id>, why: <사유>}}, ...]}} — item · why가 비면 안 된다 ({path})")
+    return [{"item": r["item"].strip(), "why": r["why"].strip()} for r in rows]
+
+
+def score_dir(rdir, adr, exclude=(), exclude_why=None):
+    """재현 폴더 하나 → 채점 dict. exclude_why = {항목 id 또는 그 꼬리: 사유} (`--exclude-file`)."""
+    exclude_why = exclude_why or {}
+    exclude = list(exclude) + list(exclude_why)
     rdir = Path(rdir)
     diag = rdir / "diagnose"
     try:
@@ -103,7 +120,8 @@ def score_dir(rdir, adr, exclude=()):
          "human_keep_n": 0, "human_keep_reject_candidate": 0, "human_keep_unsure": 0, "human_keep_keep": 0}
     kinds, kinds_rc = {}, {}
     ex = {"no_truth": 0, "manual": 0, "missing_triage": 0}
-    rows = []
+    rows, manual = [], []
+    check_failed = 0
     for iid, m in sorted(ev.get("items", {}).items()):
         t = tri.get(iid)
         tr = truth(load_item(adr, iid), adr)
@@ -113,6 +131,9 @@ def score_dir(rdir, adr, exclude=()):
         if _excluded(iid, exclude):
             ex["manual"] += 1
             row["skip"] = "--exclude"
+            why = next((w for k, w in exclude_why.items() if _excluded(iid, [k])), "")
+            row["exclude_why"] = why
+            manual.append({"item": iid, "why": why, "human": LABEL_KO[tr["label"]], "agent": t["suggestion"] if t else None})
         elif t is None:
             ex["missing_triage"] += 1
             row["skip"] = "분류 없음"
@@ -121,6 +142,9 @@ def score_dir(rdir, adr, exclude=()):
             row["skip"] = "정답 없음"
         else:
             row["scored"] = True
+            if t["rule"] == "check_failed":   # 코드가 내린 항목 — 에이전트 분류는 unsure로 센다 (예전 출력에 suggestion이 다르게 남아 있어도)
+                t = dict(t, suggestion="unsure")
+                check_failed += 1
             side = "human_reject" if tr["label"] == "reject" else "human_keep"
             c[f"{side}_n"] += 1
             c[f"{side}_{t['suggestion']}"] += 1
@@ -131,7 +155,7 @@ def score_dir(rdir, adr, exclude=()):
     out = {"week": ev.get("week"), "tag": meta.get("tag"), "replay_dir": str(rdir), "scored_n": sum(1 for r in rows if r["scored"]), **c,
            "reason_kind_counts": dict(sorted(kinds.items())), "reason_kind_counts_reject_candidate": dict(sorted(kinds_rc.items())),
            "other_n": kinds.get("other", 0), "excluded_no_truth_n": ex["no_truth"], "excluded_manual_n": ex["manual"], "missing_triage_n": ex["missing_triage"],
-           "items": rows}
+           "check_failed_n": check_failed, "excluded_manual": manual, "items": rows}
     return out
 
 
@@ -147,6 +171,7 @@ def combine(scores):
             for r, n in s[k].items():
                 d[r] = d.get(r, 0) + n
         out[k] = dict(sorted(d.items()))
+    out["excluded_manual"] = [r for s in scores for r in s.get("excluded_manual", [])]
     out["items"] = [r for s in scores for r in s["items"]]
     return out
 
@@ -162,13 +187,17 @@ def render_md(s):
            "## 이유 종류 (rule)", "", "| 범위 | 분포 |", "|---|---|",
            "| 채점한 항목 전부 | " + (" · ".join(f"{k} {v}" for k, v in s["reason_kind_counts"].items()) or "—") + " |",
            "| 기각 후보만 | " + (" · ".join(f"{k} {v}" for k, v in s["reason_kind_counts_reject_candidate"].items()) or "—") + " |", "",
-           f"`other_n` = {s['other_n']} — 이유 종류 목록에 안 맞는 항목이 많으면 목록을 고칠 근거다(결과를 본 뒤 정한다).", "",
+           f"`other_n` = {s['other_n']} — 이유 종류 목록에 안 맞는 항목이 많으면 목록을 고칠 근거다(결과를 본 뒤 정한다).",
+           f"`check_failed_n` = {s.get('check_failed_n', 0)} — 근거 인용이 검사에 걸려 코드가 내린 항목(unsure로 센다).", "",
            "## 항목별", "", "| 항목 | 사람 결정 | 에이전트 | 이유 종류 | 근거 인용 파일 | 사람이 적은 이유 | 비고 |", "|---|---|---|---|---|---|---|"]
     for r in s["items"]:
         hum = r["human"] + (f" ({r['adr_status']})" if r["human"] == "남김" and r.get("adr_status") not in (None, "adopted") else "")
         cited = "<br>".join(f"`{c.split('/', 1)[-1]}`" for c in r["cited"]) or "—"
         note = r["skip"] or ("" if r.get("draft_source") is None else f"초안 본문 {r['draft_source']}")
         out.append(f"| `{r['item']}` | {hum} | {r['agent'] or '—'} | {r['rule'] or '—'} | {cited} | {r['human_reason'] or ''} | {note} |")
+    if s.get("excluded_manual"):
+        out += ["", "## 제외 — 그 시점 증거로 볼 수 없던 결정", "", "| 항목 | 사람 결정 | 에이전트 | 사유 |", "|---|---|---|---|"]
+        out += [f"| `{r['item']}` | {r['human']} | {r['agent'] or '—'} | {r['why'] or '—'} |" for r in s["excluded_manual"]]
     out += ["", "남김 중 괄호는 연결 ADR의 status다 — `adopted`가 아니면(예: rejected · hold) 사람이 PR은 merge했지만 ADR 결정은 채택이 아니다. 채점은 규칙대로 「남김」으로 센다.", ""]
     return "\n".join(out)
 
@@ -180,16 +209,18 @@ def main(argv=None):
     g.add_argument("--weeks", help="쉼표로 구분한 주 — 합친 표")
     ap.add_argument("--tag", default="t1")
     ap.add_argument("--exclude", default="", help="채점에서 뺄 항목 id (쉼표로 구분 — 전체 id 또는 `detect-` 뒤 이름)")
+    ap.add_argument("--exclude-file", help="채점에서 뺄 항목과 사유 yaml — {exclude: [{item: <id>, why: <사유>}]}. --exclude와 함께 쓸 수 있다")
     ap.add_argument("--adr", help="ADR repo 폴더 (기본 RADAR_ADR_REPO > <운영 레포 부모>/adr)")
     ap.add_argument("--root", help="재현 폴더들의 부모 (기본 ~/.decision-radar/ops/replay)")
     a = ap.parse_args(argv)
     root = Path(a.root) if a.root else DEFAULT_ROOT
     adr = Path(a.adr) if a.adr else default_adr()
     excl = [x.strip() for x in a.exclude.split(",") if x.strip()]
+    why = {r["item"]: r["why"] for r in load_exclude_file(a.exclude_file)} if a.exclude_file else {}
     weeks = [a.week] if a.week else [w.strip() for w in a.weeks.split(",") if w.strip()]
     scores = []
     for w in weeks:
-        s = score_dir(root / f"{w}-{a.tag}", adr, excl)
+        s = score_dir(root / f"{w}-{a.tag}", adr, excl, why)
         scores.append(s)
         if a.week:
             (root / f"{w}-{a.tag}" / "score.json").write_text(json.dumps(s, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
