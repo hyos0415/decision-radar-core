@@ -27,6 +27,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 
 import yaml
 from pydantic import ValidationError
@@ -110,19 +111,66 @@ def validate_item(d):
     return errs
 
 
-def read_item(ctx, item_id):
-    """없으면 None. 있는데 형식이 틀리면 ItemInvalid — 사람이 손으로 고친 파일일 수 있다."""
+#  YAML 읽기 (HYO-311) — libyaml이 있으면 C 로더(순수 파이썬 SafeLoader의 약 10배), 없으면 SafeLoader로 떨어진다.
+#  같은 SafeLoader 규칙이라 결과가 같다 (날짜 · 따옴표 없는 값 해석 — test_hitl_cache가 실제 항목으로 대조)
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def yaml_load(text):
+    """`yaml.safe_load`와 같은 결과 — C 로더가 있으면 그것으로. 쓰기(`safe_dump`)는 그대로다."""
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+#  항목 파일 캐시 — (경로) → (키, 읽은 값). 키 = (mtime_ns, size, inode): `save_item`이 임시 파일 → replace로 쓰므로 inode도 바뀐다.
+#  파일이 안 바뀌었으면 다시 파싱하지 않는다. 형식이 틀린 파일은 캐시하지 않는다 (사람이 고치는 중일 수 있다 — 늘 다시 읽는다).
+_ITEM_CACHE = {}
+_ITEM_CACHE_LOCK = threading.Lock()
+_ITEM_CACHE_MAX = 4096
+
+
+def _stat_key(p):
+    st = os.stat(p)
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def _load_cached(p, validate):
+    """p의 YAML을 파싱해 돌려준다 — 안 바뀐 파일은 캐시의 같은 객체. 호출자가 고치면 안 된다 (고칠 거면 `read_item`의 기본 복사본을 쓴다).
+    파일이 없으면 FileNotFoundError, YAML이 틀리면 yaml.YAMLError, validate가 오류를 내면 ItemInvalid."""
+    key = _stat_key(p)
+    with _ITEM_CACHE_LOCK:
+        hit = _ITEM_CACHE.get(p)
+    if hit and hit[0] == key:
+        d, checked = hit[1], hit[2]
+    else:
+        with open(p, encoding="utf-8") as f:
+            d = yaml_load(f.read())
+        checked = False
+    if validate and not checked:
+        errs = validate_item(d)
+        if errs:
+            raise ItemInvalid(p, errs)
+        checked = True
+    with _ITEM_CACHE_LOCK:
+        if len(_ITEM_CACHE) >= _ITEM_CACHE_MAX:
+            _ITEM_CACHE.clear()
+        # 읽는 사이 파일이 바뀌었으면 (파싱한 내용 ≠ 키의 파일) 캐시에 넣지 않는다 — 다음 읽기가 새 키로 다시 읽는다
+        if _stat_key(p) == key:
+            _ITEM_CACHE[p] = (key, d, checked)
+    return d
+
+
+def read_item(ctx, item_id, *, readonly=False):
+    """없으면 None. 있는데 형식이 틀리면 ItemInvalid — 사람이 손으로 고친 파일일 수 있다.
+    기본은 호출자 것인 복사본이다 (쓰기 경로가 고쳐서 `save_item`한다). `readonly=True`는 캐시의 객체를 그대로 — 읽기만 할 때(목록 · 화면 행)이고
+    절대 고치지 않는다 (고치면 다음 읽기에 샌다)."""
     p = item_path(ctx, item_id)
-    if not os.path.exists(p):
-        return None
     try:
-        d = yaml.safe_load(open(p, encoding="utf-8").read())
+        d = _load_cached(p, True)
+    except FileNotFoundError:
+        return None
     except yaml.YAMLError as e:
         raise ItemInvalid(p, [f"YAML을 읽지 못함: {e}"])
-    errs = validate_item(d)
-    if errs:
-        raise ItemInvalid(p, errs)
-    return d
+    return d if readonly else copy.deepcopy(d)
 
 
 def save_item(ctx, item):
@@ -615,7 +663,7 @@ def pending_names(ctx):
         if not f.endswith(".yaml"):
             continue
         try:
-            it = yaml.safe_load(open(os.path.join(d, f), encoding="utf-8").read()) or {}
+            it = _load_cached(os.path.join(d, f), False) or {}  # 읽기만 한다 — 캐시의 객체를 고치지 않는다
         except (yaml.YAMLError, OSError):
             continue
         if not isinstance(it, dict):
@@ -996,7 +1044,7 @@ def _own_exports(ctx, item, old, new):
         if not f.endswith(".yaml") or f[:-5] == item["id"]:
             continue
         try:
-            o = yaml.safe_load(open(os.path.join(d, f), encoding="utf-8").read()) or {}
+            o = _load_cached(os.path.join(d, f), False) or {}  # 읽기만 한다
         except (yaml.YAMLError, OSError):
             continue
         wi = o.get("write_intent") if isinstance(o, dict) else None
@@ -1302,7 +1350,7 @@ def rejected_sources(ctx):
         if not f.endswith(".yaml"):
             continue
         try:
-            it = read_item(ctx, f[:-5]) or {}
+            it = read_item(ctx, f[:-5], readonly=True) or {}
         except (ItemInvalid, HitlError):
             continue
         ex = it.get("export") or {}
@@ -1340,10 +1388,11 @@ def review_queue(ctx):
         if not f.endswith(".yaml"):
             continue
         try:
-            it = read_item(ctx, f[:-5])
+            it = read_item(ctx, f[:-5], readonly=True)  # 90개를 매번 복사하지 않는다 — 아래 행에 넣는 것만 복사한다 (HYO-311)
         except (ItemInvalid, HitlError):
             continue
         ex = (it or {}).get("export") or {}
         if ex.get("state") in PENDING_EXPORT:
-            out.append({"item": it["id"], "kind": it["kind"], "adr": (it.get("write_intent") or {}).get("adr"), "export": ex, "created": it["created"]})
+            out.append({"item": it["id"], "kind": it["kind"], "adr": (it.get("write_intent") or {}).get("adr"),
+                        "export": copy.deepcopy(ex), "created": it["created"]})
     return out

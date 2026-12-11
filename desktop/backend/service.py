@@ -492,10 +492,31 @@ class RadarService:
 
     def _gate_why(self):
         """detect 입력을 만든 관문의 「왜 남았나」 (pipeline.detect_feed의 gate.json: url → reason·kept_by). 없으면 {}."""
+        return self._snapshot_json("gate.json", {})
+
+    _JSON_CACHE = {}  # 경로 → ((mtime_ns, size, inode), 값) — 스냅숏 폴더의 큰 JSON을 Inbox가 5초마다 다시 파싱하지 않게 (HYO-311)
+    _JSON_CACHE_LOCK = threading.Lock()
+
+    def _snapshot_json(self, name, default):
+        """스냅숏 폴더의 JSON 하나 — 파일이 안 바뀌었으면(mtime_ns · 크기 · inode) 캐시의 같은 객체. **읽기만 한다 — 돌려받은 값을 고치지 않는다**
+        (고치면 다음 읽기에 샌다). 없거나 못 읽으면 default."""
+        p = os.path.join(self.snapshot_dir, name)
         try:
-            return json.load(open(os.path.join(self.snapshot_dir, "gate.json"), encoding="utf-8"))
+            st = os.stat(p)
+            key = (st.st_mtime_ns, st.st_size, st.st_ino)
+            with RadarService._JSON_CACHE_LOCK:
+                hit = RadarService._JSON_CACHE.get(p)
+            if hit and hit[0] == key:
+                return hit[1]
+            with open(p, encoding="utf-8") as f:
+                val = json.load(f)
+            with RadarService._JSON_CACHE_LOCK:
+                if len(RadarService._JSON_CACHE) >= 64:
+                    RadarService._JSON_CACHE.clear()
+                RadarService._JSON_CACHE[p] = (key, val)
+            return val
         except (OSError, ValueError):
-            return {}
+            return default
 
     # ── 환경 ─────────────────────────────────────────────────────
 
@@ -611,11 +632,15 @@ class RadarService:
                 opened.setdefault(item, []).append(i)
             elif ev in self.ANSWERS and item:
                 answers[item] = e  # 마지막 답이 이긴다
-        inbox = {r["id"]: r for r in self.inbox()}
-        out = []
-        for i, e in reversed(shown[-limit:] if limit else shown):
+        picked = list(reversed(shown[-limit:] if limit else shown))
+        rows_ids = []  # 보일 알림마다 가리키는 항목 id — 하나도 없으면 Inbox를 만들지 않는다 (HYO-311)
+        for i, e in picked:
             d = e.get("detail") or {}
-            ids = [x for x in d.get("items") or [] if isinstance(x, str)] or ([e["item"]] if e.get("item") else [])
+            rows_ids.append([x for x in d.get("items") or [] if isinstance(x, str)] or ([e["item"]] if e.get("item") else []))
+        inbox = {r["id"]: r for r in self.inbox()} if any(rows_ids) else {}
+        out = []
+        for (i, e), ids in zip(picked, rows_ids):
+            d = e.get("detail") or {}
             out.append({"id": f"n{i}", "at": e.get("at"), "kind": d.get("kind"), "title": d.get("title"), "body": d.get("body"),
                         "clicked": i in clicks, "clicked_at": clicks.get(i),
                         "items": [self._notification_item(x, inbox, answers, any(k > i for k in opened.get(x, []))) for x in ids]})
@@ -674,7 +699,7 @@ class RadarService:
     def _review_row(self, ctx, q):
         """검토 대기 별도 파일(detect 초안 · 내보내기 보류). 로컬 내보내기라 승인·수정·거부를 받는다 (HYO-85).
         why = 이 소식이 왜 왔나 — detect 입력을 만든 관문의 판정(gate.json, 예 `anthropic L5 × deprecation`). 근거 url로 잇는다."""
-        item = hitl.read_item(ctx, q["item"]) or {}
+        item = hitl.read_item(ctx, q["item"], readonly=True) or {}  # 읽기만 — 캐시 객체라 고치지 않는다 (행에 넣는 목록은 아래서 복사)
         wi = item.get("write_intent") or {}
         path = os.path.join(hitl.repo_root(ctx), wi["path"]) if wi.get("path") else None
         text = open(path, encoding="utf-8").read() if path and os.path.exists(path) else ""
@@ -682,7 +707,7 @@ class RadarService:
         scope = item.get("scope") or {}
         since = q["created"]  # 처음 도착 시각 — export.since는 상태가 바뀔 때마다 새로 쓰여(review → stale) 대기 일수로 쓰지 않는다 (HYO-144)
         row = {"id": q["item"], "kind": q["kind"], "title": m.group(1).strip() if m else q["item"],
-               "technology": scope.get("technology"), "affected": scope.get("affected") or [], "since": since,
+               "technology": scope.get("technology"), "affected": list(scope.get("affected") or []), "since": since,
                "waiting_days": _days(since), "state": q["export"].get("state"),
                "actions": ["approve", "edit", "reject"] if hitl.exporter_for(ctx).active else [], "why": self._why(text), "action": self._card_action(text)}
         pr = _review_pr(item.get("export"))
@@ -705,7 +730,7 @@ class RadarService:
     def _item_body(self, url):
         """스냅숏에서 항목 전문 (index.json: url_key → file). 없으면 빈 문자열."""
         try:
-            idx = json.load(open(os.path.join(self.snapshot_dir, "index.json"), encoding="utf-8"))
+            idx = self._snapshot_json("index.json", None)
             f = (idx.get(url_key(url)) or {}).get("file")
             return open(os.path.join(self.snapshot_dir, f), encoding="utf-8").read() if f else ""
         except (OSError, ValueError, AttributeError):
@@ -2708,7 +2733,7 @@ def _front_matter(text):
     if not m:
         return {}
     try:
-        d = yaml.safe_load(m.group(1))
+        d = hitl.yaml_load(m.group(1))
     except yaml.YAMLError:
         return {}
     return d if isinstance(d, dict) else {}
