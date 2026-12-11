@@ -15,7 +15,6 @@
 | 의존성 | component |
 |---|---|
 | PyYAML | skill (`radar.py`) · collector · product |
-| openai | pipeline (`pipeline/importance/openai_backend.py` — 관문의 GPT 비교 경로, 운영 관문은 Claude) |
 | mcp (MCP 파이썬 SDK 2.x) | product (`radar/mcp_tools.py` — 구독 CLI 엔진의 읽기 도구 서버, HYO-99) |
 | anthropic | product (`radar/models.py` — API 엔진, 에이전트 루프는 `radar/loop.py`, ADR 0030) · pipeline (`pipeline/importance/claude_backend.py` — 등급 재분류 API 경로(재생 · `--model claude-sonnet-5-5`), HYO-122) |
 | fastapi · uvicorn | desktop (`desktop/backend` — 앱 백엔드, localhost) |
@@ -35,8 +34,7 @@
 | 모델·서비스 | component |
 |---|---|
 | Anthropic `claude-sonnet-5-5` (effort medium) — `claude -p`(eval 러너 · eval judge `eval/judge/run_judge.py`, HYO-210 · 제품 구독 CLI 엔진 `engines.ClaudeCliRunner`, HYO-99 · 자리 질의 `pipeline/slots.py` · 관심사 질의 `pipeline/interest.py`, HYO-187 · 관문 주간 등급 재분류 `weekly-tiers`, 2026-12-01부터 HYO-266) · API(스파이크 · 제품 API 엔진 · 재생 `pipeline/replay.py`의 등급 재분류, HYO-122) | eval · product · pipeline |
-| Anthropic `claude-haiku-5-5` (effort medium) — `claude -p` 레인 A 관문 (주간 사슬 `DEFAULT_GATE`, 묶음 10, W48부터 — W47까지 OpenAI `gpt-6.1-sol` API, HYO-169) | pipeline |
-| OpenAI `gpt-6-luna` (tier-screen, ADR 0007) | eval |
+| Anthropic `claude-haiku-5-5` (effort medium) — `claude -p` 레인 A 관문 (주간 사슬 `DEFAULT_GATE`, 묶음 10, W48부터, HYO-169) | pipeline |
 | Hugging Face 로컬 모델 `BAAI/bge-m3`(S3b · S4 · S5) · `nlpai-lab/KURE-v1`(S4.kure dense) · `BAAI/bge-reranker-v2-m3`(S6 재순위) · `naver/splade-v3` · `nlpai-lab/KURE-Sparse-nano`(S3a 희소) | arena |
 | OpenAI Codex CLI `codex exec` (구독 ChatGPT 로그인, 모델 `RADAR_CODEX_MODEL` · 없으면 codex 기본, `RADAR_AGENT=codex`일 때만 — 주간 사슬 단계 `pipeline/agent.py` · 앱 엔진 `RADAR_APP_ENGINE=codex-cli` `engines.CodexCliRunner`, HYO-275) | pipeline · product · desktop |
 

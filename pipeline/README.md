@@ -59,7 +59,7 @@ python pipeline/tests/test_profile_filter.py                      # 오프라인
 
 ## 레인 A 관문 (HYO-67: `pipeline/importance/`)
 
-설계·기준: `docs/design/importance-policy.md` §4·§8. 모델이 등급·변화 종류를 분류하고 **판정은 결정표(코드)** 가 내린다. Python은 메인 `.venv` (GPT 비교 경로는 `openai`, 운영 관문은 구독 `claude -p`).
+설계·기준: `docs/design/importance-policy.md` §4·§8. 모델이 등급·변화 종류를 분류하고 **판정은 결정표(코드)** 가 내린다. Python은 메인 `.venv` (운영 관문은 구독 `claude -p`. GPT 비교 경로의 `openai`는 2026-12-11 manifest에서 뺐다 — 다시 돌릴 때만 `pip install openai==3.22.1`, HYO-312).
 
 ```bash
 # 1) 스택의 기술 등급 — 스택이 바뀔 때만. 스크립트 검증(Dockerfile FROM·dev 그룹·manifest)이 모델을 덮는다
