@@ -740,7 +740,9 @@ def test_code_rule_prerelease_overrides_model_and_spares_llama_builds():
     paid = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "paid_api", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
     assert diagnose.apply_code_rules(paid, ev) == 1
     p2 = paid["triage"][0]
-    assert (p2["suggestion"], p2["rule"], p2["model_rule"], p2["set_by"], len(p2["reasons"])) == ("keep", "none", "paid_api", "code", 1), p2
+    assert (p2["suggestion"], p2["rule"], p2["model_suggestion"], p2["set_by"], len(p2["reasons"])) == ("unsure", "paid_api", "reject_candidate", "code", 1), p2
+    keep_paid = {"triage": [{"item": "i2", "suggestion": "unsure", "rule": "paid_api", "reasons": []}]}
+    assert diagnose.apply_code_rules(keep_paid, ev) == 1 and "model_suggestion" not in keep_paid["triage"][0]   # 이미 unsure면 모델 칸 없이 알림만
     assert p2["code_note"] == act.NOTICE_RULES["paid_api"]
     other = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "slot_mismatch", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
     assert diagnose.apply_code_rules(other, ev) == 0 and "set_by" not in other["triage"][0]    # 코드 몫이 아닌 이유는 그대로
@@ -749,7 +751,7 @@ def test_code_rule_prerelease_overrides_model_and_spares_llama_builds():
                             {"week": WEEK, "flags": [], "app_runs": {"window": {"from": "2026-12-08T00:00", "to": "2026-12-15T00:00"}}},
                             {"files": {}, "items": {}, "withheld": [], "missing": [], "notes": [], "totals": {"files": 0, "bytes": 0}})
     assert "코드가 정함 — 모델은 keep · none" in md and "prerelease" in md
-    assert "비용 알림" in md and "코드가 정함 — 모델은 reject_candidate · paid_api" in md and "「xxxxxxxx」" in md   # 알림 + 비용 근거 인용이 같이 보인다
+    assert "결제 판단 필요" in md and "코드가 정함 — 모델은 reject_candidate · paid_api" in md and "「xxxxxxxx」" in md   # 알림 + 비용 근거 인용이 같이 보인다
     # 실제 W47 재현 증거가 있으면 — openai-agents alpha 초안에 code_rule이 붙는다 (llama.cpp 초안에는 안 붙는다)
     src = REPLAY_ROOT / "2026-W47-t1" / "diagnose" / "evidence" / "triage"
     if src.is_dir():

@@ -80,9 +80,11 @@ def apply_code_rules(out, ev):
             continue
         if not cr and t["rule"] in act.NOTICE_RULES:
             # 기각 이유가 아니라 알림 — 구독 밖 유료는 「지금 결제할 만한가」의 문제라 사람이 정한다 (12/11 사용자: W48 Gemini 4 Neon은 결제해서 써 볼 생각으로 남겼다.
-            # 기각도 「지금은 안 함」에 가깝다). 올려 두고(keep) 비용 근거 인용은 그대로 보인다
-            t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
-            t.update(suggestion="keep", rule="none", set_by="code", code_note=act.NOTICE_RULES[t["model_rule"]])
+            # 기각도 「지금은 안 함」에 가깝다 — GPT-6.2는 지금은 안 쓰지만 잡히긴 해야 한다). 기각을 권하지도 그냥 넘기지도 않고 판단 불가(unsure)로 두어
+            # 「사람이 정할 것」으로 보인다. rule은 paid_api 그대로, 비용 근거 인용도 그대로
+            if t["suggestion"] != "unsure":
+                t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
+            t.update(suggestion="unsure", set_by="code", code_note=act.NOTICE_RULES[t["rule"]])
             n += 1
             continue
         if not cr:
