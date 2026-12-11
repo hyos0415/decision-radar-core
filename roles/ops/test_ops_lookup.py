@@ -78,7 +78,7 @@ def log_of(root):
 
 def test_check_url_guards():
     allow = check_facts.allow_domains()
-    assert len(allow) == 12 and "huggingface.co" in allow and "api.github.com" in allow
+    assert len(allow) == 14 and "huggingface.co" in allow and "api.github.com" in allow
     assert web.check_url("https://huggingface.co/nvidia/x#frag", allow) == (None, "https://huggingface.co/nvidia/x")        # 조각은 뗀다
     assert web.check_url("https://GitHub.com/a/b", allow)[0] is None and web.check_url("https://github.com:443/a", allow)[0] is None
     bad = {
@@ -198,7 +198,8 @@ def test_lookup_policy_loads_and_command_has_only_policy_tools():
     assert p["limits"] == {"max_turns": 25, "timeout_s": 600, "sessions_per_week": 2}
     w = p["web"]
     assert w["max_fetches"] == 8 and w["allow_domains"] == ["huggingface.co", "github.com", "raw.githubusercontent.com", "api.github.com", "pypi.org", "registry.npmjs.org", "www.npmjs.com",
-                                                             "docs.anthropic.com", "www.anthropic.com", "support.anthropic.com", "platform.openai.com", "help.openai.com"]
+                                                             "docs.anthropic.com", "www.anthropic.com", "support.anthropic.com", "support.claude.com", "docs.claude.com",
+                                                             "platform.openai.com", "help.openai.com"]
     cmd = rp.claude_cmd(p, FAKE, "/tmp/x/mcp.json")
     assert cmd[cmd.index("--tools") + 1] == "Read,Grep,Glob,WebSearch"
     assert cmd[cmd.index("--allowedTools") + 1] == "Read,Grep,Glob,WebSearch,mcp__opsweb__web_fetch"

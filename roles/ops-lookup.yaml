@@ -31,6 +31,8 @@ web:
     - docs.anthropic.com
     - www.anthropic.com
     - support.anthropic.com
+    - support.claude.com         # Anthropic 도움말(요금제 · 구독 범위)의 지금 주소 — W50 첫 실제 실행(12/11)에서 Fable 구독 안내가 여기 있어 거절됐다
+    - docs.claude.com            # Claude 개발 문서의 지금 주소
     - platform.openai.com
     - help.openai.com
   max_fetches: 8                 # 열기 횟수 — 거절도 센다
