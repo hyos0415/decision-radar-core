@@ -276,6 +276,36 @@ def test_real_frozen_weeks_regression():
     assert all([r["rule"] for r in p["reasons"]] == ["moved"] for p in doc["problems"]), doc
     w46 = health.load_week(snaps, "2026-W46")
     assert health.unit_counts(health._by_source(w46), health._registry())[0]["security"]["items"] == 4 and doc["checked"] == 14, doc
+    if not (snaps / "2026-W50" / "manifest.json").exists():
+        return
+    # HYO-313: W50은 목요일 AWS 수집(12/03) 한 번이 끊겼고 화요일 정기 수집 vendor는 정상 66건 — 머리 줄에 회차가 보여야 한다
+    doc = health.check(health.history(snaps, "2026-W50"), health.load_week(snaps, "2026-W50"), cfg, health.load_known())
+    v = next(p for p in doc["problems"] if p["key"] == "source:vendor")
+    assert v["note"] == "aws 수집 2026.12.03 실패 · 다른 수집 정상" and "같은 주 다른 수집은 정상 (66건)" in v["reasons"][0]["detail"], v
+    assert "vendor (aws 수집 2026.12.03 실패 · 다른 수집 정상)" in doc["line"], doc["line"]
+
+
+def test_crash_names_the_run_and_says_others_were_fine():
+    """HYO-313 — 수집 회차 둘(화 weekly · 목 aws) 중 aws만 죽었으면 머리 줄에 그 회차와 「다른 수집 정상」이 붙는다.
+    둘 다 죽었거나 라벨을 모르면(옛 매니페스트) 예전 모양 그대로."""
+    hist = [wk(f"2026-W{w}") for w in (46, 47, 48)]
+    cur = wk("2026-W50")
+    cur["manifest"]["runs"] = [{"label": "weekly", "started": "2026-12-08T07:00:03Z", "crashed": []},
+                               {"label": "aws", "started": "2026-12-03T07:04:07Z", "crashed": ["vendor"]}]
+    cur["runs"] = [{"started": "2026-12-08T07:00:03Z", "sources": {"hn": {"failed": []}, "vendor": {"failed": [], "picked": {}}}, "http": {}},
+                   {"started": "2026-12-03T07:04:07Z", "sources": {"vendor": {"crash": "RemoteDisconnected: Remote end closed connection"}}, "http": {}}]
+    ps = health.evaluate(hist, cur, {})
+    p = ps["source:vendor"]
+    assert p["note"] == "aws 수집 2026.12.03 실패 · 다른 수집 정상", p
+    assert p["reasons"][0]["detail"].startswith("수집기가 죽었다 (aws 수집 2026.12.03): RemoteDisconnected"), p
+    assert health.line([{**p, "streak": 1}], 10) == "출처 고장 1 — vendor (aws 수집 2026.12.03 실패 · 다른 수집 정상)"
+    # 정기 수집도 죽었으면 「다른 수집 정상」은 없다
+    cur["runs"][0]["sources"]["vendor"] = {"crash": "URLError: x"}
+    p2 = health.evaluate(hist, cur, {})["source:vendor"]
+    assert p2["note"] == "weekly 수집 2026.12.08, aws 수집 2026.12.03 실패" and "다른 수집은 정상" not in p2["reasons"][0]["detail"], p2
+    # 라벨 없는 옛 모양(test_source_zero_half_crash와 같은 wk) — note 없음
+    old = health.evaluate(hist, wk("2026-W50", crash="ConnectionError: x"), {})
+    assert "note" not in old["source:hn"], old
 
 
 def main():
