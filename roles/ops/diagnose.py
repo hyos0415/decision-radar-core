@@ -74,8 +74,15 @@ def apply_code_rules(out, ev):
             # 반대 방향 — 코드가 프리릴리스가 아니라고 본 항목을 모델이 그 이유로 고르면 내린다 (W48 llama.cpp b12591: GitHub 표시만 보고 골랐다, #521)
             t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
             t.update(suggestion="unsure", rule="other", reasons=[], set_by="code",
-                     code_note=f"모델이 {t['rule']}를 골랐지만 코드 판정(태그 · 빌드 번호)은 아니다 — 사람이 본다")
+                     code_note=f"모델이 {t['model_rule']}를 골랐지만 코드 판정(태그 · 빌드 번호)은 아니다 — 사람이 본다")
             t.pop("d2", None)
+            n += 1
+            continue
+        if not cr and t["rule"] in act.NOTICE_RULES:
+            # 기각 이유가 아니라 알림 — 구독 밖 유료는 「지금 결제할 만한가」의 문제라 사람이 정한다 (12/11 사용자: W48 Gemini 4 Neon은 결제해서 써 볼 생각으로 남겼다.
+            # 기각도 「지금은 안 함」에 가깝다). 올려 두고(keep) 비용 근거 인용은 그대로 보인다
+            t["model_suggestion"], t["model_rule"] = t["suggestion"], t["rule"]
+            t.update(suggestion="keep", rule="none", set_by="code", code_note=act.NOTICE_RULES[t["model_rule"]])
             n += 1
             continue
         if not cr:
@@ -129,7 +136,7 @@ def render_md(p, facts, ev):
             if t.get("d2"):
                 why += f"<br>({D2_NOTE})"
             if t.get("set_by") == "code":
-                why = (t["code_note"] if t.get("code_note") else why) + "<br>(코드가 정함" + (f" — 모델은 {t['model_suggestion']} · {t['model_rule']}" if t.get("model_suggestion") else "") + ")"
+                why = ((t["code_note"] + ("<br>" + why if t["reasons"] else "")) if t.get("code_note") else why) + "<br>(코드가 정함" + (f" — 모델은 {t['model_suggestion']} · {t['model_rule']}" if t.get("model_suggestion") else "") + ")"
             out.append(f"| `{t['item']}` | {t['suggestion']} | {t['rule']} ({act.ALL_RULES[t['rule']]}) | {why} |")
         out.append("")
     else:
