@@ -543,5 +543,82 @@ with tempfile.TemporaryDirectory() as td:
     dst = [jl(t).get("status") for _, t in dconv.results()]
     check("8 초안 프롬프트의 소식 URL은 본 것으로 잡혀 열린다 · 지어낸 URL은 not_offered", dst[0] != "not_offered" and dst[1] == "not_offered", dst)
 
+# 9 HYO-311 — 항목 파일 읽기 캐시 · C 로더
+print("9. 항목 읽기 캐시 (HYO-311)")
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+import yaml  # noqa: E402
+from radar import hitl as h9  # noqa: E402
+
+with tempfile.TemporaryDirectory() as td9:
+    c9 = Ctx(radar_py="x", env={}, adr_dir=os.path.join(td9, "docs", "adr"), targets={}, dry_run=True, now="2026-12-11T09:00:00+09:00")
+    it = h9.new_item(c9, "d-1", "detect", "USER_REVIEW")
+    it["export"] = {"state": "review"}
+    it["scope"] = {"technology": "x", "affected": ["a"]}
+    h9.save_item(c9, it)
+    p9 = h9.item_path(c9, "d-1")
+    a = h9.read_item(c9, "d-1")
+    check("9 읽은 값 = 파일의 YAML 그대로 (safe_load와 같다)", a == yaml.safe_load(open(p9, encoding="utf-8").read()))
+    a["scope"]["affected"].append("LEAK")
+    a["export"]["state"] = "LEAK"
+    b = h9.read_item(c9, "d-1")
+    check("9 호출자가 복사본을 고쳐도 다음 읽기에 안 샌다", b["scope"]["affected"] == ["a"] and b["export"]["state"] == "review", b)
+    ro = h9.read_item(c9, "d-1", readonly=True)
+    check("9 readonly는 캐시 객체 · 같은 파일이면 다시 파싱하지 않는다", ro is h9.read_item(c9, "d-1", readonly=True))
+    q = h9.review_queue(c9)
+    q[0]["export"]["state"] = "LEAK"
+    check("9 review_queue 행을 고쳐도 다음 읽기에 안 샌다", h9.review_queue(c9)[0]["export"]["state"] == "review")
+    # 파일을 고치면 다음 읽기에 새 내용 (save_item = 임시 파일 → replace)
+    b["export"] = {"state": "blocked"}
+    h9.save_item(c9, b)
+    check("9 쓰기 뒤 다음 읽기는 새 내용", h9.read_item(c9, "d-1")["export"]["state"] == "blocked" and h9.review_queue(c9)[0]["export"]["state"] == "blocked")
+    # 같은 mtime · 다른 크기 → 무효
+    st = os.stat(p9)
+    txt = open(p9, encoding="utf-8").read()
+    open(p9, "w", encoding="utf-8", newline="\n").write(txt.replace("state: blocked", "state: blocked-longer"))
+    os.utime(p9, ns=(st.st_atime_ns, st.st_mtime_ns))
+    check("9 mtime이 같아도 크기가 다르면 다시 읽는다", h9.read_item(c9, "d-1")["export"]["state"] == "blocked-longer")
+    # 같은 mtime · 같은 크기 · 다른 inode (replace로 바꾼 경우) → 무효
+    st = os.stat(p9)
+    tmp9 = p9 + ".tmp"
+    open(tmp9, "w", encoding="utf-8", newline="\n").write(open(p9, encoding="utf-8").read().replace("blocked-longer", "blocked-LONGER"))
+    os.replace(tmp9, p9)
+    os.utime(p9, ns=(st.st_atime_ns, st.st_mtime_ns))
+    check("9 mtime · 크기가 같아도 파일이 교체되면(inode) 다시 읽는다", h9.read_item(c9, "d-1")["export"]["state"] == "blocked-LONGER")
+    # 형식이 틀린 파일은 캐시하지 않는다 — 고치면 바로 읽힌다
+    open(p9, "w", encoding="utf-8").write("id: d-1\nkind: bogus\n")
+    try:
+        h9.read_item(c9, "d-1")
+        bad_raised = False
+    except h9.ItemInvalid:
+        bad_raised = True
+    open(p9, "w", encoding="utf-8").write(txt)
+    check("9 형식이 틀리면 ItemInvalid · 고치면 다시 읽힌다", bad_raised and h9.read_item(c9, "d-1")["id"] == "d-1")
+    check("9 없는 항목은 None", h9.read_item(c9, "nope") is None)
+    # 스레드 — 한쪽이 쓰는 동안 여럿이 읽어도 깨진 값이 없다
+    errs9 = []
+
+    def reader():
+        for _ in range(200):
+            try:
+                v = h9.read_item(c9, "d-1", readonly=True)
+                if v["id"] != "d-1":
+                    errs9.append(v)
+            except Exception as e:  # noqa: BLE001
+                errs9.append(repr(e))
+
+    def writer():
+        for i in range(40):
+            x = h9.read_item(c9, "d-1")
+            x["export"] = {"state": "review" if i % 2 else "blocked"}
+            h9.save_item(c9, x)
+
+    ths = [threading.Thread(target=reader) for _ in range(4)] + [threading.Thread(target=writer)]
+    [t.start() for t in ths]
+    [t.join() for t in ths]
+    check("9 읽기 여럿 + 쓰기 하나를 동시에 해도 오류 · 깨진 값이 없다", not errs9, errs9[:2])
+    check("9 C 로더 = safe_load와 같은 해석 (날짜 · 따옴표 없는 값)", h9.yaml_load("d: 2026-12-11\nv: 1.10\nn: no\nz: ~\ns: '2026-12-11'\n")
+          == yaml.safe_load("d: 2026-12-11\nv: 1.10\nn: no\nz: ~\ns: '2026-12-11'\n"))
+
 print(f"\n{'FAILED ' + str(len(fails)) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)
