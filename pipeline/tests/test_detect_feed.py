@@ -501,6 +501,26 @@ def test_is_prerelease_tags():
     assert [t for t in stable if detect_feed.is_prerelease(tag(t))] == []
     assert detect_feed.is_prerelease({"meta": {"tag": "v3.0.0", "prerelease": True}})          # 태그는 멀쩡해도 GitHub가 프리릴리스라 했다
     assert not detect_feed.is_prerelease({"meta": {}}) and not detect_feed.is_prerelease(None)  # 모델 · 글 · 공지는 아니다
+    # 2026-12-11: llama.cpp는 거의 모든 빌드에 GitHub prerelease 표시를 단다 — 빌드 번호 태그는 표시를 안 본다 (사람이 표시 달린 b12340 · b12859 초안을 채택)
+    llama = {"id": "github-release:ggml-org/llama.cpp@b12859", "meta": {"tag": "b12859", "prerelease": True}}
+    assert not detect_feed.is_prerelease(llama) and not detect_feed.is_prerelease({"id": "github-release:ggml-org/llama.cpp@b12591", "meta": {"prerelease": True}})
+    assert detect_feed.is_prerelease({"meta": {"tag": "b12859-rc1", "prerelease": True}})       # 빌드 번호 모양이 아니면 예전대로
+
+
+def test_real_llama_cpp_builds_not_dropped_as_prerelease():
+    """옆에 radar-snapshots가 있으면 — W46~W50의 GitHub prerelease 표시 중 태그가 프리릴리스 모양이 아닌 것은 llama.cpp 빌드뿐이고
+    (650개), 이제 그것만 프리릴리스가 아니다. 다른 저장소의 표시(electron · openai-agents · supabase …)는 전부 태그 모양과 같아 그대로 걸린다."""
+    snaps = Path(os.environ.get("RADAR_SNAPSHOT_REPO") or Path(__file__).resolve().parents[2].parent / "radar-snapshots")
+    weeks = [w for w in ("2026-W46", "2026-W47", "2026-W48", "2026-W49", "2026-W50") if (snaps / w / "items.jsonl").exists()]
+    if not weeks:
+        print("  (radar-snapshots 없음 — 건너뜀)")
+        return
+    flagged = [json.loads(l) for w in weeks for l in (snaps / w / "items.jsonl").read_text(encoding="utf-8").splitlines()
+               if l.strip() and '"prerelease": true' in l]
+    flagged = [d for d in flagged if (d.get("meta") or {}).get("prerelease") is True]
+    kept = {d["id"].split(":", 1)[1].split("@")[0] for d in flagged if not detect_feed.is_prerelease(d)}
+    assert kept <= {"ggml-org/llama.cpp"}, kept
+    assert any(d["id"].startswith("github-release:ggml-org/llama.cpp@") for d in flagged) and kept == {"ggml-org/llama.cpp"}
 
 
 def test_prerelease_not_sent_to_detect_but_counted():
