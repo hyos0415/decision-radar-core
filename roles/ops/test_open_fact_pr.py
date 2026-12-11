@@ -51,8 +51,11 @@ class World:
         (self.adr / 'staged').write_text('index 보존\n')
         git(self.adr, 'add', 'staged')
         self.calls = self.td / 'gh-calls.jsonl'
+        self.git_config = self.td / 'global.gitconfig'
+        self.git_config.write_text('[user]\n\tname = 전역 시험 사용자\n\temail = global@example.invalid\n')
+        self.fail_create = self.td / 'fail-create'
         self.gh = self.td / 'fake-gh'
-        self.gh.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\np=Path(' + repr(str(self.calls)) + ')\nwith p.open("a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")\nprint("[]" if sys.argv[2]=="list" else "https://github.com/test/adr/pull/17")\n')
+        self.gh.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\np=Path(' + repr(str(self.calls)) + ')\nwith p.open("a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")\nif sys.argv[2]=="create" and Path(' + repr(str(self.fail_create)) + ').exists():\n print("PR 생성 시험 실패", file=sys.stderr)\n sys.exit(1)\nprint("[]" if sys.argv[2]=="list" else "https://github.com/test/adr/pull/17")\n')
         self.gh.chmod(0o755)
         self.args = ['--week', WEEK, '--adr', str(self.adr), '--lookup-dir', str(self.lookup),
                      '--data-dir', str(self.td / 'data'), '--gh', str(self.gh)]
@@ -69,7 +72,9 @@ class World:
         def trace(cmd, *args, **kwargs):
             self.commands.append(cmd)
             return original(cmd, *args, **kwargs)
-        with contextlib.redirect_stdout(buf), patch.object(subprocess, 'run', trace):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_CONFIG', 'GIT_AUTHOR', 'GIT_COMMITTER'))}
+        env.update(GIT_CONFIG_GLOBAL=str(self.git_config), GIT_CONFIG_SYSTEM='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+        with contextlib.redirect_stdout(buf), patch.object(subprocess, 'run', trace), patch.dict(os.environ, env, clear=True):
             rc = IMPL.main(self.args + (['--open'] if opened else []))
         return rc, buf.getvalue()
     def prs(self):
@@ -106,6 +111,7 @@ def test_open_new_and_refresh():
 def test_dry_run():
     with tempfile.TemporaryDirectory() as td:
         w = World(td)
+        w.git_config.write_text('')
         before, refs = w.snapshot(), w.refs()
         assert w.go(False)[0] == 0
         assert not w.pushes() and not w.gh_calls() and w.refs() == refs and w.snapshot() == before
@@ -115,8 +121,86 @@ def test_existing_branch():
     with tempfile.TemporaryDirectory() as td:
         w = World(td)
         git(w.remote, 'branch', 'ops/facts-' + WEEK, 'main')
-        assert w.go()[0] == 2
+        for contents in (None, '', '{broken', '[]', '{"status": "pr_create_failed"}\n{broken'):
+            attempts = w.td / 'data/ops' / WEEK / 'act/attempts.jsonl'
+            if contents is not None:
+                attempts.parent.mkdir(parents=True, exist_ok=True)
+                attempts.write_text(contents)
+            rc, out = w.go()
+            assert rc == 2 and out.endswith('같은 주 브랜치가 이미 있다\n'), out
         assert not w.pushes() and not w.prs()
+
+
+def test_commit_identity():
+    for config in ('', '[user]\n name = 시험\n', '[user]\n email = test@example.invalid\n',
+                   '[user]\n name = 시험\n email = \n', '[user]\n name = \n email = test@example.invalid\n'):
+        with tempfile.TemporaryDirectory() as td:
+            w = World(td)
+            w.git_config.write_text(config)
+            rc, out = w.go()
+            assert rc == 1, out
+            assert 'git user.name · user.email이 설정돼 있지 않다 — 커밋하지 않았다' in out, out
+            assert w.gh_calls() and w.gh_calls()[-1][:2] == ['pr', 'list']
+            assert not any('commit' in cmd for cmd in w.commands), '신원 없이 커밋 시도'
+            assert not w.pushes() and not w.prs()
+            assert 'ops/facts-' + WEEK not in w.refs()
+    with tempfile.TemporaryDirectory() as td:
+        w = World(td)
+        rc, out = w.go()
+        assert rc == 0, out
+        commit = git(w.remote, 'cat-file', 'commit', 'ops/facts-' + WEEK)
+        assert 'author 전역 시험 사용자 <global@example.invalid>' in commit, commit
+        assert 'committer 전역 시험 사용자 <global@example.invalid>' in commit, commit
+        assert 'openai' + '.com' not in commit
+
+
+def test_pr_create_failure():
+    with tempfile.TemporaryDirectory() as td:
+        w = World(td)
+        w.fail_create.touch()
+        before = w.snapshot()
+        rc, out = w.go()
+        assert rc == 3, out
+        branch = 'ops/facts-' + WEEK
+        assert branch in w.refs() and len(w.pushes()) == 1 and len(w.prs()) == 1
+        assert w.snapshot() == before
+        act = w.td / 'data/ops' / WEEK / 'act'
+        rows = [json.loads(line) for line in (act / 'attempts.jsonl').read_text().splitlines()]
+        result = json.loads((act / 'result.json').read_text())
+        assert rows == [result]
+        assert set(result) == {'week', 'branch', 'facts', 'status', 'error'}, result
+        assert result['week'] == WEEK and result['branch'] == branch and result['facts'] == 2
+        assert result['status'] == 'pr_create_failed' and 'url' not in result
+        assert 'PR 생성 시험 실패' in result['error'] and len(result['error']) <= 300
+        assert f'push는 됐고 PR은 만들지 못했다 — 브랜치 {branch}가 origin에 남아 있다.' in out
+        assert f'gh pr create --head {branch} --base main --title "radar-facts: {WEEK} 사실 2건 (ops-lookup)"' in out
+        assert '자동 재시도 · 삭제는 하지 않는다.' in out
+        rc, out = w.go()
+        assert rc == 2, out
+        assert '같은 주 브랜치가 이미 있다 — 지난 실행에서 push만 되고 PR 생성이 실패했다. 브랜치로 PR을 직접 열거나 브랜치를 지운 뒤 다시 실행한다' in out
+        assert len(w.pushes()) == 1 and len(w.prs()) == 1
+        assert (act / 'attempts.jsonl').read_text().count('\n') == 1
+        # 사람이 브랜치를 지운 뒤 같은 주에 다시 실행한다. 기본 한도 1은 실패로 소진되지 않는다.
+        git(w.remote, 'branch', '-D', branch)
+        w.fail_create.unlink()
+        rc, out = w.go()
+        assert rc == 0, out
+        rows = [json.loads(line) for line in (act / 'attempts.jsonl').read_text().splitlines()]
+        assert len(rows) == 2 and rows[-1]['url']
+
+
+def test_pr_create_errors():
+    for kind in (open_fact_pr.ExportRefused, RuntimeError, OSError, ValueError, json.JSONDecodeError):
+        with tempfile.TemporaryDirectory() as td:
+            w = World(td)
+            error = (kind('오류' * 200, '', 0) if kind is json.JSONDecodeError else kind('오류' * 200))
+            with patch.object(IMPL.GhPr, 'create', side_effect=error):
+                rc, out = w.go()
+            assert rc == 3, out
+            act = w.td / 'data/ops' / WEEK / 'act'
+            result = json.loads((act / 'result.json').read_text())
+            assert result['error'] == str(error)[:300]
+            assert result['status'] == 'pr_create_failed' and 'url' not in result
 
 
 def test_open_pr():
@@ -247,6 +331,17 @@ def test_policy():
 
 
 MUTATIONS = [
+    ('신원 검사 제거', "identity = [git(clone, 'config', '--get', key) for key in ('user.name', 'user.email')]", "identity = ['검사 생략']", test_commit_identity),
+    ('빈 신원 허용', 'if not all(identity):', 'if False:', test_commit_identity),
+    ('커밋 신원 덮어쓰기', "git(clone, 'commit', '-m', title)", "git(clone, '-c', 'user.name=다른 이름', '-c', 'user.email=other@example.invalid', 'commit', '-m', title)", test_commit_identity),
+    ('실패 기록에 url 추가', "'status': 'pr_create_failed', 'error': str(e)[:300]", "'status': 'pr_create_failed', 'url': '잘못된 URL', 'error': str(e)[:300]", test_pr_create_failure),
+    ('실패 종료 3을 1로', 'return 3', 'return 1', test_pr_create_failure),
+    ('실패도 주간 한도 소진', "sum(bool(x.get('url')) for x in rows)", 'len(rows)', test_pr_create_failure),
+    ('재실행 안내 제거', "last.get('status') == 'pr_create_failed'", 'False', test_pr_create_failure),
+    ('깨진 기록 예외 처리 제거', 'except (OSError, ValueError, StopIteration):', 'except StopIteration:', test_existing_branch),
+    ('오류 길이 제한 제거', 'str(e)[:300]', 'str(e)', test_pr_create_errors),
+    ('PR 실패 예외 처리 축소', 'except (ExportRefused, RuntimeError, OSError, ValueError, json.JSONDecodeError) as e:', 'except ExportRefused as e:', test_pr_create_errors),
+    ('수동 명령 제거', "print(f'gh pr create --head {branch} --base main --title \"{title}\"')", "print('수동 명령 없음')", test_pr_create_failure),
     ('dry-run 기본 제거', 'if not a.open:', 'if False:', test_dry_run),
     ('force push', "'push', 'origin',", "'push', '--force', 'origin',", test_open_new_and_refresh),
     ('기존 브랜치 검사 제거', "if git(clone, 'ls-remote',", "if False and git(clone, 'ls-remote',", test_existing_branch),

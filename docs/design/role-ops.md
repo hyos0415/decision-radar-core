@@ -509,6 +509,6 @@ W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 �
 
 `--adr`는 필수이며 origin URL을 읽는 데만 쓴다. 사용자 작업 사본의 HEAD · index · 파일을 바꾸지 않는다. origin을 임시 폴더에 clone한 뒤 `origin/main` 위에서 작업하고, 파일이 없으면 새로 만든다. 허용 변경은 `radar-facts.yaml` 하나이며 앱의 `export.py` 허용 목록은 넓히지 않는다(`GhPr`만 재사용). D2 제안은 제외하고 건수를 알린다. 사실 칸 · 찾기 질문과 승인 안내만 PR 본문에 싣고 진단 · 증거 묶음은 싣지 않는다. claim이 quote의 의미에 뒷받침되는지는 코드가 검사하지 않으므로 사람이 PR에서 본다. **merge가 승인이다.**
 
-기본 한도는 주당 실제 연 PR 1개 · PR당 사실 5개다. 사실 수 초과는 자르지 않고 거부한다. 같은 주 브랜치 또는 열린 PR이 있으면 중단하고, 바뀐 것이 없으면 PR을 열지 않는다. 커밋 하나와 force 없는 브랜치 push만 하며 실제 PR 결과를 `~/.decision-radar/ops/<주>/act/result.json` · `attempts.jsonl`에 남긴다. 종료 코드 0은 반영 · dry-run · 할 일 없음, 1은 입력 · 검사 · 허용 경로 실패, 2는 이미 있음 · 한도에 따른 실행 거부다. push 뒤 PR 생성이 실패하면 브랜치를 남기고 오류를 알린다. 자동 재시도 · 삭제는 하지 않는다.
+기본 한도는 주당 실제 연 PR 1개 · PR당 사실 5개다. 사실 수 초과는 자르지 않고 거부한다. 같은 주 브랜치 또는 열린 PR이 있으면 중단하고, 바뀐 것이 없으면 PR을 열지 않는다. 커밋 하나와 force 없는 브랜치 push만 하며 실제 PR 결과를 `~/.decision-radar/ops/<주>/act/result.json` · `attempts.jsonl`에 남긴다. 커밋은 사용자의 git 설정 신원을 쓴다 — 없으면 커밋 전에 거부한다. 종료 코드 0은 반영 · dry-run · 할 일 없음, 1은 입력 · 검사 · 허용 경로 실패 · 커밋 신원 없음, 2는 이미 있음 · 한도에 따른 실행 거부, 3은 push 뒤 PR 생성 실패(브랜치는 origin에 남고 attempts.jsonl에 pr_create_failed로 기록, 한도는 쓰지 않는다)다. push 뒤 PR 생성이 실패하면 브랜치를 남기고 오류와 수동 PR 생성 명령을 알린다. 자동 재시도 · 삭제는 하지 않는다.
 
 `rerun_step` · `open_issue` · `fix_pr` · `slots_pr`, 주간 사슬 연결, merge · 브랜치 삭제 · PR 닫기는 구현하지 않았다. 여기서 자동화는 찾기 결과부터 PR까지 명령 하나로 실행한다는 뜻이다. 회귀 `roles/ops/test_open_fact_pr.py`는 bare remote와 가짜 gh로 작업 사본 불변 · 새 파일 · 갱신 · 중복 · 한도 · 재검사 · D2 · 허용 경로를 확인하고 `--mutations`로 가드를 끈 결함의 검출을 확인한다.
