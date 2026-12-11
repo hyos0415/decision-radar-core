@@ -29,6 +29,7 @@ if __package__ in (None, ""):
 
 from roles.ops import actions as act  # noqa: E402
 from roles.ops import evidence as evmod  # noqa: E402   (키 모양 글자 검사 redact만)
+from roles.ops.items import ItemErr, split as split_errs  # noqa: E402   (항목 오류 · 구조 오류 가르기 — HYO-306 #518)
 
 MUST = ("fault", "gap")
 KNOWN_FACTS = evmod.KNOWN_FACTS
@@ -80,7 +81,11 @@ def known_split(text):
     return ("\n".join(lines) if i is None else "\n".join(lines[:i]), "" if i is None else "\n".join(lines[i:]))
 
 
-def _quotes(items, where, files, texts, errs, split=None):
+def _quotes(items, where, files, texts, errs, split=None, key=None):
+    """인용 목록 검사. key가 있으면 **인용 대조 오류**(너무 짧다 · 파일이 증거에 없다 · 그 파일에 없다 · 만료된 사실에서만 맞는다)를 그 항목의 항목 오류로 적는다 — 모양 오류는 늘 구조 오류."""
+    E = (lambda m: ItemErr(m, key)) if key else str
+    # D2 파일에서 온 인용은 오류 문장에 글자를 싣지 않는다 — 항목을 내릴 때 오류 문장이 proposals.json · .md에 들어간다(D2 원문이 밖으로 나가지 않게)
+    shown = lambda t: "(D2 인용 — 글자를 적지 않는다)" if (files.get(q.get("file")) or {}).get("grade") == "D2" else repr(t)  # noqa: E731
     if not isinstance(items, list):
         errs.append(f"{where}: 목록이어야 한다")
         return
@@ -91,19 +96,20 @@ def _quotes(items, where, files, texts, errs, split=None):
             continue
         f, quote = q["file"], q["quote"]
         if f != "facts.json" and f not in files:
-            errs.append(f"{w}: file {f!r}가 증거에 없다 (evidence.json의 files · facts.json 중 하나여야 한다)")
+            errs.append(E(f"{w}: file {f!r}가 증거에 없다 (evidence.json의 files · facts.json 중 하나여야 한다)"))
             continue
         if len(norm(quote)) < MIN_QUOTE:
-            errs.append(f"{w}: 인용이 너무 짧다({MIN_QUOTE}글자 미만) — {quote!r}")
+            errs.append(E(f"{w}: 인용이 너무 짧다({MIN_QUOTE}글자 미만) — {shown(quote)}"))
             continue
         if norm(quote) not in texts[f]:
-            errs.append(f"{w}: 인용이 {f}에 없다 — {quote[:60]!r}")
+            errs.append(E(f"{w}: 인용이 {f}에 없다 — {shown(quote[:60])}"))
         elif split and f in split and norm(quote) not in split[f][0]:
-            errs.append(f"{w}: 인용이 {f}의 만료된 사실(expired)에서만 맞는다 — 만료된 사실은 근거가 아니다(필요하면 lookups로 다시 찾는다)")
+            errs.append(E(f"{w}: 인용이 {f}의 만료된 사실(expired)에서만 맞는다 — 만료된 사실은 근거가 아니다(필요하면 lookups로 다시 찾는다)"))
 
 
-def check(root):
-    """실행 루트 → 오류 목록 (빈 목록이면 통과)."""
+def check(root, post=False):
+    """실행 루트 → 오류 목록 (빈 목록이면 통과). 항목 오류(`ItemErr`)와 구조 · 안전 오류가 섞여 있다 — 엄격 보기: 하나라도 있으면 실패.
+    post=True는 `apply_items`가 항목을 내린 **뒤**의 출력을 다시 볼 때다 — 코드가 붙인 `rule: check_failed` 항목(+ original_suggestion · check_errors 칸)만 더 허락한다."""
     root = Path(root)
     prop_text, facts_text, ev_text = _read(root / "proposals.json"), _read(root / "facts.json"), _read(root / "evidence.json")
     if prop_text is None:
@@ -141,7 +147,8 @@ def check(root):
     raw_corpus = facts_text + ev_text + "\n".join(_read(root / f) or "" for f in files)
     nums = {float(t.replace(",", "")) for t in NUM.findall(raw_corpus)}
 
-    def prose(s, where):
+    def prose(s, where, key=None):
+        E = (lambda m: ItemErr(m, key)) if key else str
         hit = next((m for rx in ASSERT for m in [rx.search(s)] if m), None)
         if hit is None:
             for sent in re.split(r"(?<=[.。!?])\s+|\n", s):
@@ -150,11 +157,11 @@ def check(root):
                     hit = m
                     break
         if hit:
-            errs.append(f"단정: {where}에 단정 어휘 — 「{hit.group(0)[:30]}」 (가설은 「~일 수 있다」로)")
+            errs.append(E(f"단정: {where}에 단정 어휘 — 「{hit.group(0)[:30]}」 (가설은 「~일 수 있다」로)"))
         for t in NUM.findall(s):
             v = float(t.replace(",", ""))
             if v >= 10 and v not in nums:
-                errs.append(f"숫자: {where}의 {t}가 facts · 증거에 없다")
+                errs.append(E(f"숫자: {where}의 {t}가 facts · 증거에 없다"))
 
     # 깃발 ↔ 진단
     flag_ids = {x["id"]: x for x in facts.get("flags") or []}
@@ -204,8 +211,8 @@ def check(root):
             elif a["kind"] in act.FACT_KINDS:
                 errs.append(f"{wa}: kind {a['kind']!r}는 찾기 세션의 통과한 사실에서 코드가 만든다 — 진단이 고르는 행동이 아니다")
             if not a["target"].strip() or norm(a["target"]) not in corpus:
-                errs.append(f"{wa}: target {a['target']!r}가 facts · 증거에 나오지 않는다")
-            prose(a["detail"], f"{wa}.detail")
+                errs.append(ItemErr(f"{wa}: target {a['target']!r}가 facts · 증거에 나오지 않는다", ("action", i, j)))
+            prose(a["detail"], f"{wa}.detail", ("action", i, j))
     for fid in must:
         if fid not in seen:
             errs.append(f"깃발 누락: {fid} ({flag_ids[fid]['level']}) — 진단이 없다")
@@ -222,18 +229,27 @@ def check(root):
         if isinstance(t, dict) and "d2" in t:
             errs.append(f"{w}: d2 칸은 코드가 붙인다 — 모델이 쓰면 실패한다")
             continue
-        if not isinstance(t, dict) or set(t) != {"item", "suggestion", "rule", "reasons"}:
-            errs.append(f"{w}: 칸이 item · suggestion · rule · reasons여야 한다")
+        downgraded = post and isinstance(t, dict) and t.get("rule") == act.CHECK_FAILED   # 코드가 내린 항목 — 아래에서 따로 본다
+        want = {"item", "suggestion", "rule", "reasons"} | ({"original_suggestion", "check_errors"} if downgraded else set())
+        if not isinstance(t, dict) or set(t) != want:
+            errs.append(f"{w}: 칸이 {' · '.join(sorted(want))}이어야 한다")
             continue
         if t["item"] not in items:
             errs.append(f"{w}: item {t['item']!r}가 증거의 초안 목록에 없다")
         elif t["item"] in got:
             errs.append(f"{w}: item {t['item']!r} 분류가 둘이다")
         got[t["item"]] = t
+        if downgraded:
+            if t["suggestion"] != "unsure" or t["reasons"] != [] or t["original_suggestion"] not in act.SUGGESTIONS \
+                    or not isinstance(t["check_errors"], list) or not t["check_errors"] or any(not isinstance(x, str) for x in t["check_errors"]):
+                errs.append(f"{w}: 내린 항목 모양이 아니다 (unsure · reasons 빔 · original_suggestion · check_errors)")
+            continue
+        if t["rule"] == act.CHECK_FAILED:
+            errs.append(f"{w}: rule check_failed는 코드가 붙인다 — 모델이 낼 수 없다")
+        elif t["rule"] not in act.TRIAGE_RULES:
+            errs.append(f"{w}: rule {t['rule']!r}가 목록에 없다 (roles/ops/actions.py)")
         if t["suggestion"] not in act.SUGGESTIONS:
             errs.append(f"{w}: suggestion {t['suggestion']!r} ∉ {act.SUGGESTIONS}")
-        if t["rule"] not in act.TRIAGE_RULES:
-            errs.append(f"{w}: rule {t['rule']!r}가 목록에 없다 (roles/ops/actions.py)")
         if t["suggestion"] == "keep" and t["rule"] != "none":
             errs.append(f"{w}: keep인데 rule이 {t['rule']!r} — none이어야 한다")
         if t["suggestion"] == "reject_candidate":
@@ -241,13 +257,44 @@ def check(root):
                 errs.append(f"{w}: reject_candidate인데 rule이 none")
             if not isinstance(t["reasons"], list) or not t["reasons"]:
                 errs.append(f"{w}: reject_candidate는 reasons(인용)가 하나 이상이어야 한다 — 근거 없는 기각 후보는 없다")
-        _quotes(t["reasons"], f"{w}.reasons", files, texts, errs, split)
+        _quotes(t["reasons"], f"{w}.reasons", files, texts, errs, split, key=("triage", i))
     for it in sorted(items - set(got)):
         errs.append(f"초안 누락: {it} — 분류가 없다")
 
     # 찾기 질문
     _lookups(p["lookups"], flag_ids, items, files, root, facts_text, errs)
     return errs
+
+
+def check_items(root):
+    """실행 루트 → (구조 · 안전 오류 [글], 항목 오류 {key: [글]}). 구조 · 안전 오류가 하나라도 있으면 출력 전체를 버린다(예전과 같다).
+    항목 오류만 있으면 `apply_items`가 그 항목만 내린다(HYO-306 #518).
+    항목 오류 = 한 초안(triage)의 근거 인용 대조 실패(너무 짧다 · 파일이 증거에 없다 · 그 파일에 없다 · 만료된 사실에서만 맞는다) ·
+                한 행동 제안(diagnoses[].proposed[])의 target · detail 오류(증거에 없는 target · 단정 어휘 · 증거에 없는 숫자).
+    그 밖은 전부 구조 · 안전이다 — 형식 · 칸 · 열거값 · `check_failed`를 모델이 냄 · 증거에 없는 초안 id · 깃발 · 진단의 observed 인용(진단은 깃발마다 필수라 하나를 빼면 깃발 누락이 된다) ·
+    가설 단정 · 행동 표 밖 kind · lookups 전부(D2에만 있는 낱말 포함) · 초안 분류의 일관성(keep인데 rule 있음 · 근거 없는 reject_candidate)."""
+    return split_errs(check(root))
+
+
+def apply_items(output, items):
+    """통과한 출력(구조 오류 없음) + 항목 오류 → (내린 뒤 출력, 정보). 출력은 새 dict다(원본은 건드리지 않는다).
+    triage 항목: suggestion → unsure · rule → check_failed · reasons 비움 · original_suggestion · check_errors를 붙인다.
+    행동 제안: proposed에서 뺀다. 정보 {"downgraded": [{index, item, original_suggestion, errors}], "dropped": [{index, error}]}."""
+    out = json.loads(json.dumps(output))
+    info = {"downgraded": [], "dropped": []}
+    for key, msgs in sorted(items.items()):
+        if key[0] == "triage":
+            t = out["triage"][key[1]]
+            info["downgraded"].append({"index": f"triage[{key[1]}]", "item": t["item"], "original_suggestion": t["suggestion"], "errors": list(msgs)})
+            t.update(original_suggestion=t["suggestion"], suggestion="unsure", rule=act.CHECK_FAILED, reasons=[], check_errors=list(msgs))
+    gone = {}
+    for key, msgs in sorted(items.items()):
+        if key[0] == "action":
+            gone.setdefault(key[1], set()).add(key[2])
+            info["dropped"].append({"index": f"diagnoses[{key[1]}].proposed[{key[2]}]", "error": " / ".join(msgs)})
+    for i, js in gone.items():
+        out["diagnoses"][i]["proposed"] = [a for j, a in enumerate(out["diagnoses"][i]["proposed"]) if j not in js]
+    return out, info
 
 
 def _lookups(lookups, flag_ids, items, files, root, facts_text, errs):

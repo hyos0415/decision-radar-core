@@ -358,7 +358,7 @@ def test_check_proposals_good_passes_and_every_mutation_is_caught():
     assert (out / "proposals.json").is_file() and (out / "proposals.md").is_file()
     caught = {
         "fake_quote": "인용이", "no_file": "증거에 없다", "short": "너무 짧", "drop_flag": "깃발 누락", "bad_flag": "없는 flag_id", "dup_flag": "진단이 둘",
-        "no_observed": "observed가 비었다", "bad_kind": "행동 표에 없다", "bad_target": "나오지 않는다", "risk": "모양이어야", "assert": "단정", "number": "숫자",
+        "no_observed": "observed가 비었다", "bad_kind": "행동 표에 없다", "risk": "모양이어야", "assert": "단정", "number": "숫자",
         "no_reasons": "reasons", "bad_rule": "목록에 없다", "keep_rule": "keep인데", "bad_item": "초안 목록에 없다", "drop_item": "초안 누락", "dup_item": "분류가 둘",
         "format": "칸이", "week": "week",
     }
@@ -386,6 +386,88 @@ def test_check_proposals_good_passes_and_every_mutation_is_caught():
     prop["diagnoses"][0]["observed"] = [{"quote": line.strip()[:-3] + "XYZ", "file": fb}]
     put(r / "proposals.json", json.dumps(prop, ensure_ascii=False))
     assert check_proposals.check(r)
+    shutil.rmtree(root)
+
+
+def test_item_errors_drop_only_that_item_and_structure_errors_still_fail_everything():
+    """#518: 항목 오류(한 초안의 인용 · 한 행동 제안)는 그 항목만 내리고 나머지는 그대로 통과 · 구조 · 안전 오류는 지금처럼 전체 실패. 변이가 그냥 통과하면 안 된다."""
+    w = DWorld()
+    rc, base_out = w.go2("good")
+    assert rc == 0 and result(base_out).get("item_errors") is None
+    base = json.loads(read(base_out / "proposals.json"))
+    assert base["triage"] and base["diagnoses"] and base["diagnoses"][0]["proposed"]
+    # 1. 초안 하나의 인용 오류 — 그 초안만 unsure · check_failed로 내려가고 나머지 초안 · 진단은 한 글자도 안 바뀐다
+    for mode, needle in (("tri_fake_quote", "에 없다"), ("tri_short", "너무 짧다"), ("tri_no_file", "증거에 없다")):
+        rc, o = w.go2(mode)
+        res = result(o)
+        assert rc == 0 and res["status"] == "passed" and res["errors"] == [], (mode, rc, res["errors"])
+        assert res["item_errors"]["n"] == 1 and len(res["item_errors"]["downgraded"]) == 1 and res["item_errors"]["dropped"] == [], (mode, res["item_errors"])
+        p = json.loads(read(o / "proposals.json"))
+        t0 = p["triage"][0]
+        assert (t0["suggestion"], t0["rule"], t0["reasons"], t0["original_suggestion"]) == ("unsure", "check_failed", [], "reject_candidate"), (mode, t0)
+        assert t0["item"] == base["triage"][0]["item"] and any(needle in e for e in t0["check_errors"]), (mode, t0)
+        assert p["triage"][1:] == base["triage"][1:] and p["diagnoses"] == base["diagnoses"] and p["lookups"] == base["lookups"], mode       # 나머지는 그대로
+        assert "존재하지 않는 지어낸 문장" not in json.dumps(t0["reasons"], ensure_ascii=False)                                                  # 흠 있는 인용이 근거로 남지 않는다
+        md = read(o / "proposals.md")
+        assert "검사 실패로 내림" in md and "check_failed" in md, mode
+        assert (o / "run" / "proposals.json.raw").is_file() and json.loads(read(o / "run" / "proposals.json.raw"))["triage"][0]["suggestion"] == "reject_candidate"   # 원출력은 남는다
+        assert check_proposals.check(o, post=True) == [] and check_proposals.check(o), mode        # 내린 뒤 출력은 (post) 통과 · 모델이 낸 출력으로는(엄격) 통과 못 한다
+    # 2. 행동 제안 하나의 오류 — 그 제안만 빠진다 (진단 · 깃발 · 초안은 그대로)
+    for mode, needle in (("act_assert", "단정"), ("act_number", "숫자"), ("bad_target", "나오지 않는다")):
+        rc, o = w.go2(mode)
+        res = result(o)
+        assert rc == 0 and res["status"] == "passed", (mode, res["errors"])
+        assert res["item_errors"]["n"] == 1 and res["item_errors"]["downgraded"] == [] and len(res["item_errors"]["dropped"]) == 1, (mode, res["item_errors"])
+        assert res["item_errors"]["dropped"][0]["index"] == "diagnoses[0].proposed[0]" and needle in res["item_errors"]["dropped"][0]["error"], (mode, res["item_errors"])
+        p = json.loads(read(o / "proposals.json"))
+        assert p["diagnoses"][0]["proposed"] == [] and p["diagnoses"][1:] == base["diagnoses"][1:] and p["triage"] == base["triage"], mode
+        assert all(k in p["diagnoses"][0] for k in ("flag_id", "observed", "hypothesis")) and p["diagnoses"][0]["observed"] == base["diagnoses"][0]["observed"], mode
+        assert check_proposals.check(o, post=True) == [], mode
+    # 3. 구조 · 안전 오류는 여전히 전체 실패 — 항목 오류가 같이 있어도
+    for mode, needle in (("model_check_failed", "코드가 붙인다"), ("tri_and_format", "칸이")):
+        rc, o = w.go2(mode)
+        assert rc == 1 and result(o)["status"] == "check_failed" and any(needle in e for e in result(o)["errors"]), (mode, result(o))
+        assert not (o / "proposals.json").exists() and not (o / "proposals.md").exists(), mode
+    # 4. 분류 · 가르기 단위 — 어느 오류가 항목이고 어느 것이 안전인지 (코드에서 D2 · lookups는 전부 안전)
+    root, r = check_root(base_out)
+    p = copy.deepcopy(base)
+    p["triage"][0].update(suggestion="reject_candidate", rule="other", reasons=[{"quote": "ab", "file": "facts.json"}])
+    put(r / "proposals.json", json.dumps(p, ensure_ascii=False))
+    fatal, items = check_proposals.check_items(r)
+    assert fatal == [] and list(items) == [("triage", 0)], (fatal, items)
+    p["triage"][0].update(suggestion="keep", rule="prerelease")                                     # 초안 분류의 일관성(keep인데 rule) — 판단이 애매해 안전 쪽
+    put(r / "proposals.json", json.dumps(p, ensure_ascii=False))
+    fatal, items = check_proposals.check_items(r)
+    assert any("keep인데" in e for e in fatal), fatal
+    p = copy.deepcopy(base)
+    p["diagnoses"][0]["observed"] = [{"quote": "존재하지 않는 지어낸 문장 zzz-qqq", "file": "facts.json"}]   # 진단의 인용은 깃발마다 필수라 안전 쪽
+    put(r / "proposals.json", json.dumps(p, ensure_ascii=False))
+    fatal, items = check_proposals.check_items(r)
+    assert any("인용이" in e for e in fatal) and items == {}, (fatal, items)
+    p = copy.deepcopy(base)
+    p["lookups"] = [{"id": "L1", "question": "x" * 130, "why": "이유", "flag_id": "nope:nope"}]       # lookups는 전부 안전
+    put(r / "proposals.json", json.dumps(p, ensure_ascii=False))
+    fatal, items = check_proposals.check_items(r)
+    assert fatal and items == {}, (fatal, items)
+    shutil.rmtree(root)
+
+
+def test_item_error_message_does_not_carry_d2_quote_text():
+    """D2 파일을 인용한 초안이 항목 오류로 내려가도 오류 문장에 D2 원문 글자가 실리지 않는다 (내린 항목의 오류 문장은 proposals.json · .md에 들어간다)."""
+    w = DWorld()
+    rc, out = w.go2("good")
+    assert rc == 0
+    root, r = check_root(out)
+    ev = json.loads(read(r / "evidence.json"))
+    d2 = next(f for f, m in ev["files"].items() if m["grade"] == "D2")
+    base = json.loads(read(out / "proposals.json"))
+    p = copy.deepcopy(base)
+    p["triage"][0].update(suggestion="reject_candidate", rule="other", reasons=[{"quote": "D2-ONLY-SECRET-QUOTE-TEXT 가짜", "file": d2}, {"quote": "ab", "file": d2}])
+    put(r / "proposals.json", json.dumps(p, ensure_ascii=False))
+    fatal, items = check_proposals.check_items(r)
+    assert fatal == [] and list(items) == [("triage", 0)], (fatal, items)
+    assert len(items[("triage", 0)]) == 2 and not any("D2-ONLY-SECRET" in e or "'ab'" in e for e in items[("triage", 0)]), items
+    assert all("D2 인용" in e for e in items[("triage", 0)])
     shutil.rmtree(root)
 
 
@@ -568,6 +650,58 @@ def test_real_w50_evidence_range():
     assert by["같은 계열 더 작은 형제 항목(0.4B)이 이미 올라옴"] == "있음" and by["계열 관계(broader)"] == "있음"
     for r in rows:
         print("    ", *r[:4])
+
+
+REPLAY_ROOT = Path.home() / ".decision-radar" / "ops" / "replay"
+
+
+def test_real_w48_original_output_now_passes_with_only_zerank_downgraded():
+    """#518 회귀(규율 3): 12/11 연습의 W48 진단 원출력(전체 실패였다 — triage[17].reasons[1] 인용이 `"en",` 6글자 미만) → 이제 통과하고 그 한 건만 내려간다.
+    ~/.decision-radar/ops/replay/2026-W48-t1/diagnose/ 가 없으면 건너뜀. 내린 뒤 출력을 임시 태그 폴더에 넣어 score_replay로 채점한 숫자를 보인다."""
+    src = REPLAY_ROOT / "2026-W48-t1" / "diagnose"
+    if not (src / "run" / "proposals.json").is_file() or not (src / "evidence.json").is_file():
+        print("     (실제 W48 재현 원출력이 없어 건너뜀)")
+        return
+    from roles.ops import score_replay
+    td = Path(tempfile.mkdtemp(prefix="ops-w48-"))
+    r = td / "root"
+    r.mkdir()
+    for n in ("facts.json", "evidence.json"):
+        shutil.copy2(src / n, r / n)
+    for d in ("evidence", "evidence-d2"):
+        if (src / d).is_dir():
+            shutil.copytree(src / d, r / d)
+    shutil.copy2(src / "run" / "proposals.json", r / "proposals.json")
+    orig = json.loads(read(r / "proposals.json"))
+    assert check_proposals.check(r), "원출력은 엄격 검사로는 여전히 실패(이전 동작 확인)"
+    fatal, items = check_proposals.check_items(r)
+    assert fatal == [] and list(items) == [("triage", 17)], (fatal, items)
+    out, info = check_proposals.apply_items(orig, items)
+    assert len(info["downgraded"]) == 1 and info["dropped"] == []
+    zerank = "2026-11-24-detect-zerank-2-reranker"
+    assert out["triage"][17]["item"] == zerank and (out["triage"][17]["suggestion"], out["triage"][17]["rule"], out["triage"][17]["reasons"]) == ("unsure", "check_failed", [])
+    assert out["triage"][17]["original_suggestion"] == "reject_candidate"
+    for i, (a, b) in enumerate(zip(orig["triage"], out["triage"])):
+        if i != 17:
+            assert a == b, i                                                       # 나머지 19건은 원래 분류 그대로
+    assert out["diagnoses"] == orig["diagnoses"] and out["lookups"] == orig["lookups"] and len(out["triage"]) == 20
+    put(r / "proposals.json", json.dumps(out, ensure_ascii=False))
+    assert check_proposals.check(r, post=True) == []
+    # 채점 — 내린 뒤 출력을 임시 태그 폴더에 넣는다 (진짜 재현 폴더는 건드리지 않는다)
+    rd = td / "replay" / "2026-W48-t9"
+    (rd / "diagnose").mkdir(parents=True)
+    put(rd / "diagnose" / "proposals.json", json.dumps(out, ensure_ascii=False))
+    shutil.copy2(src / "evidence.json", rd / "diagnose" / "evidence.json")
+    adr = score_replay.default_adr()
+    if not (adr / ".radar" / "items").is_dir():
+        print("     (ADR repo가 없어 채점은 건너뜀)")
+    else:
+        s = score_replay.score_dir(rd, adr)
+        assert s["check_failed_n"] <= 1 and s["scored_n"] + s["excluded_no_truth_n"] + s["excluded_manual_n"] + s["missing_triage_n"] == 20, s
+        print("     W48 재채점(내린 뒤 출력): scored", s["scored_n"], "· check_failed_n", s["check_failed_n"],
+              "· 기각 %d중 후보 %d 불확실 %d 놓침 %d" % (s["human_reject_n"], s["human_reject_reject_candidate"], s["human_reject_unsure"], s["human_reject_keep"]),
+              "· 남김 %d중 잘못 잡음 %d 불확실 %d 남김 %d" % (s["human_keep_n"], s["human_keep_reject_candidate"], s["human_keep_unsure"], s["human_keep_keep"]))
+    shutil.rmtree(td)
 
 
 def main():

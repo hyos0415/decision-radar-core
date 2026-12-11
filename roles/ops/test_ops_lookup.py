@@ -13,6 +13,7 @@ import datetime as dt
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import traceback
@@ -566,10 +567,8 @@ def test_every_lookup_mutation_is_discarded_and_not_proposed():
     w = d2_world()
     rc, out = go_stage2(w)
     assert rc == 0
-    caught = {
-        "fake_quote": "인용이", "other_url_quote": "인용이", "not_logged": "web-log에 성공으로 없다", "bad_domain": "허용 목록", "http": "https만", "userinfo": "userinfo",
-        "past_date": "밖이다", "far_date": "밖이다", "bad_date": "YYYY-MM-DD", "drop_lookup": "lookup 누락", "dup_lookup": "정확히 한 곳", "bad_lookup_id": "없는 lookup_id",
-        "short_quote": "너무 짧다", "risk": "칸이",
+    caught = {   # 구조 · 안전 오류 — 사실 하나에 갇히지 않는다(질문 누락 · 겹침 · 없는 질문 · 칸 모양). 사실 하나의 흠(인용 · 주소 · 날짜)은 아래 test_item_errors_...에서 그 사실만 내려간다
+        "drop_lookup": "lookup 누락", "dup_lookup": "정확히 한 곳", "bad_lookup_id": "없는 lookup_id", "risk": "칸이",
     }
     os.environ["RADAR_FAKE_LOOKUP_PLAN"] = plan_file(w.tmp, good_plan())
     n = 0
@@ -593,14 +592,86 @@ def test_every_lookup_mutation_is_discarded_and_not_proposed():
     finally:
         for k in ("RADAR_FAKE_LOOKUP_MODE", "RADAR_FAKE_LOOKUP_PLAN"):
             os.environ.pop(k, None)
-    assert n == len(caught) == 14
+    assert n == len(caught) == 4
+
+
+def test_item_errors_drop_only_that_fact_and_keep_the_rest():
+    """#518: 사실 하나의 오류(인용이 저장 원문에 없다 · 다른 주소의 인용 · 열지 않은 주소 · 허용 밖 · http · userinfo · 유효 기간 · 짧은 인용)는 그 사실만 내려가고
+    흠 없는 사실은 그대로 제안이 된다. 내린 사실은 unresolved로 옮겨 질문마다 한 곳 원칙을 지킨다."""
+    w = d2_world()
+    rc, out = go_stage2(w)
+    assert rc == 0
+    good = json.loads(read(out / "lookup" / "facts.json"))
+    assert [f["lookup_id"] for f in good["facts"]] == ["L1", "L2"]
+    modes = {"fake_quote": "저장 원문에 없다", "other_url_quote": "저장 원문에 없다", "not_logged": "web-log에 성공으로 없다", "bad_domain": "허용 목록", "http": "https만", "userinfo": "userinfo",
+             "past_date": "밖이다", "far_date": "밖이다", "bad_date": "YYYY-MM-DD", "short_quote": "너무 짧다"}
+    os.environ["RADAR_FAKE_LOOKUP_PLAN"] = plan_file(w.tmp, good_plan())
+    os.environ["RADAR_FAKE_LOOKUP_ONLY"] = "L1"            # L1에만 흠을 넣는다 — L2는 흠 없는 사실이다
+    try:
+        for mode, needle in modes.items():
+            os.environ["RADAR_FAKE_LOOKUP_MODE"] = mode
+            lo = w.tmp / f"item-{mode}"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = lookup.main(["--week", WEEK, "--diag", str(out), "--out", str(lo)], bin=FAKE, web_env={"OPSWEB_FIXTURES": fixtures(w.tmp)})
+            res = result(lo)
+            assert rc == 0 and res["status"] == "passed" and res["errors"] == [], (mode, rc, res["errors"])
+            ie = res["item_errors"]
+            assert ie["n"] == 1 and ie["downgraded"] == [] and [d["index"] for d in ie["dropped"]] == ["facts[0]"] and any(needle in d["error"] for d in ie["dropped"]), (mode, ie)
+            facts = json.loads(read(lo / "facts.json"))
+            assert [f["lookup_id"] for f in facts["facts"]] == ["L2"] and facts["facts"][0] == good["facts"][1], mode             # 흠 없는 사실은 그대로
+            assert sorted(u["lookup_id"] for u in facts["unresolved"]) == sorted(["L1"] + [u["lookup_id"] for u in good["unresolved"]]), mode
+            props = json.loads(read(lo / "fact-proposals.json"))["proposals"]
+            assert [p["lookup_id"] for p in props] == ["L2"], mode                                                                # 흠 있는 사실은 제안이 되지 않는다
+            assert "L1" not in read(lo / "fact-proposals.md").split("## 사실")[1].split("## 못 찾은 것")[0], mode
+            assert (lo / "run" / "found.json.raw").is_file() and len(json.loads(read(lo / "run" / "found.json.raw"))["facts"]) == 2, mode
+        # 모든 사실이 흠이면 사실 0건 · record_fact 제안도 0건 — 그래도 통과(질문은 전부 못 찾음으로 남는다)
+        os.environ.pop("RADAR_FAKE_LOOKUP_ONLY")
+        os.environ["RADAR_FAKE_LOOKUP_MODE"] = "fake_quote"
+        lo = w.tmp / "item-all"
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = lookup.main(["--week", WEEK, "--diag", str(out), "--out", str(lo)], bin=FAKE, web_env={"OPSWEB_FIXTURES": fixtures(w.tmp)})
+        assert rc == 0 and result(lo)["item_errors"]["n"] == 2
+        assert json.loads(read(lo / "facts.json"))["facts"] == [] and json.loads(read(lo / "fact-proposals.json"))["proposals"] == []
+        # 항목 오류와 구조 오류가 같이 있으면 전체 실패 (질문 하나가 빠졌다)
+        os.environ["RADAR_FAKE_LOOKUP_MODE"] = "drop_lookup"
+        lo = w.tmp / "item-mixed"
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = lookup.main(["--week", WEEK, "--diag", str(out), "--out", str(lo)], bin=FAKE, web_env={"OPSWEB_FIXTURES": fixtures(w.tmp)})
+        assert rc == 1 and result(lo)["status"] == "check_failed" and not (lo / "facts.json").exists()
+    finally:
+        for k in ("RADAR_FAKE_LOOKUP_MODE", "RADAR_FAKE_LOOKUP_PLAN", "RADAR_FAKE_LOOKUP_ONLY"):
+            os.environ.pop(k, None)
+
+
+def test_real_w47_lookup_original_output_now_keeps_langfuse_and_drops_only_fable():
+    """#518 회귀(규율 3): 12/11 연습의 W47 찾기 원출력(전체 실패 — facts[0] Fable 인용을 모델이 바꿔 써 저장 원문에 없다) → 이제 그 사실만 빠지고 나머지는 검사대로.
+    ~/.decision-radar/ops/replay/2026-W47-t1/lookup/ 이 없으면 건너뜀."""
+    src = Path.home() / ".decision-radar" / "ops" / "replay" / "2026-W47-t1" / "lookup"
+    if not (src / "run" / "found.json").is_file() or not (src / "web-log.jsonl").is_file() or not (src / "web").is_dir():
+        print("     (실제 W47 찾기 원출력이 없어 건너뜀)")
+        return
+    td = Path(tempfile.mkdtemp(prefix="ops-w47-"))
+    shutil.copy2(src / "lookups.json", td / "lookups.json")
+    shutil.copy2(src / "web-log.jsonl", td / "web-log.jsonl")
+    shutil.copytree(src / "web", td / "web")
+    shutil.copy2(src / "run" / "found.json", td / "found.json")
+    orig = json.loads(read(td / "found.json"))
+    assert check_facts.check(td), "원출력은 엄격 검사로는 여전히 실패(이전 동작 확인)"
+    fatal, items = check_facts.check_items(td)
+    assert fatal == [] and list(items) == [("fact", 0)] and "저장 원문에 없다" in items[("fact", 0)][0], (fatal, items)
+    out, info = check_facts.apply_items(orig, items)
+    assert [f["lookup_id"] for f in out["facts"]] == ["L2"] and out["facts"][0] == orig["facts"][1] and "Fable" in orig["facts"][0]["subject"]
+    assert sorted(u["lookup_id"] for u in out["unresolved"]) == ["L1", "L3", "L4"] and [d["index"] for d in info["dropped"]] == ["facts[0]"]
+    put(td / "found.json", json.dumps(out, ensure_ascii=False))
+    assert check_facts.check(td) == [], check_facts.check(td)            # 남은 사실(Langfuse)은 검사대로 통과한다
+    shutil.rmtree(td)
 
 
 def test_lookup_attempts_are_counted_apart_from_diagnose_and_capped():
     w = d2_world()
     rc, out = go_stage2(w)
     assert rc == 0 and len(diagnose.attempts(out)) == 1 and len(lookup.attempts(out / "lookup")) == 1
-    os.environ.update(RADAR_FAKE_LOOKUP_MODE="fake_quote", RADAR_FAKE_LOOKUP_PLAN=plan_file(w.tmp, good_plan()), RADAR_FAKE_DIAG_LOG=str(w.log))
+    os.environ.update(RADAR_FAKE_LOOKUP_MODE="drop_lookup", RADAR_FAKE_LOOKUP_PLAN=plan_file(w.tmp, good_plan()), RADAR_FAKE_DIAG_LOG=str(w.log))
     try:
         args = ["--week", WEEK, "--diag", str(out), "--out", str(out / "lookup")]
         with contextlib.redirect_stdout(io.StringIO()):

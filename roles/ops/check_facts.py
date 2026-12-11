@@ -25,6 +25,7 @@ if __package__ in (None, ""):
 import yaml  # noqa: E402
 
 from roles.ops import web_fetch_mcp as web  # noqa: E402
+from roles.ops.items import ItemErr, split as split_errs  # noqa: E402   (항목 오류 · 구조 오류 가르기 — HYO-306 #518)
 
 POLICY = Path(__file__).resolve().parents[1] / "ops-lookup.yaml"
 MIN_QUOTE = 12
@@ -83,7 +84,7 @@ def checked_date(root, url):
     return str(rs[0]["at"])[:10] if rs else None
 
 
-def check(root, allow=None):
+def check(root, allow=None, post=False):   # post: 항목을 내린 뒤 다시 볼 때 — 사실 쪽은 내린 뒤 출력도 같은 모양이라 다른 점이 없다
     """실행 루트 → 오류 목록 (빈 목록이면 통과)."""
     root = Path(root)
     allow = tuple(allow) if allow is not None else allow_domains()
@@ -111,38 +112,39 @@ def check(root, allow=None):
 
     for i, f in enumerate(found["facts"]):
         w = f"facts[{i}]"
+        E = lambda m, i=i: ItemErr(m, ("fact", i))   # noqa: E731   (사실 하나에 갇힌 오류 — 그 사실만 내린다)
         need = {"lookup_id", "subject", "claim", "source_url", "quote", "valid_until"}
         if not isinstance(f, dict) or set(f) != need or not all(isinstance(f[k], str) for k in need):
             errs.append(f"{w}: 칸이 {sorted(need)}(모두 글)이어야 한다")
             continue
         take(f["lookup_id"], w)
         if not f["subject"].strip() or not f["claim"].strip():
-            errs.append(f"{w}: subject · claim이 비었다")
+            errs.append(E(f"{w}: subject · claim이 비었다"))
         if len(f["claim"]) > MAX_CLAIM:
-            errs.append(f"{w}: claim이 {len(f['claim'])}자 > {MAX_CLAIM}자 — 한 문장으로")
+            errs.append(E(f"{w}: claim이 {len(f['claim'])}자 > {MAX_CLAIM}자 — 한 문장으로"))
         why, _ = web.check_url(f["source_url"], allow)
         if why:
-            errs.append(f"{w}: source_url — {why}")
+            errs.append(E(f"{w}: source_url — {why}"))
         rs = opened(root, f["source_url"])
         if not rs:
-            errs.append(f"{w}: source_url이 web-log에 성공으로 없다 — 열어 보지 않은 주소는 사실의 출처가 못 된다 ({f['source_url'][:80]})")
+            errs.append(E(f"{w}: source_url이 web-log에 성공으로 없다 — 열어 보지 않은 주소는 사실의 출처가 못 된다 ({f['source_url'][:80]})"))
         else:
             q = norm(f["quote"])
             if len(q) < MIN_QUOTE:
-                errs.append(f"{w}: 인용이 너무 짧다({MIN_QUOTE}글자 미만)")
+                errs.append(E(f"{w}: 인용이 너무 짧다({MIN_QUOTE}글자 미만)"))
             elif not any(q in norm(_read(root / "web" / f"{r['n']}.txt") or "") for r in rs):
-                errs.append(f"{w}: 인용이 그 주소의 저장 원문에 없다 — {f['quote'][:60]!r}")
+                errs.append(E(f"{w}: 인용이 그 주소의 저장 원문에 없다 — {f['quote'][:60]!r}"))
             vu = f["valid_until"]
             if not DATE.match(vu):
-                errs.append(f"{w}: valid_until이 YYYY-MM-DD가 아니다 ({vu!r})")
+                errs.append(E(f"{w}: valid_until이 YYYY-MM-DD가 아니다 ({vu!r})"))
             else:
                 try:
                     d, c = dt.date.fromisoformat(vu), dt.date.fromisoformat(str(rs[0]["at"])[:10])
                 except ValueError:
-                    errs.append(f"{w}: valid_until · 확인일을 읽을 수 없다")
+                    errs.append(E(f"{w}: valid_until · 확인일을 읽을 수 없다"))
                 else:
                     if not (c + dt.timedelta(days=1) <= d <= c + dt.timedelta(days=MAX_DAYS)):
-                        errs.append(f"{w}: valid_until {vu}이 확인일 {c} + 1일 ~ + {MAX_DAYS}일 밖이다")
+                        errs.append(E(f"{w}: valid_until {vu}이 확인일 {c} + 1일 ~ + {MAX_DAYS}일 밖이다"))
     for i, u in enumerate(found["unresolved"]):
         w = f"unresolved[{i}]"
         if not isinstance(u, dict) or set(u) != {"lookup_id", "reason"} or not all(isinstance(v, str) for v in u.values()):
@@ -154,6 +156,31 @@ def check(root, allow=None):
     for lid in sorted(want - set(seen)):
         errs.append(f"lookup 누락: {lid} — facts · unresolved 어디에도 없다")
     return errs
+
+
+def check_items(root):
+    """실행 루트 → (구조 · 안전 오류 [글], 항목 오류 {key: [글]}). 구조 · 안전 오류가 있으면 출력 전체를 버린다(예전과 같다). 항목 오류만 있으면 `apply_items`가 그 사실만 내린다(HYO-306 #518).
+    항목 오류 = 사실 하나에 갇힌 오류 — 허용 안 된 주소 · web-log에 성공으로 없는 주소 · 인용이 짧다 · 인용이 저장 원문에 없다 · 유효 기간 모양 · 범위 밖 · claim 길이 · 빈 subject · claim.
+    그 밖은 전부 구조다 — 형식 · 칸 · lookup_id 오류(없는 id · 겹침 · 누락) · unresolved 오류."""
+    return split_errs(check(root))
+
+
+def apply_items(output, items):
+    """통과한 출력(구조 오류 없음) + 항목 오류 → (내린 뒤 출력, 정보). 흠 있는 사실은 facts에서 빼고 **unresolved로 옮긴다**(질문마다 정확히 한 곳 — 그래야 다시 검사가 통과한다).
+    정보 {"downgraded": [], "dropped": [{index, error}]} (index는 원래 facts[] 번호)."""
+    out = json.loads(json.dumps(output))
+    bad = {k[1] for k in items if k[0] == "fact"}
+    info = {"downgraded": [], "dropped": []}
+    keep = []
+    for i, f in enumerate(out["facts"]):
+        if i in bad:
+            err = " / ".join(items[("fact", i)])
+            info["dropped"].append({"index": f"facts[{i}]", "error": err})
+            out["unresolved"].append({"lookup_id": f["lookup_id"], "reason": f"검사 실패로 내림 — {err}"[:400]})
+        else:
+            keep.append(f)
+    out["facts"] = keep
+    return out, info
 
 
 def main(argv=None):

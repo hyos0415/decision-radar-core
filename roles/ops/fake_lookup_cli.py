@@ -9,6 +9,9 @@ env RADAR_FAKE_LOOKUP_MODE:
   fake_quote 지어낸 인용 · other_url_quote  다른 주소 원문의 인용 · not_logged  열지 않은 주소를 출처로 · bad_domain  허용 밖 도메인 · http  http 주소 · userinfo  userinfo 주소
   past_date  valid_until 오늘 · far_date  181일 뒤 · bad_date  형식 틀림 · drop_lookup  질문 하나 빠짐 · dup_lookup  질문이 facts · unresolved 양쪽 · bad_lookup_id  없는 질문
   short_quote  너무 짧은 인용 · risk  모델이 위험도 칸을 씀(형식)
+  (항목 단위 검사, #518: fake_quote · other_url_quote · not_logged · bad_domain · http · userinfo · past_date · far_date · bad_date · short_quote는 **그 사실 하나**의 흠이라 그 사실만 내려간다.
+   drop_lookup · dup_lookup · bad_lookup_id · risk는 구조 오류라 전체 실패)
+  env RADAR_FAKE_LOOKUP_ONLY=<lookup id>  이면 mode의 흠을 그 질문의 사실에만 넣는다(나머지는 good) — 흠 없는 사실이 살아남는지 시험용
   turns 턴 99 · error is_error · notjson JSON 아닌 출력
 """
 import datetime as dt
@@ -35,8 +38,10 @@ def build(root, argv, mode):
     plan = json.loads(Path(os.environ["RADAR_FAKE_LOOKUP_PLAN"]).read_text(encoding="utf-8"))
     today = dt.date.today()
     facts, unresolved, seen = [], [], []
+    only, real = os.environ.get("RADAR_FAKE_LOOKUP_ONLY"), mode
     for lk in lookups:
         p = plan[lk["id"]]
+        mode = real if only in (None, lk["id"]) else "good"   # 흠은 이 질문에만(ONLY) — 아래 분기는 이 지역 mode를 본다
         for u in p.get("extra_fetches") or []:
             seen.append(s.fetch(u)[:80])
         if "unresolved" in p:
@@ -65,6 +70,7 @@ def build(root, argv, mode):
         if mode == "risk":
             f["risk"] = "A0"
         facts.append(f)
+    mode = real
     if mode == "drop_lookup":
         (facts or unresolved).pop(0)
     elif mode == "dup_lookup" and facts:
