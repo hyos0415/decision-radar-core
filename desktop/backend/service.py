@@ -65,7 +65,7 @@ from radar.detect import detect  # noqa: E402
 from radar.revisit import revisit  # noqa: E402
 from radar.stub_model import StubChat  # noqa: E402
 from common import ops  # noqa: E402
-from pipeline.detect_feed import check_input, funnel_line, slot_entry, url_key  # noqa: E402
+from pipeline.detect_feed import check_input, check_item, funnel_line, slot_entry, url_key  # noqa: E402
 from pipeline import basis  # noqa: E402
 from db.app_state import FileStore  # noqa: E402  — 실행 기록 · 행동 로그 · 작업 저장소 (HYO-310)
 from pipeline.importance.signals import norm, read_runtime_versions  # noqa: E402  — repo 보기: 기술 이름 정규화 · 언어 런타임 (HYO-302)
@@ -1261,45 +1261,184 @@ class RadarService:
         유일한 답이다 — 실사용은 거르기 + 초안 세션 둘. runs.jsonl에는 남기지 않는다(정기 detect의 「이번 주 돌았나」를 흔들지 않게) — 사용량은 행동 로그에."""
         with self.lock:
             week, rec = self._check_row(item_id, row_id)
-            ctx = self.ctx(export=False)  # 그래프 실행은 dry-run + 로컬 내보내기 — 초안은 작업 사본에, 검토 대기로 (run과 같다)
-            notes = []
-            if self.mode == "real":  # 새 번호를 원격 기준으로 (run의 _prepare_real 중 ADR repo 따라잡기만 — 입력은 이미 있다)
-                b = hitl.sync_exporter(self.ctx())
-                if b:
-                    notes.append(f"ADR repo를 원격에 못 맞췄다 ({b.get('reason')}) — 로컬 상태로 돈다")
-            d = os.path.join(self.tmp, f"check-draft-{uuid.uuid4().hex[:8]}")
-            queued = {q["item"] for q in hitl.review_queue(ctx)}
-            rep, diag, err = {}, {}, None
-            try:
-                check_input(rec, d)
-                ctx.env["RADAR_SNAPSHOT_DIR"] = d
-                ctx.env.pop("RADAR_BASIS_NOW", None)  # 한 건 입력에는 관문 기준(basis.json)이 없다 — 대조할 것이 없다
-                script = self._check_stub_script(rec, ctx) if self.mode == "stub" else None
-                rep, diag = asyncio.run(detect(ctx, self.chat("detect", script), ctx.now, self.model_name))
-            except Exception as e:  # 실행이 죽어도 앱은 산다 — 줄은 열린 채로 두고 이유를 보인다
-                err = f"{type(e).__name__}: {str(e)[:300]}"
-            finally:
-                shutil.rmtree(d, ignore_errors=True)
-            new = [q for q in hitl.review_queue(ctx) if q["item"] not in queued and q["kind"] == "detect"]
-            for q in new:
-                self.log("item_created", q["item"], kind="detect", adr=q["adr"], via="check", check=item_id, row=row_id)
-            usage = self._usage(ctx)
-            if new:
-                if self.review_pr:
-                    notes += self._open_prs()
-                first = new[0]
-                self._put_check_states(week, {row_id: {"state": "drafted", "at": ctx.now, "new_item": first["item"], "adr": first["adr"], "message": None}})
-                res = {"outcome": "drafted", "new_item": first["item"], "adr": first["adr"],
-                       "message": f"초안을 만들었어요 — ADR {first['adr']} (Inbox의 detect 항목에서 승인 · 거부해요)" + ("".join(" · " + n for n in notes))}
+            r = self._draft_one(rec, via="check", ref={"check": item_id, "row": row_id})
+            if r["new"]:
+                first = r["new"][0]
+                self._put_check_states(week, {row_id: {"state": "drafted", "at": r["now"], "new_item": first["item"], "adr": first["adr"], "message": None}})
             else:
-                why = f"실행 오류 — {err}" if err else _no_draft_reason(rep, diag)
-                self._put_check_states(week, {row_id: {"message": f"초안이 나오지 않았어요 — {why}", "tried_at": ctx.now}})
-                res = {"outcome": "no_draft", "message": f"초안이 나오지 않았어요 — {why}" + ("".join(" · " + n for n in notes))}
-            res["usage"] = usage
+                self._put_check_states(week, {row_id: {"message": r["message"], "tried_at": r["now"]}})
+            res = {k: r[k] for k in ("outcome", "message", "new_item", "adr", "usage") if k in r}
             self.log("check_draft", item_id, row=row_id, week=week, outcome=res["outcome"], new_item=res.get("new_item"), adr=res.get("adr"),
-                     usage=usage, **({"error": err} if err else {}))
+                     usage=r["usage"], **({"error": r["err"]} if r["err"] else {}))
             res["check"] = self._check_detail_now(week)
             return res
+
+    def _draft_one(self, rec, *, via, ref):
+        """후보 한 줄(check.json 줄 모양)로 detect 한 건을 돌려 초안을 만든다 — 「초안 만들기」 · 「기각 취소 · 다시 초안」(HYO-314)이 같이 쓴다.
+        호출자가 self.lock을 잡고 있어야 한다. → {outcome: drafted | no_draft, message, new, new_item, adr, usage, err, now}"""
+        ctx = self.ctx(export=False)  # 그래프 실행은 dry-run + 로컬 내보내기 — 초안은 작업 사본에, 검토 대기로 (run과 같다)
+        notes = []
+        if self.mode == "real":  # 새 번호를 원격 기준으로 (run의 _prepare_real 중 ADR repo 따라잡기만 — 입력은 이미 있다)
+            b = hitl.sync_exporter(self.ctx())
+            if b:
+                notes.append(f"ADR repo를 원격에 못 맞췄다 ({b.get('reason')}) — 로컬 상태로 돈다")
+        d = os.path.join(self.tmp, f"check-draft-{uuid.uuid4().hex[:8]}")
+        queued = {q["item"] for q in hitl.review_queue(ctx)}
+        rep, diag, err = {}, {}, None
+        try:
+            check_input(rec, d)
+            ctx.env["RADAR_SNAPSHOT_DIR"] = d
+            ctx.env.pop("RADAR_BASIS_NOW", None)  # 한 건 입력에는 관문 기준(basis.json)이 없다 — 대조할 것이 없다
+            script = self._check_stub_script(rec, ctx) if self.mode == "stub" else None
+            rep, diag = asyncio.run(detect(ctx, self.chat("detect", script), ctx.now, self.model_name))
+        except Exception as e:  # 실행이 죽어도 앱은 산다 — 줄은 열린 채로 두고 이유를 보인다
+            err = f"{type(e).__name__}: {str(e)[:300]}"
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        new = [q for q in hitl.review_queue(ctx) if q["item"] not in queued and q["kind"] == "detect"]
+        for q in new:
+            self.log("item_created", q["item"], kind="detect", adr=q["adr"], via=via, **ref)
+        usage = self._usage(ctx)
+        if new:
+            if self.review_pr:
+                notes += self._open_prs()
+            first = new[0]
+            return {"outcome": "drafted", "new": new, "new_item": first["item"], "adr": first["adr"], "usage": usage, "err": err, "now": ctx.now,
+                    "message": f"초안을 만들었어요 — ADR {first['adr']} (Inbox의 detect 항목에서 승인 · 거부해요)" + "".join(" · " + n for n in notes)}
+        why = f"실행 오류 — {err}" if err else _no_draft_reason(rep, diag)
+        return {"outcome": "no_draft", "new": [], "usage": usage, "err": err, "now": ctx.now,
+                "message": f"초안이 나오지 않았어요 — {why}" + "".join(" · " + n for n in notes)}
+
+    # ── 기각 취소 (HYO-314) ──────────────────────────────────────
+    # 기각한 detect 초안 · 「확인 필요」 후보를 되살린다 — hitl.withdraw_reject로 기각 기억을 풀고(기록은 남는다), 그 소식 하나로 detect 한 건을 돌린다.
+    # 순서: 기각 취소 기록 → 초안 실행. 실행이 실패해도 취소는 남고, 같은 줄에서 「다시 초안」만 다시 할 수 있다 (이미 취소한 소식은 취소를 건너뛴다).
+
+    def _snapshot_week_dirs(self):
+        """소식 원문(items.jsonl) · 목록(feed.json · check.json)이 있을 수 있는 주차 폴더 — 새 주차 먼저. 실사용은 radar-snapshots/detect/<주차> + radar-snapshots/<주차>, 그 밖은 <data>/lists/<주차>."""
+        bases = [self._list_root()] + ([self.snapshot_repo] if self.mode == "real" else [])
+        out = []
+        for base in bases:
+            try:
+                names = os.listdir(base)
+            except OSError:
+                continue
+            out += [(n, os.path.join(base, n)) for n in names if _WEEK_DIR.match(n)]
+        return sorted(out, key=lambda x: x[0], reverse=True)
+
+    def _raw_item(self, source_id):
+        for _week, d in self._snapshot_week_dirs():
+            try:
+                with open(os.path.join(d, "items.jsonl"), encoding="utf-8") as fh:
+                    for line in fh:
+                        if line.strip() and source_id in line:
+                            it = json.loads(line)
+                            if it.get("id") == source_id:
+                                return it, d
+            except (OSError, ValueError):
+                continue
+        return None, None
+
+    def _find_candidate(self, source_id):
+        """소식 id → 「확인 필요」 줄 모양(rec: id · model · url · reason · slots · item · also) 또는 None. 새 주차부터 거꾸로 찾는다.
+        1. check.json의 줄 (자리 · 원문이 다 들어 있다) 2. 그 주 목록의 feed.json + gate.json(자리) + 스냅숏 items.jsonl(원문).
+        자리가 없으면 slots는 빈 채다 — 거르기가 뺄 수 있다."""
+        dirs = self._snapshot_week_dirs()
+        for _week, d in dirs:
+            try:
+                f = json.load(open(os.path.join(d, CHECK_FILE), encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            for rec in (f or {}).get("items") or []:
+                if isinstance(rec, dict) and isinstance(rec.get("item"), dict) and source_id in [rec.get("id"), *(rec.get("also") or [])]:
+                    return rec
+        for _week, d in dirs:
+            try:
+                feed = json.load(open(os.path.join(d, "feed.json"), encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            entry = next((e for e in feed if isinstance(e, dict) and e.get("id") == source_id), None)
+            if entry is None:
+                continue
+            raw, raw_dir = self._raw_item(source_id)
+            if raw is None:
+                continue
+            try:
+                gate = (json.load(open(os.path.join(d, "gate.json"), encoding="utf-8")) or {}).get(entry.get("url")) or {}
+            except (OSError, ValueError):
+                gate = {}
+            hits = gate.get("slots") or []
+            return {"id": source_id, "title": entry.get("title") or "", "url": entry.get("url") or raw.get("url") or "", "source": raw.get("source") or "",
+                    "model": next((h.get("model") for h in hits if h.get("model")), "") or "", "reason": gate.get("reason") or "",
+                    "slots": [{"id": h.get("slot"), "name": h.get("name"), "repo": h.get("repo"), "role": h.get("role"), "component": list(h.get("component") or [])}
+                              for h in hits if h.get("slot")],
+                    "item": check_item(raw, raw_dir)}
+        return None
+
+    def rejected_drafts(self):
+        """기각한 detect 초안 · 후보 목록 (최근 순) — 줄은 (항목, 소식) 하나. 취소했으면 그 뒤에 만든 새 초안(같은 소식을 담은 다른 detect 항목)을 붙인다."""
+        ctx = self.ctx()
+        recs = hitl.rejected_items(ctx)
+        if not recs:
+            return {"items": []}
+        d = hitl.items_dir(ctx)
+        items = {}
+        for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if name.endswith(".yaml"):
+                try:
+                    it = hitl.read_item(ctx, name[:-5], readonly=True) or {}
+                except (hitl.ItemInvalid, hitl.HitlError):
+                    continue
+                if it.get("kind") == "detect" and it.get("sources"):
+                    items[it["id"]] = it
+        out = []
+        for r in recs:
+            labels = {x.get("id"): x.get("model") or x.get("id") for x in r["rows"]}
+            for src in r["sources"]:
+                cancelled = src in r["withdrawn"]
+                later = None
+                if cancelled and r["withdrawn_at"]:
+                    later = next((i for i, it in items.items() if i != r["id"] and src in (it.get("sources") or [])
+                                  and str(it.get("created") or "") >= str(r["withdrawn_at"])), None)
+                out.append({"item": r["id"], "source": src, "title": labels.get(src) or (r["title"] if len(r["sources"]) == 1 else src), "via": r["via"],
+                            "week": r["week"], "rejected_at": r["rejected_at"], "cancelled": cancelled,
+                            "cancelled_at": r["withdrawn_at"] if cancelled else None, "cancel_why": r["withdraw_why"] if cancelled else None, "new_item": later})
+        return {"items": out}
+
+    def redraft(self, item_id, source, why):
+        """기각 취소 + 그 소식 하나로 초안 한 건 (HYO-314). 소식을 고르지 않으면 항목의 첫 소식. 소식이 여럿이어도(「나머지 전부 기각」 기록) 고른 하나만 되살린다 —
+        나머지 기각은 그대로다. 이미 취소한 소식이면 취소는 건너뛰고 초안만 다시 돌린다 (실행이 실패한 뒤 재시도)."""
+        with self.lock:
+            ctx = self.ctx()
+            item = hitl.read_item(ctx, item_id, readonly=True) if hitl.ITEM_ID.match(item_id or "") else None
+            if item is None or item.get("kind") != "detect":
+                raise ServiceError(404, f"{item_id}: 기각한 detect 항목이 아니다")
+            ex = item.get("export") or {}
+            if ex.get("state") != "closed" or ex.get("reason") not in ("reject", "reject_withdrawn"):
+                raise ServiceError(409, f"{item_id}: 기각한 항목이 아니다 (export={ex.get('state')}/{ex.get('reason')}) — 승인한 초안은 ADR 상태 변경으로 바꾼다")
+            sources = list(item.get("sources") or [])
+            source = source or (sources[0] if sources else None)
+            if source not in sources:
+                raise ServiceError(404, f"{item_id}: 소식 {source!r}가 없다")
+            done = source in (item.get("withdrawn_sources") or [])
+            if not done:
+                if not (why or "").strip():
+                    raise ServiceError(400, "기각 취소 사유가 비었다")
+                try:
+                    r = hitl.withdraw_reject(ctx, item_id, why, sources=[source])
+                except hitl.HitlError as e:
+                    raise ServiceError(409, str(e))
+                self.log("reject_withdrawn", item_id, news=source, why=why.strip(), export=r.get("state"))
+            rec = self._find_candidate(source)
+            if rec is None:
+                self.log("redraft", item_id, news=source, outcome="no_source")
+                return {"outcome": "no_draft", "message": ("기각은 취소했지만 " if not done else "") + f"소식 원문을 못 찾았어요 ({source}) — radar-snapshots 주차 폴더에 없어요. 다음 detect가 다시 올릴 수 있어요"}
+            res = self._draft_one(rec, via="redraft", ref={"rejected": item_id, "source": source})
+            note = "" if rec.get("slots") else " · 이 소식의 자리 정보가 없어요 — 거르기가 다시 뺄 수 있어요"
+            out = {k: res[k] for k in ("outcome", "message", "new_item", "adr", "usage") if k in res}
+            out["message"] = ("기각을 취소했고 " if not done else "") + res["message"] + note
+            self.log("redraft", item_id, news=source, outcome=out["outcome"], new_item=out.get("new_item"), adr=out.get("adr"), usage=res["usage"],
+                     **({"error": res["err"]} if res["err"] else {}))
+            return out
 
     def _check_stub_script(self, rec, ctx):
         """스텁 모드의 「초안 만들기」 — 판단표에 없는 소식이면 그 줄로 후보 한 칸 · 초안 한 벌을 덧붙인다. 배관 확인용이다 (판단이 아니다).

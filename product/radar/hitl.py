@@ -1355,9 +1355,79 @@ def rejected_sources(ctx):
             continue
         ex = it.get("export") or {}
         if it.get("kind") == "detect" and ex.get("state") == "closed" and ex.get("reason") == "reject":
+            back = set(it.get("withdrawn_sources") or [])  # 기각 취소한 소식은 뺀다 (HYO-314) — 취소가 끝난 항목은 reason이 reject_withdrawn이라 아예 안 센다
             for s in it.get("sources") or []:
-                out.setdefault(s, it["id"])
+                if s not in back:
+                    out.setdefault(s, it["id"])
     return out
+
+
+def rejected_items(ctx):
+    """기각한 detect 항목(초안 기각 · 「확인 필요」 후보 기각) — 「기각 취소」 목록 (HYO-314). 최근 기각 먼저.
+    → [{id, via, week, title, sources, withdrawn, rejected_at, withdrawn_at, withdraw_why}] — withdrawn은 이미 취소한 소식."""
+    d, out = items_dir(ctx), []
+    if not os.path.isdir(d):
+        return out
+    for f in sorted(os.listdir(d)):
+        if not f.endswith(".yaml"):
+            continue
+        try:
+            it = read_item(ctx, f[:-5], readonly=True) or {}
+        except (ItemInvalid, HitlError):
+            continue
+        ex = it.get("export") or {}
+        if it.get("kind") != "detect" or ex.get("state") != "closed" or ex.get("reason") not in ("reject", "reject_withdrawn"):
+            continue
+        hist = it.get("history") or []
+        rej = next((h for h in reversed(hist) if h.get("reason") == "reject"), None)
+        wd = [h for h in hist if h.get("reason") == "reject_withdrawn"]
+        det = it.get("rejected") or {}
+        title = ", ".join(r.get("model") or r.get("id") for r in det.get("rows") or []) or (it.get("scope") or {}).get("technology") or it["id"]
+        out.append({"id": it["id"], "via": ex.get("via") or "draft", "week": det.get("week"), "title": title,
+                    "sources": list(it.get("sources") or []), "withdrawn": list(it.get("withdrawn_sources") or []),
+                    "rejected_at": (rej or {}).get("at") or it.get("updated") or it.get("created"),
+                    "withdrawn_at": (wd[-1].get("at") if wd else None), "withdraw_why": (wd[-1].get("why") if wd else None),
+                    "rows": [dict(r) for r in det.get("rows") or []]})
+    out.sort(key=lambda r: r["rejected_at"] or "", reverse=True)
+    return out
+
+
+def withdraw_reject(ctx, item_id, why, by="human", exporter=None, sources=None):
+    """기각을 취소한다 (HYO-314) — 닫힌 detect 항목(export closed · reason reject)의 소식을 다시 detect가 받게 한다.
+    기록은 지우지 않는다: lifecycle은 CLOSED 그대로, history에 `reject_withdrawn` 사건(사유 · 누가 · 어느 소식)을 덧붙인다 — 원래 기각 기록이 남는다.
+    sources가 없으면 항목의 소식 전부, 있으면 그 소식만(「나머지 전부 기각」 한 기록에서 하나만 되살릴 때). 일부만이면 export.reason은 reject 그대로고
+    withdrawn_sources에 쌓이며, 전부 취소되면 export.reason = reject_withdrawn. 이미 취소한 소식 · 기각 아닌 항목은 오류.
+    기록은 `reject_sources`처럼 별도 파일 하나를 커밋한다. 승인은 이 길로 취소하지 않는다 — ADR 파일이 남아 ADR 상태 변경으로 바꾼다."""
+    ex = exporter or exporter_for(ctx)
+    why = (why or "").strip()
+    if not why:
+        raise HitlError(f"{item_id}: 기각 취소 사유가 비었다")
+    item = read_item(ctx, item_id)
+    if item is None:
+        raise HitlError(f"{item_id}: 별도 파일이 없다")
+    e = item.get("export") or {}
+    if item.get("kind") != "detect" or e.get("state") != "closed" or e.get("reason") != "reject":
+        raise HitlError(f"{item_id}: 기각한 detect 항목이 아니다 (kind={item.get('kind')} export={e.get('state')}/{e.get('reason')}) — 이미 취소했거나 승인한 항목이다")
+    have = list(item.get("sources") or [])
+    done = set(item.get("withdrawn_sources") or [])
+    want = list(dict.fromkeys(sources)) if sources else [s for s in have if s not in done]
+    bad = [s for s in want if s not in have]
+    if bad:
+        raise HitlError(f"{item_id}: 이 항목의 소식이 아니다 — {bad}")
+    again = [s for s in want if s in done]
+    if again:
+        raise HitlError(f"{item_id}: 이미 기각을 취소했다 — {again}")
+    if not want:
+        raise HitlError(f"{item_id}: 취소할 소식이 없다")
+    done |= set(want)
+    item["withdrawn_sources"] = [s for s in have if s in done]
+    if all(s in done for s in have):
+        e["reason"] = "reject_withdrawn"
+        item["export"] = e
+    item["history"].append(_event(ctx, to="CLOSED", reason="reject_withdrawn", by=by, why=why, sources=want))
+    save_item(ctx, item)
+    res = ex.publish([_rel(ctx, item_path(ctx, item_id))], f"{item_id}: 기각 취소 — 소식 {', '.join(want)}\n\n사유: {why}\nitem: {item_id}\n")
+    return {**res, "outcome": "reject_withdrawn", "item": item_id, "sources": want}
 
 
 def reject_sources(ctx, item_id, sources, *, via, detail=None, exporter=None):

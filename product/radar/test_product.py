@@ -620,5 +620,68 @@ with tempfile.TemporaryDirectory() as td9:
     check("9 C 로더 = safe_load와 같은 해석 (날짜 · 따옴표 없는 값)", h9.yaml_load("d: 2026-12-11\nv: 1.10\nn: no\nz: ~\ns: '2026-12-11'\n")
           == yaml.safe_load("d: 2026-12-11\nv: 1.10\nn: no\nz: ~\ns: '2026-12-11'\n"))
 
+# 10 HYO-314 — 기각 취소
+print("10. 기각 취소 (HYO-314)")
+from radar.export import LocalExporter  # noqa: E402
+
+with tempfile.TemporaryDirectory() as td10:
+    c10 = Ctx(radar_py="x", env={}, adr_dir=os.path.join(td10, "docs", "adr"), targets={}, dry_run=True, now="2026-12-11T09:00:00+09:00")
+    ex10 = LocalExporter(td10)
+    # 초안 기각과 같은 모양 — 닫힌 detect, export closed/reject, 소식 하나
+    d10 = h9.new_item(c10, "dr-1", "detect", "CLOSED")
+    d10["sources"] = ["hf:a/one"]
+    d10["export"] = {"state": "closed", "reason": "reject"}
+    d10["scope"] = {"technology": "one"}
+    d10["history"].append({"at": "2026-12-01T00:00:00+09:00", "to": "CLOSED", "reason": "reject", "by": "human"})
+    h9.save_item(c10, d10)
+    h9.reject_sources(c10, "ck-1", ["hf:a/two", "hf:a/three"], via="check", detail={"week": "2026-W48", "rows": [{"id": "hf:a/two", "model": "two"}, {"id": "hf:a/three", "model": "three"}]}, exporter=ex10)
+    d10b = h9.new_item(c10, "ap-1", "detect", "DONE")  # 승인한 초안
+    d10b["sources"] = ["hf:a/ok"]
+    d10b["export"] = {"state": "exported"}
+    h9.save_item(c10, d10b)
+    check("10 기각한 소식이 기억에 있다", set(h9.rejected_sources(c10)) == {"hf:a/one", "hf:a/two", "hf:a/three"})
+    check("10 목록: 기각 항목 둘 (승인한 것은 없다) · via", {r["id"]: r["via"] for r in h9.rejected_items(c10)} == {"dr-1": "draft", "ck-1": "check"})
+    check("10 목록 제목: check는 모델 이름 · draft는 기술", {r["id"]: r["title"] for r in h9.rejected_items(c10)} == {"dr-1": "one", "ck-1": "two, three"})
+    raised = {}
+    for name, args in (("승인 항목", ("ap-1", "사유")), ("없는 항목", ("nope-1", "사유")), ("사유 없음", ("dr-1", "  "))):
+        try:
+            h9.withdraw_reject(c10, *args, exporter=ex10)
+            raised[name] = False
+        except h9.HitlError:
+            raised[name] = True
+    check("10 승인 항목 · 없는 항목 · 사유 없음은 거부", all(raised.values()), raised)
+    r = h9.withdraw_reject(c10, "dr-1", "W48 기각을 시험해 보고 싶다", exporter=ex10)
+    it10 = h9.read_item(c10, "dr-1")
+    check("10 취소: 결과 · lifecycle CLOSED 그대로 · export.reason = reject_withdrawn", r["outcome"] == "reject_withdrawn" and it10["lifecycle"] == "CLOSED"
+          and it10["export"] == {"state": "closed", "reason": "reject_withdrawn"}, (r, it10["export"]))
+    check("10 취소: 원래 기각 사건이 history에 남고 취소 사건(사유 · 누가 · 소식)이 덧붙는다",
+          [h["reason"] for h in it10["history"]] == ["reject", "reject_withdrawn"] and it10["history"][1]["why"] == "W48 기각을 시험해 보고 싶다"
+          and it10["history"][1]["by"] == "human" and it10["history"][1]["sources"] == ["hf:a/one"], it10["history"])
+    check("10 취소한 소식은 기억에서 빠진다", "hf:a/one" not in h9.rejected_sources(c10) and "hf:a/two" in h9.rejected_sources(c10))
+    try:
+        h9.withdraw_reject(c10, "dr-1", "또", exporter=ex10)
+        twice = False
+    except h9.HitlError:
+        twice = True
+    check("10 두 번째 취소는 거부", twice)
+    # 소식 하나만 — 「나머지 전부 기각」 기록에서 하나를 되살린다
+    h9.withdraw_reject(c10, "ck-1", "하나만", exporter=ex10, sources=["hf:a/three"])
+    ck = h9.read_item(c10, "ck-1")
+    check("10 일부 취소: 그 소식만 빠지고 나머지 기각은 남는다 · reason은 reject 그대로", set(h9.rejected_sources(c10)) == {"hf:a/two"}
+          and ck["export"]["reason"] == "reject" and ck["withdrawn_sources"] == ["hf:a/three"])
+    try:
+        h9.withdraw_reject(c10, "ck-1", "또", exporter=ex10, sources=["hf:a/three"])
+        again = False
+    except h9.HitlError:
+        again = True
+    try:
+        h9.withdraw_reject(c10, "ck-1", "남의", exporter=ex10, sources=["hf:a/zzz"])
+        alien = False
+    except h9.HitlError:
+        alien = True
+    check("10 이미 취소한 소식 · 항목에 없는 소식은 거부", again and alien)
+    h9.withdraw_reject(c10, "ck-1", "마저", exporter=ex10)
+    check("10 남은 소식까지 취소하면 reject_withdrawn · 기억 비었다", h9.read_item(c10, "ck-1")["export"]["reason"] == "reject_withdrawn" and not h9.rejected_sources(c10))
+
 print(f"\n{'FAILED ' + str(len(fails)) if fails else 'all passed'}")
 sys.exit(1 if fails else 0)

@@ -12,6 +12,7 @@ import {
   Play,
   ScrollText,
   Sun,
+  Undo2,
   Zap
 } from 'lucide-react'
 import type { Flow, Job } from '@renderer/lib/api'
@@ -21,7 +22,7 @@ import type { RadarInfo, ThemeSource } from '../../../shared'
 import { COPY } from '../../../copy'
 import { EngineStatus } from './EngineStatus'
 
-export type View = 'inbox' | 'weekList' | 'decisions' | 'topics' | 'runs'
+export type View = 'inbox' | 'weekList' | 'decisions' | 'topics' | 'rejected' | 'runs'
 
 export type RunState = {
   active: Job | null // detect · revisit 작업이 접수됐거나 도는 중
@@ -259,6 +260,12 @@ export function Sidebar({
           icon={<Flame size={16} />}
           label={COPY.term.topics}
           onClick={() => onView('topics')}
+        />
+        <NavItem
+          active={view === 'rejected'}
+          icon={<Undo2 size={16} />}
+          label={COPY.term.rejected}
+          onClick={() => onView('rejected')}
         />
         <NavItem
           active={view === 'runs'}
