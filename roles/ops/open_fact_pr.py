@@ -96,7 +96,15 @@ def execute(a):
             print('dry-run — push · gh 호출 없음')
             return 0
         if git(clone, 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'):
-            print('같은 주 브랜치가 이미 있다')
+            message = '같은 주 브랜치가 이미 있다'
+            try:
+                lines = (act / 'attempts.jsonl').read_text(encoding='utf-8').splitlines()
+                last = json.loads(next(line for line in reversed(lines) if line.strip()))
+                if isinstance(last, dict) and last.get('status') == 'pr_create_failed':
+                    message += ' — 지난 실행에서 push만 되고 PR 생성이 실패했다. 브랜치로 PR을 직접 열거나 브랜치를 지운 뒤 다시 실행한다'
+            except (OSError, ValueError, StopIteration):
+                pass
+            print(message)
             return 2
         pr = GhPr.for_root(clone, gh=a.gh)
         if pr is None:
@@ -114,13 +122,29 @@ def execute(a):
         if sum(bool(x.get('url')) for x in rows) >= p['limits']['max_prs_per_week']:
             print('주간 PR 한도 초과')
             return 2
-        git(clone, '-c', 'user.name=Decision Radar', '-c', 'user.email=noreply@openai.com', 'commit', '-m', title)
+        try:
+            identity = [git(clone, 'config', '--get', key) for key in ('user.name', 'user.email')]
+            if not all(identity):
+                raise ValueError('빈 커밋 신원')
+        except ValueError:
+            raise ValueError('git user.name · user.email이 설정돼 있지 않다 — 커밋하지 않았다') from None
+        git(clone, 'commit', '-m', title)
         git(clone, 'push', 'origin', f'HEAD:refs/heads/{branch}')
-        result = {**pr.create(branch, 'main', title, body), 'week': a.week, 'facts': len(props)}
+        try:
+            result = {**pr.create(branch, 'main', title, body), 'week': a.week, 'facts': len(props)}
+        except (ExportRefused, RuntimeError, OSError, ValueError, json.JSONDecodeError) as e:
+            result = {'week': a.week, 'branch': branch, 'facts': len(props),
+                      'status': 'pr_create_failed', 'error': str(e)[:300]}
         act.mkdir(parents=True, exist_ok=True)
         (act / 'result.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         with attempts.open('a', encoding='utf-8') as stream:
             stream.write(json.dumps(result, ensure_ascii=False) + '\n')
+        if result.get('status') == 'pr_create_failed':
+            print(f'push는 됐고 PR은 만들지 못했다 — 브랜치 {branch}가 origin에 남아 있다.')
+            print(' '.join(result['error'].splitlines()))
+            print(f'gh pr create --head {branch} --base main --title "{title}"')
+            print('자동 재시도 · 삭제는 하지 않는다.')
+            return 3
         print(result['url'])
         return 0
 
