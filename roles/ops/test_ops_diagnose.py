@@ -730,10 +730,26 @@ def test_code_rule_prerelease_overrides_model_and_spares_llama_builds():
     same = {"triage": [{"item": "i1", "suggestion": "reject_candidate", "rule": "prerelease", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
     diagnose.apply_code_rules(same, ev)
     assert "model_suggestion" not in same["triage"][0] and same["triage"][0]["set_by"] == "code"   # 같은 답이면 모델 칸 없음
+    # 반대 방향 — 코드가 아니라고 본 항목(code_rule 없음)에 모델이 prerelease를 고르면 unsure로 내린다 (W48 llama.cpp b12591)
+    rev = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "prerelease", "reasons": [{"quote": '"prerelease": true', "file": "f"}]}]}
+    assert diagnose.apply_code_rules(rev, ev) == 1
+    r2 = rev["triage"][0]
+    assert (r2["suggestion"], r2["rule"], r2["reasons"], r2["model_suggestion"], r2["model_rule"], r2["set_by"]) == ("unsure", "other", [], "reject_candidate", "prerelease", "code"), r2
+    assert "prerelease를 골랐지만" in r2["code_note"], r2
+    # paid_api는 기각 이유가 아니라 알림 (12/11 사용자) — keep으로 올려 두고 비용 근거 인용은 남긴다
+    paid = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "paid_api", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
+    assert diagnose.apply_code_rules(paid, ev) == 1
+    p2 = paid["triage"][0]
+    assert (p2["suggestion"], p2["rule"], p2["model_rule"], p2["set_by"], len(p2["reasons"])) == ("keep", "none", "paid_api", "code", 1), p2
+    assert p2["code_note"] == act.NOTICE_RULES["paid_api"]
+    other = {"triage": [{"item": "i2", "suggestion": "reject_candidate", "rule": "slot_mismatch", "reasons": [{"quote": "x" * 8, "file": "f"}]}]}
+    assert diagnose.apply_code_rules(other, ev) == 0 and "set_by" not in other["triage"][0]    # 코드 몫이 아닌 이유는 그대로
+    out["triage"].append(p2)
     md = diagnose.render_md({"week": WEEK, "diagnoses": [], "triage": out["triage"], "unknown": [], "lookups": []},
                             {"week": WEEK, "flags": [], "app_runs": {"window": {"from": "2026-12-08T00:00", "to": "2026-12-15T00:00"}}},
                             {"files": {}, "items": {}, "withheld": [], "missing": [], "notes": [], "totals": {"files": 0, "bytes": 0}})
     assert "코드가 정함 — 모델은 keep · none" in md and "prerelease" in md
+    assert "비용 알림" in md and "코드가 정함 — 모델은 reject_candidate · paid_api" in md and "「xxxxxxxx」" in md   # 알림 + 비용 근거 인용이 같이 보인다
     # 실제 W47 재현 증거가 있으면 — openai-agents alpha 초안에 code_rule이 붙는다 (llama.cpp 초안에는 안 붙는다)
     src = REPLAY_ROOT / "2026-W47-t1" / "diagnose" / "evidence" / "triage"
     if src.is_dir():
