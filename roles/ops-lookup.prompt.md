@@ -20,4 +20,8 @@
 ## 지킬 것
 - 질문에 답이 되는 문장이 원문에 **직접** 있을 때만 사실로 낸다. 짐작 · 기억 · 검색 요약으로 채우지 않는다
 - 열기 예산이 작다(질문마다 한두 번) — 공식 문서 · 모델 카드 · 릴리스 페이지처럼 한 번에 답이 있는 곳을 먼저 연다
+- Hugging Face · GitHub은 화면 페이지 대신 **원문 주소**를 연다 — 화면 페이지는 글로 바꾸면 앞쪽이 메뉴 조각이라 본문이 뒤로 밀린다
+  - HF 모델 카드: `https://huggingface.co/<조직>/<모델>/raw/main/README.md`
+  - GitHub README · 파일: `https://raw.githubusercontent.com/<소유자>/<repo>/HEAD/<경로>` (README는 `README.md`)
+  - 인용의 `source_url`은 실제로 연 그 원문 주소를 쓴다
 - 열 수 없는 사이트(거절 · 차단)는 우회하지 않는다 — `unresolved`에 적는다

@@ -35,12 +35,12 @@ TODAY = dt.date.today()
 
 FABLE_URL = "https://support.anthropic.com/en/articles/fable-5-2-plans"
 FABLE_QUOTE = "It is not included in the Claude Pro plan."
-NEMO_URL = "https://huggingface.co/nvidia/nemotron-3-5-rerank-1b-bf16"
+NEMO_URL = "https://huggingface.co/nvidia/nemotron-3-5-rerank-1b-bf16/raw/main/README.md"   # HF 모델 카드는 raw README(마크다운 원문)로 연다 — 모델 페이지 HTML은 앞쪽이 메뉴 조각이다 (프롬프트 「HF · GitHub은 원문 주소」)
 NEMO_QUOTE = "The bfloat16 transformers example requires a CUDA GPU"
 RESPONSES = {
     FABLE_URL: {"content_type": "text/html; charset=utf-8", "body": "<html><head><script>var ignored = 'SCRIPT-NOISE';</script></head><body><h1>Claude Fable 5.2 plans</h1>"
                                                                       "<p>Claude Fable 5.2 is available on the Max and Team plans.</p><p>" + FABLE_QUOTE + "</p></body></html>"},
-    NEMO_URL: {"content_type": "text/html", "body": "<html><body><h1>nemotron-3-5-rerank-1b-bf16</h1><p>" + NEMO_QUOTE + " (compute capability 8.0 or higher).</p></body></html>"},
+    NEMO_URL: {"content_type": "text/plain; charset=utf-8", "body": "---\nlicense: other\n---\n\n# nemotron-3-5-rerank-1b-bf16\n\n" + NEMO_QUOTE + " (compute capability 8.0 or higher).\n"},
     "https://github.com/a/redir-out": {"status": 302, "location": "https://evil.example.com/x", "body": ""},
     "https://github.com/a/redir-ok": {"status": 302, "location": "https://raw.githubusercontent.com/a/ok.txt", "body": ""},
     "https://raw.githubusercontent.com/a/ok.txt": {"content_type": "text/plain", "body": "plain text body from raw host"},
