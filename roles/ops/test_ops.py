@@ -362,6 +362,38 @@ def test_dry_run_writes_nothing():
     assert rc == 0 and not out.exists() and w.calls() == []
 
 
+def test_path_particles_keep_membership_check():
+    from roles.ops.fake_cli import build
+    f = World().facts()
+    f["legal"]["korean_path"] = "~/폴더/파일.md"
+    for path in (f"legal/{WEEK}/index.json", "~/폴더/파일.md"):
+        r = build(f)
+        r["sections"][-1]["lines"] = [{"text": f"{path}이 있다", "src": ["legal"]}]
+        assert check_report.check_data(r, f) == [], check_report.check_data(r, f)
+        r["sections"][-1]["lines"][0]["text"] = f"{path}이."
+        assert check_report.check_data(r, f) == []
+    r["sections"][-1]["lines"][0]["text"] = f"legal/{WEEK}/missing.json이 있다"
+    assert any("경로" in e for e in check_report.check_data(r, f))
+
+
+def test_chain_summary_numbers_are_citable_but_not_invented():
+    from roles.ops.fake_cli import build
+    w = World()
+    d = json.loads(w.last.read_text())
+    d["steps"] = [{"name": "collect", "ok": True}] * 13 + [{"name": "skill", "ok": True, "skipped": True}] * 7 + [{"name": "slots", "ok": False}] * 9
+    w.last.write_text(json.dumps(d), encoding="utf-8")
+    f = w.facts()
+    assert f["chain"]["summary"] == {"total": 29, "ok": 13, "skipped": 7, "failed": 9}
+    r = build(f)
+    r["sections"][0]["lines"] = [{"text": "전체 29단계 · ok 13 · skipped 7 · failed 9", "src": ["chain"]}]
+    assert check_report.check_data(r, f) == [], check_report.check_data(r, f)
+    r["sections"][0]["lines"][0]["text"] = "전체 987654단계"
+    assert any("숫자 987654" in e for e in check_report.check_data(r, f))
+    f["sources"]["unrelated"] = {"kind": "별도 출처", "where": None, "present": False}
+    r["sections"][0]["lines"] = [{"text": "29단계", "src": ["unrelated"]}]
+    assert any("숫자 29" in e for e in check_report.check_data(r, f))
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0

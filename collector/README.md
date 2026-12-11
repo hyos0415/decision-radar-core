@@ -11,6 +11,8 @@ python collector/tests/test_collector.py                                    # �
 
 **정기 실행 (2026-10-02~)**: 화 16:00 전체 · 목 16:00 AWS만. `--out` 없이 돌면 `collector/out/<UTC 시각>-<label>/`에 쌓인다. 화요일 작업은 **한 줄 `python -m collector.weekly`** — 수집 → 얼림(push) → 등급 → 관문 → detect 입력 → revisit 출처 → 게시 (HYO-99 3단계 · HYO-159). 사슬은 OS와 무관한 이 파이썬 한 곳에 있고, OS마다 다른 것은 예약 등록뿐이다. 예약 등록 스크립트는 macOS(launchd)만 있다 — Windows 작업 스케줄러용 `schedule_windows.ps1`은 2026-12-08에 뺐다(Windows 기기 없음, HYO-300). 다른 OS는 cron 등으로 `python -m collector.weekly`를 건다.
 
+운영 점검은 launchd 별도 작업으로 화요일 19:30에 `python -m roles.ops.weekly`를 실행한다(1단계 점검 → 2단계 진단 → 찾기, 첫 자동 실행 2026-12-15/W51). 기존 `python -m collector.schedule_mac --install`이 주간 사슬 · AWS · 운영 세 작업을 설치한다. 사슬(화 16:00) 뒤 앱 정기 detect · revisit가 돌아야 점검할 결과가 생기므로 사슬 단계와 분리했다. 앱이 꺼져 있으면 보고서에 「확인 못 함」으로 남는다.
+
 ```bash
 # macOS (launchd — 잠자기 중 놓친 실행은 깨어날 때 돈다). --print는 plist만 보여 준다 (어느 OS에서나)
 .venv/bin/python -m collector.schedule_mac --print

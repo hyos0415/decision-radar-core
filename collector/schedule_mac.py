@@ -1,4 +1,4 @@
-"""수집기 정기 실행을 macOS launchd에 등록한다 (화 주간 사슬 · 목 AWS 두 작업, HYO-99 3단계).
+"""정기 실행을 macOS launchd에 등록한다 (화 주간 사슬 · 목 AWS · 화 운영 점검).
 
   python -m collector.schedule_mac --print                       # plist만 출력 (기본, 어느 OS에서나)
   python -m collector.schedule_mac --check [--call]              # 예약 실행과 같은 환경으로 미리 확인 (등록 안 함)
@@ -6,6 +6,7 @@
   python -m collector.schedule_mac --remove
 
 - weekly = `python -m collector.weekly` (수집 → 얼림 → 등급 → 관문 → detect 입력 → 게시) · aws = AWS What's New만
+- ops = `python -m roles.ops.weekly` (화 19:30, 점검 → 진단 → 찾기). 운영 역할은 RADAR_AGENT와 무관하게 claude를 쓴다
 - launchd StartCalendarInterval: 잠자기 중 놓친 실행은 깨어날 때 돈다. Weekday는 일요일=0 (화=2, 목=4)
 - 파이썬은 <레포>/.venv/bin/python (anthropic·openai가 거기 있다). 출력: collector/out/last-<label>.log
 - launchd는 로그인 셸의 PATH를 읽지 않는다 (`/usr/bin:/bin:/usr/sbin:/sbin`만). 그래서 설치할 때 `claude` 절대 경로를 찾아
@@ -34,7 +35,8 @@ from pipeline import agent as radar_agent  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 DAYS = {"sunday": 0, "monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6}
-LABELS = {"weekly": "com.decision-radar.collector-weekly", "aws": "com.decision-radar.collector-aws"}
+LABELS = {"weekly": "com.decision-radar.collector-weekly", "aws": "com.decision-radar.collector-aws",
+          "ops": "com.decision-radar.ops-weekly"}
 BASE_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 LAUNCHD_KEEP = ("HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK")   # launchd가 사용자 작업에 주는 것 — 나머지 셸 변수는 없다
 SUBSCRIPTION = "claude.ai"                                      # desktop/backend/engine_status.py와 같다
@@ -103,10 +105,11 @@ def launch_env(claude=None, codex=None, codex_model=None):
 
 
 def build(repo, kind, day, at, claude=None, codex=None, codex_model=None):
-    """plist 사전 하나. kind = weekly | aws."""
+    """plist 사전 하나. kind = weekly | aws | ops."""
     repo = Path(repo)
     py = str(repo / ".venv" / "bin" / "python")
     args = {"weekly": [py, "-m", "collector.weekly"],
+            "ops": [py, "-m", "roles.ops.weekly"],
             "aws": [py, "-m", "collector.run", "--label", "aws", "--sources", "vendor", "--only", "aws-bedrock"]}[kind]
     h, m = parse_time(at)
     log = str(repo / "collector" / "out" / f"last-{kind}.log")
@@ -121,9 +124,10 @@ def build(repo, kind, day, at, claude=None, codex=None, codex_model=None):
     }
 
 
-def plists(a, repo=REPO, claude=None, codex=None, codex_model=None):
+def plists(a, repo=REPO, claude=None, codex=None, codex_model=None, ops_claude=None):
     return {"weekly": build(repo, "weekly", a.weekly_day, a.weekly_time, claude, codex, codex_model),
-            "aws": build(repo, "aws", a.aws_day, a.aws_time, claude, codex, codex_model)}
+            "aws": build(repo, "aws", a.aws_day, a.aws_time, claude, codex, codex_model),
+            "ops": build(repo, "ops", getattr(a, "ops_day", "Tuesday"), getattr(a, "ops_time", "19:30"), ops_claude or claude, codex, codex_model)}
 
 
 def check_env(claude=None, base=None, codex=None, codex_model=None):
@@ -185,6 +189,18 @@ def check(repo=REPO, call=False, runner=subprocess.run, base=None, agent_name=No
         if call:
             p, out = probe([codex, "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-s", "read-only", "ok라고만 답해"], timeout=180)
             rows.append(("codex exec 호출 (구독 세션 1)", p is not None and p.returncode == 0 and bool(out), out))
+    if agent_name == "codex":
+        # 운영 역할은 RADAR_AGENT와 무관하게 기존 claude 실행기를 쓴다.
+        ops_claude = find_claude(base)
+        rows.append(("ops claude 경로", bool(ops_claude), ops_claude or "못 찾음 — RADAR_CLAUDE_BIN=<절대 경로>"))
+        if ops_claude:
+            env.update(launch_env(ops_claude, codex))
+            p, out = probe([ops_claude, "auth", "status", "--json"])
+            try:
+                method = json.loads(p.stdout).get("authMethod") if p is not None and p.returncode == 0 else None
+            except (ValueError, AttributeError):
+                method = None
+            rows.append(("ops 구독 로그인", method == SUBSCRIPTION, out))
     for name, root in git_remotes(repo).items():
         if not Path(root).is_dir():
             rows.append((f"git 원격: {name}", False, f"폴더 없음 {root}"))
@@ -212,10 +228,11 @@ def install(a, repo=REPO):
         raise SystemExit(f".venv가 없다: {Path(repo) / '.venv' / 'bin' / 'python'}")
     codex = require_codex() if a.agent == "codex" else None
     claude = None if codex else require_claude()
+    ops_claude = require_claude() if codex else claude
     cmodel = radar_agent._get(radar_agent.CODEX_MODEL_ENV, None) if codex else None
     agents_dir().mkdir(parents=True, exist_ok=True)
     dom = f"gui/{os.getuid()}"
-    for kind, pl in plists(a, repo, claude, codex, cmodel).items():
+    for kind, pl in plists(a, repo, claude, codex, cmodel, ops_claude).items():
         f = agents_dir() / f"{pl['Label']}.plist"
         _launchctl("bootout", f"{dom}/{pl['Label']}")            # 이미 있으면 갱신 — 없으면 실패해도 된다
         f.write_bytes(plistlib.dumps(pl))
@@ -252,6 +269,8 @@ def main(argv=None):
     ap.add_argument("--weekly-time", default="16:00")
     ap.add_argument("--aws-day", default="Thursday")
     ap.add_argument("--aws-time", default="16:00")
+    ap.add_argument("--ops-day", default="Tuesday")
+    ap.add_argument("--ops-time", default="19:30")
     a = ap.parse_args(argv)
     a.agent = a.agent or radar_agent.current()
     if a.install:
@@ -274,7 +293,8 @@ def main(argv=None):
             print("<!-- codex를 못 찾았다 — --install은 거부된다 (RADAR_CODEX_BIN=<절대 경로>) -->")
         elif a.agent == "claude" and not claude:
             print("<!-- claude를 못 찾았다 — --install은 거부된다 (RADAR_CLAUDE_BIN=<절대 경로>) -->")
-        for kind, pl in plists(a, claude=claude, codex=codex, codex_model=radar_agent._get(radar_agent.CODEX_MODEL_ENV, None) if codex else None).items():
+        for kind, pl in plists(a, claude=claude, codex=codex, codex_model=radar_agent._get(radar_agent.CODEX_MODEL_ENV, None) if codex else None,
+                               ops_claude=find_claude() if a.agent == "codex" else claude).items():
             print(f"<!-- {kind} -->\n{plistlib.dumps(pl).decode('utf-8')}")
     return 0
 

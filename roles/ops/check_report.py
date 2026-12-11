@@ -83,6 +83,7 @@ def _check_text(label, text, cited, ix, errs):
         errs.append(f"{label}: 낱말 {w!r}가 facts에 없다 — {text[:60]!r}")
     for p in PATHISH.findall(text):
         p = p.strip(".")
+        p = re.sub(r"(\.[A-Za-z0-9]{1,5})[가-힣]+$", r"\1", p)
         if (p.count("/") >= 2 or re.search(r"\.\w{1,5}$", p)) and p not in ix["blob"]:
             errs.append(f"{label}: 경로 {p!r}가 facts에 없다")
     for m in SEQ.findall(text):
