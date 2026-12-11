@@ -237,8 +237,8 @@
   }
  },
  "sources_sha256": {
-  "ontology.ttl": "87829c4584907b356229856d99689d0b5d07997e2a3e2bc69c7ff606fc9de6e2",
-  "shapes.ttl": "b01cb8ca41d91c28ed9f5adb765b9656b05ec7f302bef5f20a439f90808b23e1",
+  "ontology.ttl": "be00729595c398ab8df16b5de38825afa1f5791909a3dc836e25da6e2e2ce292",
+  "shapes.ttl": "45067ec6cf6090ee48894ac82a806f30ae3c656b2ff7072ebb3580b0549aecf0",
   "sources.ttl": "046f98013dbe474efa6472f58cd170407e39b33f09f6672fcb3b7830104a85ca"
  },
  "version": 1

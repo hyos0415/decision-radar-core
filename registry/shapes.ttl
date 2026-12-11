@@ -127,3 +127,70 @@ radar:ChannelShape a sh:NodeShape ;
             }
         """ ;
     ] .
+
+# ── 사실 (HYO-306) — 데이터는 ADR repo radar-facts.yaml(YAML-LD), 여기는 모양 검사만 ──
+# 칸마다 정확히 하나. 날짜는 xsd:date(형식이 틀리면 datatype이 걸린다), 확인일 < 유효 기간 끝.
+# 코드가 따로 보는 것(registry/facts.py): 출처 host가 찾기 정책 허용 도메인 안 · 유효 기간 ≤ 확인일 + 180일 · @id 중복 · @context 모양.
+
+radar:FactShape a sh:NodeShape ;
+    sh:targetClass radar:Fact ;
+    sh:property [
+        sh:path radar:about ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^[^ ](.*[^ ])?$" ;
+        sh:message "about은 정확히 하나 — 언어 태그 없는 글, 앞뒤 공백 없음" ;
+    ] ;
+    sh:property [
+        sh:path radar:technology ;
+        sh:maxCount 1 ;
+        sh:nodeKind sh:IRI ;
+        sh:class radar:Technology ;
+        sh:message "technology는 많아야 하나, 같은 폴더 radar-technologies.yaml에 등록된 기술이다" ;
+    ] ;
+    sh:property [
+        sh:path radar:claim ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^[^ ](.*[^ ])?$" ;
+        sh:message "claim은 정확히 하나 — 한 줄 글, 앞뒤 공백 없음" ;
+    ] ;
+    sh:property [
+        sh:path radar:source ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:nodeKind sh:IRI ;
+        sh:pattern "^https://[^ ]+$" ;
+        sh:message "source는 정확히 하나 — https 주소" ;
+    ] ;
+    sh:property [
+        sh:path radar:quote ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 12 ;
+        sh:message "quote는 정확히 하나 — 12글자 이상의 원문 인용" ;
+    ] ;
+    sh:property [
+        sh:path radar:checked ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:date ;
+        sh:lessThan radar:validUntil ;
+        sh:message "checked는 정확히 하나 — YYYY-MM-DD, validUntil보다 앞선 날" ;
+    ] ;
+    sh:property [
+        sh:path radar:validUntil ;
+        sh:minCount 1 ; sh:maxCount 1 ;
+        sh:datatype xsd:date ;
+        sh:message "validUntil은 정확히 하나 — YYYY-MM-DD" ;
+    ] ;
+    sh:property [
+        sh:path radar:foundBy ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "foundBy는 많아야 하나 — 글" ;
+    ] ;
+    sh:property [
+        sh:path radar:lookup ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:message "lookup은 많아야 하나 — 글" ;
+    ] .

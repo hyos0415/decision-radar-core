@@ -15,6 +15,15 @@ python .claude/skills/jhs-decisions/scripts/radar.py validate ../adr/docs/adr  #
 
 새 ADR의 technology가 분류에 없으면 `radar.py validate`가 그 ADR에 경고를 낸다. 같은 기술의 다른 이름이면 그 개체의 `alt`(자유 문구는 `hidden`)에, 새 기술이면 개체를 하나 더한다. 분류에 없는 이름은 `radar.py match`가 정규화 규칙으로만 비교한다.
 
+## 찾은 사실은 ADR repo `radar-facts.yaml`에 있다 (HYO-306)
+
+운영 역할의 찾기 세션이 공개 웹에서 찾은 사실(출처 · 원문 인용 · 확인일 · 유효 기간)은 ADR repo 루트 `radar-facts.yaml`(YAML-LD)이 원본이다 — 기술 분류와 같은 나눔이다(데이터는 ADR repo, 여기는 스키마 `Fact` · `FactShape`와 검사 `facts.py`). 등록부 빌드에는 넣지 않았다. 설계 `docs/design/role-ops.md` §9.
+
+```bash
+.venv/bin/python -m registry.facts ../adr/radar-facts.yaml     # SHACL + 코드 검사 (허용 도메인 · 180일 · @id · @context)
+.venv/bin/python -m roles.ops.record_facts --week 2026-W50 --adr ../adr [--dry-run]   # 찾기 제안을 줄 단위로 덧붙인다 (커밋 · PR은 하지 않는다)
+```
+
 | 파일 | 무엇 | 누가 고치나 |
 |---|---|---|
 | `sources.ttl` | 출처 원본 (Turtle) | 사람 |

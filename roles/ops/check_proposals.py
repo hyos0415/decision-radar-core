@@ -14,6 +14,7 @@
      **D2에만 있는 낱말 금지**: 질문 · 이유에 있는 낱말(4자 이상 영숫자 · `._-`)이 D2 증거 파일(evidence-d2/)에 있고 D1 입력(facts.json · evidence/ 아래)에는 어디에도 없으면 실패한다.
      찾기 세션은 네트워크가 있으니 D2에서 온 말이 질문으로 밖에 나가면 안 된다 — 이유(오류 문구)에는 그 낱말을 쓰지 않는다(「D2에만 있는 낱말」이라고만)
   9. 모델이 쓰면 안 되는 것 — `d2` 칸(코드가 인용이 D2 파일에서 왔는지 보고 붙인다 · 3단계가 그 제안의 인용을 이슈 · PR에 싣지 않게) · `record_fact` 행동(찾기 세션의 통과한 사실에서 코드가 만든다)
+  10. 이미 아는 사실(HYO-306 순서 2) — 인용이 `evidence/known-facts.json`의 **만료된 사실(expired)에서만** 맞으면 실패한다(유효한 사실은 근거로 쓸 수 있다). 유효 · 만료는 코드가 오늘 날짜로 나눈 것이다
 
 넣지 않은 것(알고 둔다): 1단계의 영문 낱말 검사 — 첫 실제 실행 전에 멀쩡한 출력을 버릴 위험이 가장 큰 검사라, 진단은 인용 대조에 맡긴다.
 검사하지 않는 것: 인용이 가설을 **뒷받침하는지**(의미) · 한 자리 숫자 · 가설의 어조(단정 어휘 밖).
@@ -30,6 +31,7 @@ from roles.ops import actions as act  # noqa: E402
 from roles.ops import evidence as evmod  # noqa: E402   (키 모양 글자 검사 redact만)
 
 MUST = ("fault", "gap")
+KNOWN_FACTS = evmod.KNOWN_FACTS
 MIN_QUOTE = 6
 MAX_LOOKUPS = 5
 MAX_QUESTION = 120
@@ -70,7 +72,15 @@ def _is_str(x):
     return isinstance(x, str) and bool(x.strip())
 
 
-def _quotes(items, where, files, texts, errs):
+def known_split(text):
+    """evidence/known-facts.json의 글 → (유효 부분 글, 만료 부분 글) — 줄 `"expired": [`를 경계로 자른다(파일 모양은 evidence.known_facts: 만료가 끝).
+    줄 단위라 잘린 파일이어도 가른다. 경계가 없으면 전부 유효 부분으로 본다(만료 칸이 없다)."""
+    lines = (text or "").splitlines()
+    i = next((k for k, ln in enumerate(lines) if ln.startswith(' "expired": ')), None)
+    return ("\n".join(lines) if i is None else "\n".join(lines[:i]), "" if i is None else "\n".join(lines[i:]))
+
+
+def _quotes(items, where, files, texts, errs, split=None):
     if not isinstance(items, list):
         errs.append(f"{where}: 목록이어야 한다")
         return
@@ -88,6 +98,8 @@ def _quotes(items, where, files, texts, errs):
             continue
         if norm(quote) not in texts[f]:
             errs.append(f"{w}: 인용이 {f}에 없다 — {quote[:60]!r}")
+        elif split and f in split and norm(quote) not in split[f][0]:
+            errs.append(f"{w}: 인용이 {f}의 만료된 사실(expired)에서만 맞는다 — 만료된 사실은 근거가 아니다(필요하면 lookups로 다시 찾는다)")
 
 
 def check(root):
@@ -120,6 +132,11 @@ def check(root):
             errs.append(f"증거 파일 {f}가 실행 루트에 없다 — evidence.json과 어긋난다")
         else:
             texts[f] = norm(t)
+    split = {}
+    for f in files:
+        if f.endswith("/" + KNOWN_FACTS) and f in texts:
+            v, x = known_split(_read(root / f))
+            split[f] = (norm(v), norm(x))
     corpus = "\n".join(texts.values())
     raw_corpus = facts_text + ev_text + "\n".join(_read(root / f) or "" for f in files)
     nums = {float(t.replace(",", "")) for t in NUM.findall(raw_corpus)}
@@ -171,7 +188,7 @@ def check(root):
         if not isinstance(d["observed"], list) or not d["observed"]:
             errs.append(f"{w}: observed가 비었다 — 인용 없는 진단은 없다")
         else:
-            _quotes(d["observed"], f"{w}.observed", files, texts, errs)
+            _quotes(d["observed"], f"{w}.observed", files, texts, errs, split)
         if not isinstance(d["unknown"], list) or any(not isinstance(x, str) for x in d["unknown"]):
             errs.append(f"{w}: unknown은 글 목록이어야 한다")
         if not isinstance(d["proposed"], list):
@@ -224,7 +241,7 @@ def check(root):
                 errs.append(f"{w}: reject_candidate인데 rule이 none")
             if not isinstance(t["reasons"], list) or not t["reasons"]:
                 errs.append(f"{w}: reject_candidate는 reasons(인용)가 하나 이상이어야 한다 — 근거 없는 기각 후보는 없다")
-        _quotes(t["reasons"], f"{w}.reasons", files, texts, errs)
+        _quotes(t["reasons"], f"{w}.reasons", files, texts, errs, split)
     for it in sorted(items - set(got)):
         errs.append(f"초안 누락: {it} — 분류가 없다")
 
