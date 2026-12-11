@@ -300,3 +300,22 @@ YAML-LD, `radar-technologies.yaml`과 같은 결. 머리 주석(무엇 · 누가
 - **3단계 자동 PR** — `record_fact`(A2 · 에이전트)가 위 2를 부른 뒤 ADR repo에 브랜치 · PR을 연다(merge는 사람). 지금은 사람이 diff를 보고 직접 브랜치를 판다
 - **detect가 사실로 거르기** — detect가 초안을 올리기 전에 유효한 사실(Pro 구독 불가 · CUDA 전용)로 후보를 거른다. 이 PR 밖(detect는 건드리지 않았다)
 - 알고 둔 한계: `claim`이 `quote`에 **뒷받침되는지**(의미)는 검사하지 않는다(§8과 같다 — 사람이 PR에서 본다). `about`이 같은 정규화 이름이어도 서로 다른 판이면(예: 5.2 ↔ 5.20) 사람이 가른다. 같은 `about`·출처의 `claim`이 달라졌는지는 알리기만 한다
+
+## 10. 첫 실제 실행 — W50 재현 (2026-12-11, HYO-306 순서 3)
+
+W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 · 찾기 2. 출력은 `~/.decision-radar/ops/2026-W50/`(첫 판은 `diagnose-run1` · `lookup-run1`에 남김). 두 진단 모두 39턴 · 약 2분, 찾기는 약 30초 · 열기 4~5번.
+
+| 세션 | 결과 |
+|---|---|
+| 진단 1 (이미 아는 사실 없음) | 알파 · Yuanbao 2B는 기각 후보(맞는 이유). Fable · Nemotron은 지어내지 않고 `unsure` + 찾을 질문 |
+| 찾기 1 | 사실 0건 — Fable 공식 도움말이 `support.claude.com`(허용 목록 밖)이라 거절 · Nemotron은 카드 원문(raw README)을 열고도 「MPS에서 도나」에 직접 답하는 문장이 없다며 `unresolved` |
+| 보정 | 허용 도메인에 `support.claude.com` · `docs.claude.com` · 프롬프트에 「질문 그대로의 답이 없어도 원문이 말하는 관련 사실은 낸다」 · 진단 턴 상한 40 → 60 |
+| 찾기 2 | 사실 2건(Fable: Pro는 종량제 크레딧으로만 · Nemotron: CUDA 없으면 RuntimeError) — `check_facts` 통과 → `record_facts`로 ADR repo에 로컬 반영(검사 통과) |
+| 진단 2 (사실 2건 읽음) | **기각 4건 모두 기각 후보**, 맞는 이유 종류로 — Fable `not_on_subscription` · Nemotron `gpu_only`(둘 다 `known-facts.json` 인용) · 알파 `prerelease` · 2B `same_family_bigger` |
+
+본 것:
+- 검사(`check_proposals` · `check_facts`)가 멀쩡한 출력을 버린 오탐은 없었다. 반대로 `claim`이 `quote`보다 넓은 경우가 있었다(Nemotron claim의 「지원 하드웨어 · Linux」는 인용 밖) — 의미 검사를 안 하므로 사람이 ADR PR에서 본다
+- 재현이라 생긴 착시: anthropic 초안(실제로는 채택, adr 0080)이 기각 후보 `wrong_fact`로 나왔다 — 증거의 manifest가 이미 2.18로 올린 **지금** 것이라서. 정기 실행(그 주의 manifest)에서는 생기지 않는다
+- 사람이 아직 결정하지 않은 초안(amazon-ergo · yuanbao-0.6b)의 기각 후보는 맞는지 대 볼 수 없다
+- MedGemma는 HF 게이트 모델(401)이라 카드를 못 읽는다 — `unresolved`가 맞다. 게이트 모델 대책은 아직 없다
+- 루프가 한 바퀴 돌았다: 진단이 모르는 것을 질문으로 → 찾기가 원문 인용 사실로 → 사람 확인 → 다음 진단이 그 사실로 거른다. 남은 것은 ADR repo `radar-facts.yaml` PR(사람) · 3단계 자동 PR · detect가 사실로 거르기
