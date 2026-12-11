@@ -50,8 +50,8 @@ TRIAGE_RULES = {
 }
 # 코드가 정하는 이유 — 모델 판단보다 먼저다 (규율 1). 증거 묶음(evidence.items.<id>.code_rule)에 적히고 통과한 출력을 코드가 덮어쓴다
 CODE_RULES = ("prerelease",)
-# 기각 이유가 아니라 알림인 것 — 모델이 이 이유로 기각 후보 · 판단 불가를 내도 코드가 keep으로 올려 두고 알림 문구를 붙인다 (2026-12-11 사용자)
-NOTICE_RULES = {"paid_api": "비용 알림 — 구독 밖 종량제다. 결제해서 써 볼지는 사람이 정한다"}
+# 기각 이유가 아니라 「사람이 정할 것」인 것 — 모델이 이 이유를 고르면 코드가 판단 불가(unsure)로 두고 알림 문구를 붙인다 (2026-12-11 사용자)
+NOTICE_RULES = {"paid_api": "결제 판단 필요 — 구독 밖 종량제다. 지금 결제해서 써 볼지는 사람이 정한다"}
 # check_failed — **코드만** 붙인다(항목 단위 검사, HYO-306 #518): 한 초안의 근거 인용이 검사에 걸리면 그 항목만 unsure · check_failed로 내리고 나머지는 살린다.
 # 모델이 낸 출력에 check_failed가 있으면 구조 오류(전체 실패) — 스키마 열거(TRIAGE_RULES)에도 없다. 그래서 TRIAGE_RULES는 모델이 고르는 목록이고, 표시 · 읽기는 ALL_RULES를 쓴다
 CHECK_FAILED = "check_failed"
