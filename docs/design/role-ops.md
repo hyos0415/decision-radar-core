@@ -315,7 +315,71 @@ W50(12/08) 기각 4건을 `claude -p` 세션 4개로 재현했다 — 진단 2 �
 
 본 것:
 - 검사(`check_proposals` · `check_facts`)가 멀쩡한 출력을 버린 오탐은 없었다. 반대로 `claim`이 `quote`보다 넓은 경우가 있었다(Nemotron claim의 「지원 하드웨어 · Linux」는 인용 밖) — 의미 검사를 안 하므로 사람이 ADR PR에서 본다
-- 재현이라 생긴 착시: anthropic 초안(실제로는 채택, adr 0080)이 기각 후보 `wrong_fact`로 나왔다 — 증거의 manifest가 이미 2.18로 올린 **지금** 것이라서. 정기 실행(그 주의 manifest)에서는 생기지 않는다
+- 재현이라 생긴 착시: anthropic 초안(실제로는 채택, adr 0080)이 기각 후보 `wrong_fact`로 나왔다 — 증거의 manifest가 이미 2.18로 올린 **지금** 것이라서. 정기 실행(그 주의 manifest)에서는 생기지 않는다 (→ §11의 시점 재현은 그 시각의 git 상태로 증거를 만들어 이 착시를 없앴다 — as-of에서는 manifest가 `anthropic==1.9.0`이다)
 - 사람이 아직 결정하지 않은 초안(amazon-ergo · yuanbao-0.6b)의 기각 후보는 맞는지 대 볼 수 없다
 - MedGemma는 HF 게이트 모델(401)이라 카드를 못 읽는다 — `unresolved`가 맞다. 게이트 모델 대책은 아직 없다
 - 루프가 한 바퀴 돌았다: 진단이 모르는 것을 질문으로 → 찾기가 원문 인용 사실로 → 사람 확인 → 다음 진단이 그 사실로 거른다. 남은 것은 ADR repo `radar-facts.yaml` PR(사람) · 3단계 자동 PR · detect가 사실로 거르기
+
+## 11. 시점 재현 · 채점 — 지난주 사람 결정을 정답으로 연습 · 시험 (2026-12-11, HYO-306 순서 4)
+
+### 11.1 왜
+§10의 W50 재현은 두 가지가 틀렸다.
+- **착시** — 증거를 **지금의** manifest · `radar-slots.yaml` · `radar-technologies.yaml`로 만들어 그 뒤 결정이 섞였다. 이미 채택한 anthropic 초안(adr 0080, 1.9.0 → 2.18.0)이 지금 manifest가 2.18이라 「초안이 낡았다」(`wrong_fact`)로 보였다
+- **과적합** — 이유 종류(`TRIAGE_RULES`)와 찾기 프롬프트 예시가 W50 사건(알파 · Pro 구독 · CUDA · 같은 계열)에서 나왔다. 그 사건으로 만든 규칙을 그 사건으로 시험하면 통과가 증거가 못 된다(규율 3 · 5)
+
+그래서 사람이 **지난주에 이미 정한 것**을 정답으로, 그 주 실행 **시작 시각의 상태**로 다시 분류해 보고 맞춘다.
+
+### 11.2 방법 (`roles/ops/replay.py` · `roles/ops/score_replay.py` — 모델 없는 코드)
+`python -m roles.ops.replay --week 2026-W48 [--tag t1] [--dry-run] [--no-lookup] [--max-sessions 2]` → `~/.decision-radar/ops/replay/<주>-<태그>/{diagnose,lookup}/` + `replay.json` + `sessions.jsonl`. 정기 실행 폴더 `ops/<주>/`와 그 `attempts.jsonl`은 건드리지 않는다.
+- **그 주 실행** — 앱 실행 기록에서 `flow = detect` · `input = <주>` · 초안이 있는 실행. as-of = 그 실행의 `at`(시작 시각). 한 주에 실행이 여럿이면(W49: 12/01 · 12/07) 실행마다 따로 시점을 잡고 증거는 `manifest/run-<seq>/` · `evidence-d2/<repo>/run-<seq>-…`로 나눈다
+- **증거는 as-of 시점의 git 상태** — `git rev-list -1 --before=<as-of> main` → `git show <커밋>:<경로>`. 임시 폴더에 꺼내 기존 증거 코드(`evidence.py`)를 그대로 돌리고(`ReplayEnv`), 끝나면 `evidence.json`의 `source`를 `git:<repo>@<커밋>:<경로>`로 바꿔 둔다
+  - 이 레포: manifest 여섯 개 · CLAUDE.md(「알려진 병목」은 기존대로 뺀다)
+  - ADR repo: `radar-slots.yaml` · `radar-technologies.yaml` · `radar-facts.yaml`(그때 없으면 known-facts 없음) · `radar-targets.json`(그때의 감시 대상 목록)
+  - 감시 대상(D2): 그 시점의 manifest · 스택 절 · LICENSE만(기존 좁은 D2 규칙 그대로)
+  - 주 단위 자료(코퍼스 `items.jsonl` · 초안 표 · 실행 요약)는 그 주 것 그대로
+- **초안 본문** — `cli-runs`의 그 실행 detect-draft structured_output이 있으면 그것(`draft.json`, 12/07부터만 있다). 없으면 as-of 직후 ADR repo에 처음 커밋된 그 ADR 파일(`draft.md`, `adr-first-commit`). **기각된 초안은 PR 브랜치가 지워져 로컬 git에 커밋이 없다** — 이 경우는 GitHub PR이 추가한 ADR 파일을 `gh api repos/…/pulls/<n>/files`로 읽는다(`github-pr`, `--no-gh`로 끈다). 어느 쪽인지 `evidence.json`의 `items.<항목>.draft_source`에 적는다
+- **항목 yaml** — ADR repo `.radar/items/`는 사람이 닫은 뒤에야 커밋돼 as-of 판이 git에 없다. 작업 트리의 것에서 사람 결정 칸(`lifecycle` · `export` · `updated` · history의 `by: human`)과 `fingerprint` · `stack`을 뺀 사본을 쓴다
+- **초안 분류만** — 사슬 · 출처 · 앱 실행 깃발은 만들지 않는다(지난주 사슬 요약이 없다). `facts.json`에 `replay`를 적고 `fault` · `gap` 깃발이 없어 진단 검사(`check_proposals`)가 그 때문에 실패하지 않는다. 정책 `ops-diagnose.yaml`은 그대로
+- **세션** — 진단 하나 + (질문이 있으면) 찾기 하나. `--max-sessions`(기본 2)로 **이 재현 폴더에서만** 센다 — 정기 실행의 상한과 따로다. `--dry-run`은 모델 · 웹 · 출력 없이 증거를 임시 폴더에 만들어 요약만 보인다
+- **누출 검사** — `roles/ops/test_replay.py`가 임시 git repo(앞 · 뒤 커밋에 서로 다른 표지 글)로 확인한다: 앞 커밋의 표지는 증거에 **있고** 뒤 커밋의 표지(manifest · 자리 데이터 · LICENSE · 고쳐진 ADR 초안 · 나중에 생긴 `radar-facts.yaml` · 나중에 늘어난 감시 대상)는 **없다**. 시점을 뒤로 밀면 뒤 표지가 들어오고 시점을 무시하게 바꾸면(변이) 시험이 실패한다
+
+### 11.3 채점 (`python -m roles.ops.score_replay --week 2026-W48 [--tag t1] [--exclude id,id]` · `--weeks 2026-W47,2026-W48`)
+정답은 **지금 ADR repo 항목 상태**다(`.radar/items/<항목>.yaml`).
+
+| 정답 | 조건 |
+|---|---|
+| 기각 | `lifecycle: CLOSED` + history에 `to: CLOSED` · `reason: reject` · `by: human` |
+| 남김 | `lifecycle: DONE` 또는 연결 ADR `status: adopted` (사람 기각이 먼저다) |
+| 정답 없음(채점 제외) | `USER_REVIEW`(아직 안 정했다) · 사람이 닫지 않은 닫힘 |
+
+지표 이름은 **고정**이다(사전 등록에 쓴다 — 바꾸지 않는다). `score.json` · `score.md`를 그 재현 폴더에 쓴다(여러 주는 `replay/_combined/`).
+
+| 이름 | 뜻 |
+|---|---|
+| `human_reject_n` · `human_reject_reject_candidate` · `human_reject_unsure` · `human_reject_keep` | 사람 기각 n과 그중 에이전트가 후보로 **잡은** · 불확실 · **놓친**(keep) 수 |
+| `human_keep_n` · `human_keep_reject_candidate` · `human_keep_unsure` · `human_keep_keep` | 사람 남김 n과 그중 **잘못 잡은**(후보) · 불확실 · 남김 수 |
+| `reason_kind_counts` · `reason_kind_counts_reject_candidate` · `other_n` | 이유 종류(rule) 분포 — 채점한 전부 · 기각 후보만. `other`가 많으면 종류 목록을 고칠 근거다(결과를 본 뒤 정한다) |
+| `excluded_no_truth_n` · `excluded_manual_n` · `missing_triage_n` | 정답 없음으로 뺀 수 · `--exclude`로 뺀 수 · 분류가 없는 수 |
+| `items[]` | 항목별 표 — 사람 결정 · 에이전트 분류 · 이유 종류 · 근거 인용 파일 · 사람이 적은 이유(history의 `note` 따위가 있을 때만, 지금 ADR repo에는 `reason: reject`뿐이라 빈 칸) |
+
+남김 중 연결 ADR의 status가 `adopted`가 아닌 것(예: 병합은 했지만 ADR은 `rejected` · `hold`)은 규칙대로 「남김」으로 세고 표에 status를 괄호로 보인다.
+
+### 11.4 연습 · 시험 나눔
+| 주 | 쓰임 | 사람 결정 | 비고 |
+|---|---|---|---|
+| W47(detect 11/16) · W48(11/24) | **연습** — 프롬프트 · 규칙을 이 주로 맞춘다 | W47 기각 6 · 남김 9 · W48 기각 14 · 남김 5 · 미결 1(채점 제외) | 초안 본문은 ADR 첫 판 · 기각분은 PR 파일 |
+| W49(12/01 · 12/07 실행) · W51(12/15 정기) | **시험** — 얼린 뒤 한 번 | 사람이 앞으로 결정한다 | W49는 이 문서를 쓰는 지금 아직 결정 중이다 |
+| W50(12/08) | 이미 봤다 — §10에서 기각 4건으로 규칙을 만들었다 | 기각 4 · 남김 1 · 미결 7 | **채점에 쓰지 않는다**(미결 7건은 사용자가 에이전트 분류를 본 뒤라 나중에 정해도 독립이 아니다). dry-run은 아래 착시 확인용 |
+
+12/14에 얼린다(프롬프트 · 이유 종류 · 정책 · 검사 · 지표). 연습 주 결과로 이유 종류 · 프롬프트를 고치는 것은 얼리기 전까지 허용이고 그 변경은 이 문서에 날짜와 이유를 남긴다(규율 7).
+
+### 11.5 한계
+- **찾기 세션의 웹은 지금 웹이다** — 그때의 웹이 아니다(그때 없던 문서가 보일 수 있다)
+- W47 · W48 초안 본문은 초안 작성 호출 원본이 아니라 ADR 첫 판(또는 PR 파일)이다 — 호출이 받은 `seen.txt` · 후보 묶음이 없다. 기각분은 GitHub의 PR 머리 판이라 사람이 닫기 전에 고쳐졌다면 그것이 보인다(기각은 PR을 닫을 뿐이라 드물다)
+- 항목 yaml은 작업 트리의 것이라 detect가 쓴 칸(`scope` · `tech_proposal` · `sources`)이 나중에 고쳐졌어도 그 판이 보인다
+- git 커밋 시각 기준이다. 감시 대상 미러는 수집 직전에 당겨 와, 미러에 들어온 시각이 아니라 원래 커밋 시각으로 가른다
+- 사람이 기각한 **이유 글**은 지금 ADR repo에 남아 있지 않다(`reason: reject`뿐) — 에이전트의 이유 종류가 사람 이유와 같은지는 채점기가 못 가른다. 「기각을 잡았나」만 센다
+- 표본이 작고 케이스가 독립이 아니다 — 같은 주 초안은 같은 관문을 통과한 것이다. k=1 스모크이고 비율로 말하지 않는다(규율 5)
+
+### 11.6 사전 등록
+*(비워 둔다 — 12/14 얼릴 때 채운다.)*
