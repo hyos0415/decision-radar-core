@@ -196,6 +196,7 @@ def main():
         scenario_hyo158_blocked(tmp)
         scenario_hyo245(tmp)
         scenario_hyo245_real(tmp)
+        scenario_hyo314(tmp)
         scenario_hyo116(tmp)
         scenario_hyo217(tmp)
         scenario_hyo247(tmp)
@@ -2061,6 +2062,107 @@ def _check_json_245(root, week):
     json.dump(slots, open(os.path.join(run, "slots.json"), "w", encoding="utf-8"), ensure_ascii=False)
     detect_feed.build(run, out)
     return json.load(open(os.path.join(out, "check.json"), encoding="utf-8"))
+
+
+def scenario_hyo314(tmp):
+    """HYO-314 — 기각 취소: 기각한 detect 초안 · 「확인 필요」 후보를 목록에서 보고, 사유를 적어 기각을 풀고(기록은 남는다) 그 소식 하나로 초안을 다시 만든다.
+    check 줄은 check.json에서 · 초안 기각 소식은 feed.json + gate.json(자리) + items.jsonl(원문)에서 찾는다. 승인한 항목은 이 길이 아니다."""
+    print("\n— HYO-314: 기각 취소 —")
+    import jobs as jobs_mod
+    week, iid = "2026-W47", "check-2026-W47"
+    data = os.path.join(tmp, "data314")
+    devdata.seed(data)
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc, jobs=jobs_mod.Jobs(svc, start=False)))
+    chk = _check_json_245(os.path.join(tmp, "pipe314"), week)
+    os.makedirs(os.path.join(data, "lists", week))
+    json.dump(chk, open(os.path.join(data, "lists", week, "check.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    A, B, C = CHECK_ROWS_245[0][0], CHECK_ROWS_245[1][0], CHECK_ROWS_245[2][0]
+    check("기각 목록: 기각한 것이 없으면 빈 목록", c.get("/rejected").json() == {"items": []})
+
+    # 1. 「확인 필요」 후보 기각 → 목록 → 기각 취소 + 다시 초안
+    c.post(f"/inbox/{iid}/check/reject", json={"row": B})
+    rows = c.get("/rejected").json()["items"]
+    by_src = {r["source"]: r for r in rows}
+    check("기각 목록: check 기각 — 소식마다 한 줄(접힌 글 포함) · via check · 주차 · 모델 이름 · 아직 취소 아님",
+          set(by_src) == {B, "hn:mx"} and by_src[B]["via"] == "check" and by_src[B]["week"] == week and by_src[B]["title"] == "model-x"
+          and not by_src[B]["cancelled"] and by_src[B]["new_item"] is None and by_src[B]["rejected_at"], rows)
+    rec_id = by_src[B]["item"]
+    check("기각 취소: 사유가 없으면 400 · 기억은 그대로", c.post(f"/rejected/{rec_id}/redraft", json={"source": B, "why": "  "}).status_code == 400
+          and B in hitl.rejected_sources(svc.ctx()))
+    check("기각 취소: 없는 항목 404 · 항목에 없는 소식 404", c.post("/rejected/nope-1/redraft", json={"why": "x"}).status_code == 404
+          and c.post(f"/rejected/{rec_id}/redraft", json={"source": "hf:zzz", "why": "x"}).status_code == 404)
+    n_runs = len(svc.runs(limit=500))
+    r = c.post(f"/rejected/{rec_id}/redraft", json={"source": B, "why": "W47 후보를 시험해 보고 싶다"}).json()
+    new = r.get("new_item")
+    drow = next((i for i in c.get("/inbox").json()["items"] if i["id"] == new), None)
+    check("기각 취소 + 다시 초안 → drafted · 새 detect 항목(기술 = 모델 이름) · ADR 번호 · 사용량", r["outcome"] == "drafted" and drow and drow["kind"] == "detect"
+          and drow["technology"] == "model-x" and r["adr"] and r["usage"] and r["message"].startswith("기각을 취소했고"), (r, drow))
+    rj = hitl.rejected_sources(svc.ctx())
+    rec = hitl.read_item(svc.ctx(), rec_id)
+    check("기각 취소: 그 소식만 기억에서 빠진다 (접힌 글은 그대로) · 기록은 history에 남고 reason은 reject 그대로", B not in rj and "hn:mx" in rj
+          and rec["withdrawn_sources"] == [B] and rec["export"]["reason"] == "reject"
+          and [h["reason"] for h in rec["history"]] == ["reject", "reject_withdrawn"] and rec["history"][1]["why"] == "W47 후보를 시험해 보고 싶다", rec)
+    check("기각 취소: 새 초안의 소식 = 그 소식 · 실행 기록(runs) 안 남김 · 행동 로그 reject_withdrawn + redraft + item_created(via redraft)",
+          hitl.read_item(svc.ctx(), new)["sources"] == [B] and len(svc.runs(limit=500)) == n_runs
+          and any(e["event"] == "reject_withdrawn" and e["item"] == rec_id and e["detail"]["news"] == B for e in events(svc))
+          and any(e["event"] == "redraft" and e["detail"]["outcome"] == "drafted" and e["detail"]["new_item"] == new for e in events(svc))
+          and any(e["event"] == "item_created" and e["item"] == new and e["detail"].get("via") == "redraft" for e in events(svc)))
+    check("기각 취소: 임시 입력 폴더는 지운다", not glob.glob(os.path.join(svc.tmp, "check-draft-*")))
+    after = {x["source"]: x for x in c.get("/rejected").json()["items"]}
+    check("기각 목록: 취소한 줄은 cancelled · 사유 · 새 초안 항목이 붙는다", after[B]["cancelled"] and after[B]["cancel_why"] == "W47 후보를 시험해 보고 싶다"
+          and after[B]["new_item"] == new and not after["hn:mx"]["cancelled"], after)
+
+    # 2. 두 번째 취소는 거부 — 서비스는 이미 취소한 소식이면 취소를 건너뛰고 초안만 다시 돌린다 (실패 뒤 재시도 길)
+    try:
+        hitl.withdraw_reject(svc.ctx(), rec_id, "또", sources=[B])
+        twice = False
+    except hitl.HitlError:
+        twice = True
+    check("두 번째 취소는 hitl이 거부한다", twice)
+    r2 = c.post(f"/rejected/{rec_id}/redraft", json={"source": B}).json()
+    rec2 = hitl.read_item(svc.ctx(), rec_id)
+    check("이미 취소한 소식 + 사유 없음: 취소는 건너뛰고(history 그대로) 초안만 다시 — 대기 초안이 이미 있어 R14로 거른다(중복 초안을 안 만든다)",
+          r2["outcome"] == "no_draft" and "R14" in r2["message"] and not r2["message"].startswith("기각을 취소했고")
+          and [h["reason"] for h in rec2["history"]] == ["reject", "reject_withdrawn"], (r2, rec2["history"]))
+
+    # 3. 기각 아닌 항목은 거부 — 승인 대기 초안 · 내가 만든 초안
+    check("기각 아닌 항목(검토 대기 초안)은 409", c.post(f"/rejected/{new}/redraft", json={"why": "x"}).status_code == 409)
+    check("승인 대기 초안은 기각 목록에 없다", new not in {x["item"] for x in c.get("/rejected").json()["items"]})
+
+    # 4. 초안을 기각한 항목 → 목록(via draft) → feed.json + gate.json + items.jsonl에서 찾아 다시 초안
+    r = c.post(f"/inbox/{new}/reject").json()
+    check("초안 기각 → rejected", r["outcome"] == "rejected" and B in hitl.rejected_sources(svc.ctx()), r)
+    drafts = [x for x in c.get("/rejected").json()["items"] if x["item"] == new]
+    check("기각 목록: 초안 기각 — via draft · 제목은 기술 · 최근 기각 먼저", drafts and drafts[0]["via"] == "draft" and drafts[0]["title"] == "model-x"
+          and [x["rejected_at"] for x in c.get("/rejected").json()["items"]] == sorted([x["rejected_at"] for x in c.get("/rejected").json()["items"]], reverse=True), drafts)
+    feed_src = "hf:acme/feedonly"
+    wk2 = os.path.join(data, "lists", "2026-W46")
+    os.makedirs(wk2)
+    url = "https://example.com/huggingface/feedonly"
+    json.dump([{"id": feed_src, "title": "acme/feedonly", "kind": "model_release", "summary": "", "url": url, "source_type": "repo"}],
+              open(os.path.join(wk2, "feed.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    json.dump({url: {"id": feed_src, "reason": "자리 후보", "kept_by": [], "shown": True, "slots": [
+        {"slot": "fv-judge", "name": "주장 판정", "repo": "finance-verifier", "role": "주장을 근거와 대조", "component": ["model"], "fit": 2,
+         "reason": "후보", "model": "feedonly"}]}}, open(os.path.join(wk2, "gate.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    with open(os.path.join(wk2, "items.jsonl"), "w", encoding="utf-8") as f:
+        f.write(json.dumps({"id": feed_src, "source": "huggingface", "channels": ["huggingface"], "title": "acme/feedonly", "url": url,
+                            "text": "feedonly — 새 모델 카드.", "meta": {}, "created_at": "2026-11-10T00:00:00Z"}, ensure_ascii=False) + "\n")
+    hitl.reject_sources(svc.ctx(), "2026-11-17-detect-feedonly", [feed_src], via="detect")
+    found = svc._find_candidate(feed_src)
+    check("소식 찾기: feed.json + gate.json의 자리 + items.jsonl 원문으로 줄 모양을 만든다 (자리 칸 · 모델 이름)",
+          found and found["url"] == url and found["model"] == "feedonly" and found["slots"][0]["id"] == "fv-judge" and found["slots"][0]["repo"] == "finance-verifier"
+          and found["item"]["url"] == url and "새 모델 카드" in found["item"]["text"], found)
+    check("소식 찾기: check.json 줄이 있으면 그것(자리 · 원문 전부) · 어디에도 없으면 None", svc._find_candidate(C)["slots"][0]["id"] == "mm-summary"
+          and svc._find_candidate("hf:nowhere/x") is None)
+    r = c.post("/rejected/2026-11-17-detect-feedonly/redraft", json={"why": "feed에서 찾기"}).json()
+    check("초안 기각 항목 다시 초안 → drafted (소식 = 그 소식 · 대상 repo)", r["outcome"] == "drafted"
+          and hitl.read_item(svc.ctx(), r["new_item"])["sources"] == [feed_src] and feed_src not in hitl.rejected_sources(svc.ctx()), r)
+
+    # 5. 원문을 못 찾으면 기각은 취소하고 이유를 알린다 — 다음에 다시 초안만 할 수 있다
+    hitl.reject_sources(svc.ctx(), "2026-11-17-detect-lost", ["hf:lost/one"], via="detect")
+    r = c.post("/rejected/2026-11-17-detect-lost/redraft", json={"why": "원문 없음"}).json()
+    check("원문이 없으면 no_draft + 이유 · 기각은 취소됨", r["outcome"] == "no_draft" and "원문을 못 찾" in r["message"] and "hf:lost/one" not in hitl.rejected_sources(svc.ctx()), r)
 
 
 def scenario_hyo116(tmp):

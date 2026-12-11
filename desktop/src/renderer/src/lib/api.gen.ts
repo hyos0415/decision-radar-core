@@ -266,6 +266,46 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/rejected': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Rejected Drafts
+     * @description 기각한 detect 초안 · 「확인 필요」 후보 (최근 순). 읽기만 한다.
+     */
+    get: operations['rejectedDrafts']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/rejected/{item_id}/redraft': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Redraft
+     * @description 기각 취소 + 그 소식 하나로 detect 한 건 (모델을 부른다 — 실사용은 거르기 + 초안 세션 둘). 기각 기록은 지우지 않고 취소 사건을 덧붙인다.
+     */
+    post: operations['redraft']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/capture': {
     parameters: {
       query?: never
@@ -1890,6 +1930,78 @@ export interface components {
        * @enum {string}
        */
       review: 'pr' | 'app'
+    }
+    /** RedraftRequest */
+    RedraftRequest: {
+      /**
+       * Source
+       * @description 되살릴 소식 id — 비면 항목의 첫 소식. 「나머지 전부 기각」 기록은 하나만 되살린다
+       */
+      source?: string | null
+      /**
+       * Why
+       * @description 기각을 취소하는 사유 한 줄 (기각을 처음 취소할 때 필수 — 다시 초안만 할 때는 비워도 된다)
+       * @default
+       */
+      why: string
+    }
+    /**
+     * RejectedDraft
+     * @description 기각한 detect 초안 · 후보 한 줄 (HYO-314) — (기각 기록 항목, 소식) 하나.
+     */
+    RejectedDraft: {
+      /**
+       * Item
+       * @description 기각 기록 항목 id (`.radar/items/<id>.yaml`)
+       */
+      item: string
+      /**
+       * Source
+       * @description 소식 id (예 hf-model:org/name)
+       */
+      source: string
+      /**
+       * Title
+       * @description 모델 이름 · 소식 id
+       */
+      title: string
+      /**
+       * Via
+       * @description draft = 검토 대기 초안을 기각 · check = 「확인 필요」 후보를 기각
+       */
+      via: string
+      /**
+       * Week
+       * @description check 기각이면 그 후보의 주차
+       */
+      week?: string | null
+      /**
+       * Rejected At
+       * @description 기각한 때
+       */
+      rejected_at?: string | null
+      /**
+       * Cancelled
+       * @description 기각을 취소했나
+       */
+      cancelled: boolean
+      /** Cancelled At */
+      cancelled_at?: string | null
+      /** Cancel Why */
+      cancel_why?: string | null
+      /**
+       * New Item
+       * @description 취소한 뒤 같은 소식으로 만든 새 detect 항목 — 없으면 아직 초안이 없다 (다시 초안 가능)
+       */
+      new_item?: string | null
+    }
+    /** RejectedDraftList */
+    RejectedDraftList: {
+      /**
+       * Items
+       * @description 최근 기각 먼저
+       */
+      items: components['schemas']['RejectedDraft'][]
     }
     /**
      * RevisitCondition
@@ -3866,6 +3978,151 @@ export interface operations {
       cookie?: never
     }
     requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ActionResult']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['HTTPValidationError']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  rejectedDrafts: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['RejectedDraftList']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      413: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+      /** @description 서비스 오류 — detail 한 줄 */
+      500: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ErrorBody']
+        }
+      }
+    }
+  }
+  redraft: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        item_id: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RedraftRequest']
+      }
+    }
     responses: {
       /** @description Successful Response */
       200: {

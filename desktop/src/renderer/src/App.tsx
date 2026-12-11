@@ -17,6 +17,7 @@ import { DecisionsView } from './components/DecisionsView'
 import { TopicsView } from './components/TopicsView'
 import { WeekListView } from './components/WeekListView'
 import { RunsView } from './components/RunsView'
+import { RejectedView } from './components/RejectedView'
 import { NotificationsPanel } from './components/NotificationsPanel'
 import { PageHeader } from './components/Status'
 import { RepoPicker } from './components/RepoPicker'
@@ -336,6 +337,8 @@ function App(): React.JSX.Element {
     )
   } else if (ready && view === 'topics') {
     body = <TopicsView refreshKey={tick} />
+  } else if (ready && view === 'rejected') {
+    body = <RejectedView refreshKey={tick} onChanged={() => void refresh()} />
   } else if (ready && view === 'runs') {
     body = (
       <RunsView

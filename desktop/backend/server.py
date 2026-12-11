@@ -122,6 +122,17 @@ def create_app(svc: RadarService = None, scheduler_on: bool = False, jobs: Jobs 
         """아직 안 답한 후보 전부 기각 — 기록 하나. 항목이 Inbox에서 빠진다."""
         return svc.check_reject_rest(item_id)
 
+    # 기각 취소 (HYO-314) — 기각한 detect 초안 · 후보를 다시 초안으로. 항목 id는 경로, 소식 id(`:` `/` 포함)는 본문
+    @app.get("/rejected", response_model=S.RejectedDraftList, operation_id="rejectedDrafts")
+    def rejected_drafts():
+        """기각한 detect 초안 · 「확인 필요」 후보 (최근 순). 읽기만 한다."""
+        return svc.rejected_drafts()
+
+    @app.post("/rejected/{item_id}/redraft", response_model=S.ActionResult, operation_id="redraft")
+    def redraft(item_id: str, body: S.RedraftRequest):
+        """기각 취소 + 그 소식 하나로 detect 한 건 (모델을 부른다 — 실사용은 거르기 + 초안 세션 둘). 기각 기록은 지우지 않고 취소 사건을 덧붙인다."""
+        return svc.redraft(item_id, body.source, body.why)
+
     @app.post("/capture", response_model=S.CaptureResult, operation_id="capture")
     def capture(body: S.CaptureRequest):
         return svc.submit_capture(body.conversation, repo=body.repo, topic=body.topic.model_dump() if body.topic else None)

@@ -168,6 +168,15 @@ checkpoint DB를 통째로 잃으면: 별도 파일이 있는 항목은 파일�
 - **변경 (2026-10-26, 사용자 — 데스크톱 실사용 모드, HYO-99 3단계 · 처음 2026-10-27로 잘못 적어 날짜만 정정)**: 「기존 ADR 파일은 못 고친다」의 예외 하나 — revisit 직후 `revisit_last_checked`(기록용 칸, §4-1 A′가 지문에서 빼는 칸)**만** 바뀐 기존 ADR은 승인 없이 커밋 1개로 main에 push한다(`GitExporter.publish_record` · `hitl.export_record`). 이유: 안 남기면 다음 revisit이 같은 조건을 처음처럼 다시 보고 「달라짐」 판정이 흔들린다. 스킬은 이 칸을 PR로 남겼다. 안전장치: 추적 중인 ADR · 수정(M)만 · sync 뒤 HEAD와 파싱해 비교해 기록용 칸 밖(status·본문·다른 칸)이 바뀌었으면 거부(작업 사본에 남김) · dry-run이면 no-op (변이 6개, `test_export.py`)
 - **구현에서 정한 것 (2026-10-06, 사용자)**: ① 제품이 **같은 실행에서 직접 내보낸** 변화(같은 실행의 다른 초안이 main에 들어간 것)는 지문 비교에서 넘긴다 — 우리가 만든 변화는 바깥 세상의 변화가 아니다. 안 그러면 detect 초안을 연달아 승인할 때 둘째부터 매번 「낡음」이 뜬다 ② 거부(reject)한 항목의 닫힌 기록(`.radar/items/…yaml`)도 커밋한다 — git 이력이 감사 기록 ③ 내보내기 스위치는 셸 환경 변수 `RADAR_EXPORT=git`(기본 꺼짐)
 
+### 5-3. 기각 취소 (HYO-314, 2026-12-11)
+
+기각한 detect 초안 · 「확인 필요」 후보는 `rejected_sources`가 영원히 detect 입력에서 뺀다(HYO-142). 시험해 보고 싶을 때 되살리는 길이 **기각 취소**다.
+
+- **새 결정 기록이다 — 이력은 지우지 않는다.** `hitl.withdraw_reject`가 닫힌 항목(`export: closed/reject`)의 lifecycle은 CLOSED 그대로 두고 history에 `{to: CLOSED, reason: reject_withdrawn, by, why, sources}`를 덧붙인다. 원래 기각 사건은 history에 남는다. 취소한 소식은 `withdrawn_sources`에 쌓이고, 소식이 전부 취소되면 `export.reason = reject_withdrawn`이 되어 `rejected_sources`가 더는 세지 않는다. 「나머지 전부 기각」 기록처럼 소식이 여럿이면 소식 하나만 취소할 수 있다(나머지 기각은 그대로)
+- 사유 한 줄이 필수다. 이미 취소한 소식 · 기각이 아닌 항목(승인한 초안 포함) · 항목에 없는 소식은 오류(앱은 409/404). 실사용 내보내기는 `reject_sources`처럼 별도 파일 하나를 커밋한다
+- **승인 취소는 만들지 않는다.** 승인한 초안은 ADR 파일이 main에 남아 있어, 되돌리기는 ADR 상태 변경(superseded 등)이다 — 별도 파일에서 승인을 지우면 파일과 기록이 어긋난다
+- 앱의 「기각 취소 · 다시 초안」(`POST /rejected/{id}/redraft`): 취소 기록 → 그 소식 하나로 detect 한 건(「초안 만들기」와 같은 길 `check_input`). 실행이 실패해도 취소는 남고 같은 줄에서 「다시 초안」만 다시 할 수 있다
+
 ## 6. thread (결정 5)
 
 - `thread_id = item-id`. checkpoint와 별도 파일이 1:1

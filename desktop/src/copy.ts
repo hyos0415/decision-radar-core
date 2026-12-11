@@ -11,6 +11,7 @@ const term = {
   capture: 'capture',
   topics: '화제',
   weekList: '이번 주',
+  rejected: '기각',
   demo: '데모',
   scheduled: '정기',
   loading: '불러오는 중…',
@@ -131,6 +132,30 @@ export const COPY = {
     rejectRestConfirm: {
       title: '남은 후보를 전부 기각할까요?',
       body: (n: number) => `${n}건을 기각해요. 기각한 소식은 다음 주에 다시 와도 올라오지 않아요`
+    }
+  },
+
+  // 기각한 초안 (components/RejectedView.tsx, HYO-314)
+  rejected: {
+    title: '기각한 초안',
+    intro: '기각을 취소하고 그 소식으로 초안을 다시 만들어요. 기각한 기록은 남아요',
+    empty: '기각한 초안이 없어요',
+    viaDraft: '초안 기각',
+    viaCheck: '후보 기각',
+    action: '기각 취소 · 다시 초안',
+    retry: '다시 초안',
+    working: '초안을 만들고 있어요…',
+    drafted: '초안을 만들었어요',
+    noDraft: '초안이 나오지 않았어요',
+    failed: (msg: string) => `기각을 취소하지 못했어요 — ${msg}`,
+    rejectedAt: (d: string) => `기각 ${d}`,
+    cancelledAt: (d: string) => `기각 취소 ${d}`,
+    hasDraft: (id: string) => `새 초안 ${id}`,
+    confirm: {
+      title: '기각을 취소하고 다시 초안을 만들까요?',
+      body: (title: string) =>
+        `${title}의 기각을 취소하고 그 소식 하나로 초안을 만들어요. 모델을 불러서 실사용 모드는 몇 분 걸려요`,
+      why: '취소하는 이유 (한 줄)'
     }
   },
 

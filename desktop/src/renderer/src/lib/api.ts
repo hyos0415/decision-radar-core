@@ -36,6 +36,7 @@ export const SUCCESS_OUTCOMES: Outcome[] = [
 export type CheckDetail = S['CheckDetail']
 export type CheckGroup = S['CheckGroup']
 export type CheckRow = S['CheckRow']
+export type RejectedDraft = S['RejectedDraft']
 
 export type CaptureResult = S['CaptureResult']
 
@@ -174,6 +175,16 @@ export const api = {
   checkRejectRest: (id: string) =>
     unwrap(
       client.POST('/inbox/{item_id}/check/reject-rest', { params: { path: { item_id: id } } })
+    ),
+  /** 기각한 detect 초안 · 「확인 필요」 후보 (최근 순) — 기각 취소 목록 (HYO-314) */
+  rejectedDrafts: () => unwrap(client.GET('/rejected')),
+  /** 기각 취소 + 그 소식 하나로 초안 다시 만들기 (모델을 부른다). 이미 취소한 소식은 사유 없이 초안만 다시 */
+  redraft: (id: string, source: string, why: string) =>
+    unwrap(
+      client.POST('/rejected/{item_id}/redraft', {
+        params: { path: { item_id: id } },
+        body: { source, why }
+      })
     ),
   event: (event: EventName, item?: string): void => {
     unwrap(client.POST('/events', { body: { event, item: item ?? null, detail: {} } })).catch(
