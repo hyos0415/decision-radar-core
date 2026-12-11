@@ -1,4 +1,5 @@
 """HTTP 가져오기 — 호스트별 최소 간격과 429 재시도. 표준 라이브러리만 쓴다 (stdlib http와 이름이 겹치지 않게 fetch.py)."""
+import http.client
 import json
 import time
 import urllib.error
@@ -61,7 +62,9 @@ class Fetcher:
                     continue
                 self.log.append((url, e.code, attempt))
                 return e.code, e.read() if hasattr(e, "read") else b""
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as e:
+                # 연결 끊김(RemoteDisconnected) · 불완전 응답(IncompleteRead)은 urllib이 URLError로 감싸지 않는다 —
+                # 2026-12-03 AWS 수집이 이걸로 재시도 없이 죽었다 (HYO-313)
                 if attempt <= self.retries:
                     self._sleep(5)
                     continue

@@ -810,6 +810,55 @@ def test_fetcher_retries_429(monkeypatch=None):
     assert f.log[-1][2] == 2          # 두 번째 시도에 성공했다고 기록
 
 
+def test_fetcher_retries_dropped_connection():
+    """HYO-313 — RemoteDisconnected · IncompleteRead는 urllib이 URLError로 감싸지 않는다. 2026-12-03 AWS 수집이
+    재시도 없이 수집기째 죽었다(0건). 이제 다른 연결 오류처럼 재시도하고, 끝까지 실패하면 죽지 않고 (None, b"")."""
+    import http.client
+    import io
+    import urllib.request
+
+    class Resp(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    class Short(Resp):
+        def read(self, *a):
+            raise http.client.IncompleteRead(b"par", 10)
+
+    for first in (http.client.RemoteDisconnected("Remote end closed connection without response"), "short"):
+        calls = []
+
+        def fake_urlopen(req, timeout=60):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                if first == "short":
+                    return Short(b"")
+                raise first
+            return Resp(b"ok")
+
+        orig = urllib.request.urlopen
+        urllib.request.urlopen = fake_urlopen
+        try:
+            f = fetch.Fetcher(sleep=lambda s: None)
+            st, body = f.get("https://aws.amazon.com/api/dirs/items/search")
+        finally:
+            urllib.request.urlopen = orig
+        assert st == 200 and body == b"ok" and len(calls) == 2, (first, calls)
+
+    def always_drop(req, timeout=60):
+        raise http.client.RemoteDisconnected("gone")
+
+    orig = urllib.request.urlopen
+    urllib.request.urlopen = always_drop
+    try:
+        f = fetch.Fetcher(sleep=lambda s: None, retries=2)
+        st, body = f.get("https://aws.amazon.com/x")
+    finally:
+        urllib.request.urlopen = orig
+    assert st is None and body == b"" and f.log[-1] == ("https://aws.amazon.com/x", "error: RemoteDisconnected", 3), f.log
+
+
 def test_extract_links_skips_source_pages():
     got = extract_links('<a href="https://news.ycombinator.com/item?id=1">c</a> https://arxiv.org/abs/2609.1.')
     assert got == ["https://arxiv.org/abs/2609.1"], got

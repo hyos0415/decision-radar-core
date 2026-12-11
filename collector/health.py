@@ -23,6 +23,7 @@
 정상으로 돌아오면 「정상으로 돌아왔다」 댓글 한 번. 닫는 것은 사람이다. 같은 주를 다시 돌려도 두 번 쓰지 않는다(collector/out/health-alerts.json).
 """
 import argparse
+import datetime as dt
 import json
 import os
 import statistics
@@ -155,6 +156,19 @@ def _failed_key(source, e, pages, feeds):
     return "url", f"{source}:{what}"
 
 
+def _run_where(m, run):
+    """run.json 하나 → 「aws 수집 2026.12.03」. 라벨(weekly · aws)은 매니페스트 runs에서 started로 맞춘다. 모르면 None."""
+    started = str(run.get("started") or "")
+    label = next((r.get("label") for r in m.get("runs") or [] if started and r.get("started") == started), None)
+    if not label:
+        return None
+    try:
+        day = dt.datetime.fromisoformat(started.replace("Z", "+00:00")).astimezone().strftime("%Y.%m.%d")
+    except ValueError:
+        return None
+    return f"{label} 수집 {day}"
+
+
 def evaluate(hist, cur, feeds_cfg):
     """한 주 검사 → {키: 문제}. hist = 이 주 앞의 주 자료(오래된 것부터). 알려진 예외 · N주째는 check()가 붙인다."""
     base = hist[-BASE_WEEKS:]
@@ -181,8 +195,14 @@ def evaluate(hist, cur, feeds_cfg):
         n = (units.get(s) or {}).get("items", 0)
         prev = _median([(u.get(s) or {}).get("items") for u in base_units])
         if s in crashed:
-            msg = next((r["sources"][s]["crash"] for r in cur["runs"] if "crash" in (r.get("sources") or {}).get(s, {})), "crash")
-            add("source", s, None, "failed", f"수집기가 죽었다: {msg[:200]}", count=n, baseline_count=prev)
+            hit = [r for r in cur["runs"] if "crash" in (r.get("sources") or {}).get(s, {})]
+            msg = hit[0]["sources"][s]["crash"] if hit else "crash"
+            where = [w for w in (_run_where(m, r) for r in hit) if w]
+            ok_runs = [r for r in cur["runs"] if s in (r.get("sources") or {}) and "crash" not in r["sources"][s]]
+            add("source", s, None, "failed", "수집기가 죽었다" + (f" ({', '.join(where)})" if where else "") + f": {msg[:200]}"
+                + (f" — 같은 주 다른 수집은 정상 ({n:,}건)" if ok_runs and n else ""), count=n, baseline_count=prev)
+            if where:   # 머리 한 줄에 어느 회차인지 (HYO-313 — W50 「vendor」만 떠서 목요일 AWS 수집 한 번이 끊긴 것인지 몰랐다)
+                out[f"source:{s}"]["note"] = f"{', '.join(where)} 실패" + (" · 다른 수집 정상" if ok_runs and n else "")
         if s in QUIET_SOURCES:
             continue   # 0건 · 적음이 정상 — 죽음 · 실패 · 리다이렉트만 본다 (W46에 「0건」으로 잘못 울렸다, HYO-179)
         if n == 0 and s in ran:
@@ -276,7 +296,8 @@ def check(hist, cur, feeds_cfg, known):
 def line(problems, checked):
     if not problems:
         return f"출처 이상 없음 ({checked}곳)"
-    names = list(dict.fromkeys(p["name"] + (f" ({p['streak']}주째)" if p["streak"] > 1 else "") for p in problems))  # 같은 벤더 페이지 둘은 한 번
+    names = list(dict.fromkeys(p["name"] + (f" ({p['note']})" if p.get("note") else "") + (f" ({p['streak']}주째)" if p["streak"] > 1 else "")
+                               for p in problems))  # 같은 벤더 페이지 둘은 한 번
     return f"출처 고장 {len(problems)} — " + ", ".join(names[:3]) + (f" 외 {len(names) - 3}" if len(names) > 3 else "")
 
 
