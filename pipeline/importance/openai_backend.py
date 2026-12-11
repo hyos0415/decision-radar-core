@@ -6,6 +6,8 @@ pipeline/out/hyo206/openai-body-*.json): model · instructions · input(user 메
 다른 것은 스키마 이름(final_output → 모델 이름)과 빈 칸(include · tools []) 둘뿐이다.
 
 - 모델: 설정 (`gpt-6-luna` 기본, `gpt-6.1-sol`). 운영 관문은 W48부터 Claude(구독 CLI)다 — 이 경로는 GPT와 견주는 평가용
+- **운영 스택이 아니다 (2026-12-11, HYO-312)**: `openai` 패키지를 manifest에서 뺐다. 지난 비교 · 재생(pipeline/replay.py W41~W43)을
+  다시 돌릴 때만 `pip install openai==3.22.1`. 테스트는 가짜 클라이언트(client_factory)라 패키지 없이 돈다
 - 키: 레포 루트 `.env`의 `OPENAI_API_KEY` (이 용도 전용 OpenAI 프로젝트). os.environ에 넣지 않는다 — 명시한 클라이언트로만 쓴다
 - **OpenAI 트레이싱은 없어졌다** — Agents SDK가 자동으로 올리던 것이다. 호출 기록(모델 · 토큰 · 비용 · 시도)은 CallLog에 그대로 남는다
 - 데이터 경계: NetGuard(`product/spike/common/guard.py`)로 `api.openai.com`만 허용. 밖으로 나가려는 시도는 막고 기록하고, 재시도하지 않고 즉시 중단한다
@@ -68,7 +70,10 @@ def _canon(labels, order):
 
 
 def _real_client(key):
-    from openai import AsyncOpenAI
+    try:
+        from openai import AsyncOpenAI
+    except ImportError as e:   # HYO-312: 운영 스택에서 뺐다 — 지난 실험 재현 때만 설치
+        raise RuntimeError("gpt-* 비교 경로는 운영 스택이 아니다 (HYO-312) — 다시 돌리려면 `pip install openai==3.22.1`") from e
     return AsyncOpenAI(api_key=key, max_retries=0)        # SDK 재시도는 끄고 retry.py가 한 곳에서 맡는다. 클라이언트는 호출마다 새로
 
 
