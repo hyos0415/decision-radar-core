@@ -23,7 +23,7 @@ npm run dev          # Electron 창 + 트레이 + 백엔드 자동 기동. 처�
 - `npm install`의 `postinstall`(`scripts/postinstall.mjs`)이 Electron 실행 파일을 받고, macOS에서는 ad-hoc으로 다시 서명한다. Electron 42부터 설치 때 실행 파일을 받지 않고(→ electron-vite가 `Electron uninstall`로 멈춤), macOS 알림이 서명된 앱에서만 뜬다(→ `failed: UNErrorDomain 1`) (HYO-146, 10/28 M1 확인). `--ignore-scripts`로 설치했다면 `node scripts/postinstall.mjs`를 한 번 돌린다
 
 - Python: `RADAR_PYTHON` → `<레포>/.venv` → 메인 worktree의 `.venv` 순으로 찾는다
-- 개발 데이터: `desktop/.dev-data/` (gitignore) — eval 픽스처(ADR 5개·대상 repo 2개) 사본 + 스텁 capture 대기 3건. 다시 만들기: `<python> desktop/backend/devdata.py --reset`
+- 개발 데이터: `desktop/.dev-data/` (gitignore) — **샘플 세트**(`desktop/backend/sample/`, HYO-304): 누구나 알아볼 지어낸 예시. 프로젝트 `my-chatbot` · `my-blog`, 결정 5개(+ 「실험해 보기」 예시 1개), Inbox에 「Gemini Neon 사용해 보기」 · 「GPT Astra 6.3 확인해 보기」 · 「ImagePress로 이미지 용량 줄이기」 대기 3건 + 자리 질의 「확인 필요」, `run`은 지어낸 소식(pydantic 보안 · React)으로 초안 2건 · revisit는 Pebble 3 조건 충족 알림 1건. 데이터 폴더의 `sample-set.json`이 표시이고, service가 그것을 보면 코어 스텁 대본 대신 `sample/stub_script.json`을 쓴다. eval 픽스처(`eval/fixture/`, 53케이스 정답지가 쓴다)는 건드리지 않는다 — `test_backend.py` 회귀는 예전처럼 `devdata.seed(dir)`(픽스처 갈래)을 쓴다. 이미 만든 `.dev-data`는 다시 만들지 않으니 새 샘플은 `<python> desktop/backend/devdata.py --reset`
 - 개발 데이터 폴더는 `RADAR_APP_DATA`(명시) > `--data-dir` > `desktop/.dev-data` 순이다. (10/08~12/08엔 다른 스택의 예시 데이터를 고르는 프로필 `RADAR_DEVDATA=andbread`가 있었다 — 혼자 일하게 되어 뺐다, HYO-300)
 - 백엔드만: `<python> desktop/backend/server.py --port 8765`
 - 회귀: `<python> desktop/backend/test_backend.py` (스텁, 임시 폴더, 네트워크 없음) · 화면은 `npm run build`(타입 검사 포함)
@@ -96,7 +96,7 @@ detect 초안은 Inbox에서 승인·수정·거부한다 (로컬 내보내기 �
 
 **화제 폴더 (HYO-127)** — `RADAR_TOPICS_DIR`(없으면 실사용은 `<snapshot_repo>/topics` — 수집 PC 주간 사슬의 `topics` 단계가 push한다(#399), 그 밖은 `<data>/topics`)의 `<YYYY-Www>.json`이다. 주차 이름이 아닌 파일은 무시한다. 스텁 개발 데이터는 처음 뜰 때 합성 항목(`backend/topics_example.jsonl`, 제목이 전부 `[예시]`)으로 `2026-W42.json`을 만든다(`devdata.ensure_topics`) — 비공개 스냅숏 repo 없이도 화제 탭이 보인다. 데모 모드는 만들지 않는다. 저장·저장 빼기는 행동 로그에 `topic_saved`(detail.week) · `topic_unsaved`.
 
-**자리 질의 「확인 필요」 예시 (HYO-245)** — 스텁 개발 데이터(default 프로필)는 서버가 뜰 때 `<data>/lists/<주차>/check.json`이 하나도 없으면 합성 예시(`backend/check_example.json`, 전부 `[예시]`, 자리 repo는 픽스처 대상 repo)를 목록 예시 주차에 둔다(`devdata.ensure_check`) — Inbox에 「확인 필요」 항목이 뜨고 초안 만들기(스텁 detect 한 건) · 기각을 눌러 볼 수 있다. 시드(`devdata.seed`)에는 넣지 않는다(회귀의 Inbox 건수를 흔들지 않게). 다시 보려면 `<data>/check-rows.json`을 지운다(기각 기록은 `<data>/adr-fixture/.radar/items/`에 남는다).
+**자리 질의 「확인 필요」 예시 (HYO-245)** — 스텁 개발 데이터(default 프로필)는 서버가 뜰 때 `<data>/lists/<주차>/check.json`이 하나도 없으면 합성 예시(`backend/check_example.json` — 샘플 세트면 `sample/check.json`, 전부 `[예시]`, 자리 repo는 그 세트의 대상 repo)를 목록 예시 주차에 둔다(`devdata.ensure_check`) — Inbox에 「확인 필요」 항목이 뜨고 초안 만들기(스텁 detect 한 건) · 기각을 눌러 볼 수 있다. 시드(`devdata.seed`)에는 넣지 않는다(회귀의 Inbox 건수를 흔들지 않게). 다시 보려면 `<data>/check-rows.json`을 지운다(기각 기록은 `<data>/adr-fixture/.radar/items/`에 남는다).
 
 **모델 사용량 (`usage`, HYO-98)** — 모델을 부르는 응답(실행 · capture 1턴 · 승인/수정/거부의 capture 2턴)과 Inbox capture 상세에 붙는다:
 `{model, model_calls, input_tokens, output_tokens, cost_usd, estimated}`. 호출마다 남는 `llm_call` 기록(`product/radar/llm_log.py`)의 합이고, 행동 로그(`run` · `capture_submitted` · `approve`/`edit`/`reject` 이벤트 detail)에도 같은 값이 남는다.

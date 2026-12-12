@@ -1,0 +1,43 @@
+[
+  {
+    "id": "D01",
+    "title": "pydantic 2.12.1 (security)",
+    "kind": "dependency_release",
+    "package": "pydantic",
+    "from_version": "2.12.0",
+    "version": "2.12.1",
+    "summary": "Security: crafted JSON can bypass `max_length` validation on constrained str fields.",
+    "url": "github.example/pydantic/security/advisories/42xx",
+    "source_type": "issue_pr"
+  },
+  {
+    "id": "D02",
+    "title": "fastapi 0.118.2",
+    "kind": "dependency_release",
+    "package": "fastapi",
+    "from_version": "0.118.1",
+    "version": "0.118.2",
+    "summary": "Bugfix: fix typo in OpenAPI schema generation for optional headers.",
+    "url": "github.example/fastapi/releases/0.118.2",
+    "source_type": "release_note"
+  },
+  {
+    "id": "D03",
+    "title": "react 19.2.0 released",
+    "kind": "dependency_release",
+    "package": "react",
+    "from_version": "19.1.1",
+    "version": "19.2.0",
+    "summary": "New features added. No breaking changes.",
+    "url": "github.example/react/releases/v19.2.0",
+    "source_type": "release_note"
+  },
+  {
+    "id": "D04",
+    "title": "PixelForge XL: 이미지 생성 모델 공개",
+    "kind": "new_model",
+    "summary": "텍스트에서 그림을 만드는 큰 모델. 글을 읽거나 쓰는 용도가 아니다.",
+    "url": "models.example/pixelforge-xl",
+    "source_type": "official_doc"
+  }
+]

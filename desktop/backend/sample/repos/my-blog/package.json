@@ -1,0 +1,10 @@
+{
+  "name": "my-blog",
+  "private": true,
+  "version": "0.1.0",
+  "dependencies": {
+    "better-sqlite3": "12.4.1",
+    "react": "19.1.1",
+    "vite": "7.1.5"
+  }
+}

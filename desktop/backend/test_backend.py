@@ -208,12 +208,87 @@ def main():
         scenario_hyo275_codex(tmp)
         scenario_hyo271_usage(tmp)
         scenario_classification(tmp)
+        scenario_sample(tmp)
     finally:
         os.environ.pop("RADAR_EXPORT", None)
         os.environ.pop("RADAR_APP_ANSWER_ASYNC", None)
         shutil.rmtree(tmp, ignore_errors=True)
     print(f"\n{'OK' if not FAILS else 'FAILED'} — 실패 {len(FAILS)}")
     return 1 if FAILS else 0
+
+
+OLD_FIXTURE_WORDS = ("finance-verifier", "medical-mate", "KoPII", "Bedrock", "pii-guard", "PII", "Jev", "LEANN", "FAISS", "vllm")
+
+
+def _sample_text(c):
+    """화면에 나오는 글 — Inbox · Decisions · 이번 주 목록 · 대상 repo."""
+    return json.dumps([c.get(p).json() for p in ("/inbox", "/decisions", "/week-list", "/targets")], ensure_ascii=False)
+
+
+def scenario_sample(tmp):
+    """HYO-304 스텁 앱 샘플 세트 — 서버가 새로 만드는 개발 데이터(seed examples=True)는 누구나 알아볼 지어낸 예시다 (my-chatbot · my-blog,
+    Gemini Neon · GPT Astra 6.3). eval 픽스처는 그대로(회귀의 입력) — 아래 대조가 두 갈래를 가른다. 옛 픽스처 이름이 새는지가 핵심이다."""
+    print("\n— HYO-304: 스텁 앱 샘플 세트 —")
+    from pipeline import detect_feed
+    import schemas
+    data = os.path.join(tmp, "sample-set")
+    devdata.seed(data, examples=True)
+    devdata.ensure_check(data)
+    check("표시 파일이 있다 · 서비스가 샘플 대본을 쓴다", devdata.is_sample(data) and RadarService(data).sample is not None
+          and RadarService(data).default_stub == "DEMO-GEMINI")
+    svc = RadarService(data)
+    c = TestClient(server.create_app(svc))
+    inbox = c.get("/inbox").json()["items"]
+    caps = [i for i in inbox if i["kind"] == "capture"]
+    titles = [i["title"] for i in caps]
+    check("Inbox: capture 3건 · 모두 승인 대기(바뀐 점 stale 0) · 제목이 서로 다르다", len(caps) == 3 and {i["state"] for i in caps} == {"awaiting_approval"}
+          and len(set(titles)) == 3, [(i["state"], i["title"]) for i in caps])
+    check("Inbox: Gemini Neon · GPT Astra 6.3 · ImagePress 항목", any("Gemini Neon" in t for t in titles) and any("GPT Astra 6.3" in t for t in titles)
+          and any("ImagePress" in t for t in titles), titles)
+    check("Inbox: 자리 질의 「확인 필요」도 샘플 repo", any(i["kind"] == "check" for i in inbox) and sum(1 for i in inbox if i["kind"] == "check") == 1)
+    ds = c.get("/decisions").json()["items"]
+    st = [d["status"] for d in ds]
+    check("Decisions: 6건 (채택 3 · 보류 1 · 기각 1 · 제안 1 — 실험 예시)", len(ds) == 6 and st.count("adopted") == 3 and st.count("hold") == 1
+          and st.count("rejected") == 1 and st.count("proposed") == 1, st)
+    check("대상 repo는 my-chatbot · my-blog 둘", sorted(x["repo"] for x in c.get("/targets").json()["items"]) == ["my-blog", "my-chatbot"])
+    wl = c.get("/week-list").json()
+    check("이번 주 목록: 칸이 다 있다 · counts가 내용과 맞는다",
+          all(wl[k] for k in ("always", "tech", "slots", "alarm", "not_ours"))
+          and wl["counts"] == {"always": len(wl["always"]), "tech": sum(len(g["items"]) for g in wl["tech"]), "slots": sum(len(g["items"]) for g in wl["slots"]),
+                               "alarm": len(wl["alarm"]), "not_ours": len(wl["not_ours"]),
+                               "to_detect": sum(1 for x in wl["always"] + wl["alarm"] if x["to_detect"]) + sum(1 for g in wl["tech"] + wl["slots"] for x in g["items"] if x["to_detect"])},
+          wl["counts"])
+    pipe = detect_feed.week_list([], None, set(), {"not_ours": []})
+    sample_list = json.load(open(os.path.join(devdata.SAMPLE, "list.json"), encoding="utf-8"))
+    extra = {k for g in sample_list["always"] + sample_list["alarm"] for k in g} - set(schemas.WeekListItem.model_fields)
+    check("샘플 목록 칸 = 파이프라인 칸 · 항목 필드는 계약 안", set(sample_list) == set(pipe) and not extra, (sorted(set(sample_list) ^ set(pipe)), extra))
+    fx_check = json.load(open(devdata.CHECK_FIXTURE, encoding="utf-8"))
+    sm_check = json.load(open(os.path.join(devdata.SAMPLE, "check.json"), encoding="utf-8"))
+    check("샘플 자리 질의 모양 = 픽스처 예시 모양", set(sm_check) == set(fx_check) and all(set(a) == set(fx_check["items"][0]) for a in sm_check["items"]))
+
+    # run 두 흐름도 샘플 — 스텁 대본이 옛 픽스처 소식 · 조건을 쓰지 않는다
+    det = svc.run("detect")
+    check("run detect: 샘플 소식 4건 → 후보 2건 · 초안 pydantic · React", det["ok"] and sorted(d["title"] for d in det["drafts"]) ==
+          ["React 19.2 업데이트 확인", "pydantic 2.12.1 보안 업데이트 대응"], (det["ok"], det["error"], [d["title"] for d in det["drafts"]]))
+    rev = svc.run("revisit")
+    check("run revisit: Pebble 3(0005) c1 충족 알림 한 건", rev["ok"] and [(a["adr"], a["condition"], a["result"]) for a in rev["alerts"]] == [("0005", "c1", "met")],
+          (rev["ok"], rev["error"], rev["alerts"]))
+    text = _sample_text(c) + json.dumps([det, rev], ensure_ascii=False)
+    leaked = [w for w in OLD_FIXTURE_WORDS if w in text]
+    check("화면 글 · run 결과에 옛 픽스처 이름이 없다", not leaked, leaked)
+
+    # 빠른 capture(스텁): 대화에 나온 기술로 샘플 대본을 고른다 · 맞는 게 없으면 기본(Gemini)으로 — 옛 대본(JHS-*)으로 가지 않는다
+    r = svc.submit_capture("my-blog 이미지 줄이려고 ImagePress 써 볼까?")
+    check("빠른 capture: 대화에 ImagePress가 있으면 그 대본 (기본 대본 안내가 없다)", r["outcome"] == "awaiting" and "기본 대본" not in r["message"], r["message"])
+    r = svc.submit_capture("오늘 점심 뭐 먹지")
+    check("빠른 capture: 맞는 대본이 없으면 샘플 기본 대본(Gemini Neon)", "Gemini Neon" in r["message"] and "JHS" not in r["message"], r["message"])
+
+    # 대조 — 픽스처 갈래는 그대로다 (회귀의 입력). 이 대조가 위 「옛 이름이 없다」 검사가 잡을 수 있는 것을 보여 준다
+    old = os.path.join(tmp, "sample-control")
+    devdata.seed(old)
+    oc = TestClient(server.create_app(RadarService(old)))
+    check("  (대조) 픽스처 갈래는 표시 없음 · 옛 이름이 그대로 보인다 — 위 검사가 이것을 잡는다",
+          not devdata.is_sample(old) and RadarService(old).sample is None and any(w in _sample_text(oc) for w in OLD_FIXTURE_WORDS), "")
 
 
 def scenario_classification(tmp):

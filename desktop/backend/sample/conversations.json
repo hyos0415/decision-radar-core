@@ -1,0 +1,5 @@
+{
+  "gemini": "사용자: my-blog에 글 요약 기능을 넣고 싶은데 Gemini Neon을 써 볼까?\n어시스턴트: 공식 문서(gemini.example/neon/docs)에 따르면 Gemini Neon은 긴 글 요약에 맞춘 모델이고 한국어도 지원합니다. 시험해 볼 수 있는 무료 구간이 있다고 적혀 있습니다.\n사용자: 기록 남겨줘. Gemini Neon, my-blog의 summary, 용도는 블로그 글 요약.",
+  "astra": "사용자: GPT Astra 6.3이 나왔대. my-chatbot의 answer-model에 써도 되는지 확인해 보자.\n어시스턴트: 릴리스 노트(astra.example/blog/gpt-astra-6-3)에 따르면 6.2보다 답이 짧고 정확해졌고 값은 같습니다. 다만 출력 형식이 일부 바뀌어서 지금 프롬프트를 점검해야 합니다.\n사용자: 기록 남겨줘. GPT Astra 6.3, my-chatbot의 answer-model, 용도는 챗봇 답변 모델 업그레이드.",
+  "imagepress": "사용자: my-blog 이미지가 너무 커서 페이지가 느려. ImagePress로 올릴 때 자동으로 줄여 볼까?\n어시스턴트: 문서(imagepress.example/docs)상 업로드할 때 크기를 줄이고 WebP로 바꿔 주는 도구이고, 설정 몇 줄이면 붙습니다. 이미지 용량이 보통 절반 아래로 줄어든다고 적혀 있습니다.\n사용자: 기록 남겨줘. ImagePress, my-blog의 site, 용도는 이미지 용량 줄이기."
+}
