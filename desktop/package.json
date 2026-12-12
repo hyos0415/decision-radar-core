@@ -1,6 +1,6 @@
 {
   "name": "decision-radar-desktop",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Decision Radar desktop shell",
   "main": "./out/main/index.js",
   "author": "",
