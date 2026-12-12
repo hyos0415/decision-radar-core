@@ -27,11 +27,11 @@ flowchart LR
 
 ## 실행하기
 
-이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다(만드는 법은 아래 「처음 설정」). Python 3.12, Node 22. 시스템 `python`이 3.12가 아니면(더 새롭거나 오래됐으면) 3.12를 따로 설치해 그 인터프리터로 가상환경을 만듭니다(`python3.12 -m venv .venv`, 또는 uv · pyenv).
+이 사본만으로는 API 키 · 실제 모델 없이 도는 것까지 돌릴 수 있습니다. 실제 주간 실행에는 수집 스냅숏과 결정 기록 레포가 더 필요합니다(만드는 법은 아래 「처음 설정」). Python 3.12, Node 22. 설치는 `./setup.sh` 하나입니다 — [`uv`](https://docs.astral.sh/uv/)로 3.12 가상환경(`.venv`)을 만들고 의존성 · `desktop/node_modules`를 깐 뒤 합성 케이스 스텁으로 첫 결과를 확인합니다. 시스템에는 아무것도 설치하지 않습니다(`uv`가 없으면 설치 방법만 알려 주고 멈춥니다). Apple Silicon macOS에서만 확인했습니다.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt -r product/requirements.txt -r registry/requirements.txt
+./setup.sh                      # Node가 없으면 ./setup.sh --backend-only (백엔드만), 데이터 등록부 빌드 · 테스트까지면 --with-registry
+source .venv/bin/activate
 
 python product/radar/run_eval.py --stub --synthetic        # 합성 케이스 5개 + 음성 대조 6개
 python .claude/skills/jhs-decisions/scripts/test_radar.py  # 안전 규칙층
