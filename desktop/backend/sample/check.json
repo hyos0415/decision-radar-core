@@ -1,0 +1,51 @@
+{
+ "week": "2026-W45",
+ "made_at": "2026-11-04T18:00:00+09:00",
+ "items": [
+  {
+   "id": "hf:example/mini-summarizer-ko",
+   "title": "[예시] example/mini-summarizer-ko",
+   "url": "https://example.com/models/mini-summarizer-ko",
+   "source": "huggingface",
+   "model": "[예시] Mini Summarizer KO",
+   "reason": "[예시] 한국어 요약 모델이지만 긴 글로 평가한 결과가 모델 카드에 없다",
+   "switch": "[예시] 내 컴퓨터에서 바로 실행",
+   "slots": [
+    {"id": "summary", "name": "[예시] 글 요약", "repo": "my-blog", "role": "[예시] 블로그 글을 세 줄로 요약"}
+   ],
+   "item": {
+    "id": "hf:example/mini-summarizer-ko",
+    "title": "[예시] example/mini-summarizer-ko",
+    "url": "https://example.com/models/mini-summarizer-ko",
+    "source": "huggingface",
+    "channels": ["huggingface"],
+    "text": "[예시] Mini Summarizer KO — 한국어 요약 모델 (0.5B). 뉴스 기사 요약으로만 평가했다.",
+    "meta": {"tags": ["ko", "summarization"]},
+    "created_at": "2026-11-03T09:00:00Z"
+   }
+  },
+  {
+   "id": "vendor:example-ai:astra-mini",
+   "title": "[예시] [example-ai] Introducing Astra Mini",
+   "url": "https://example.com/blog/astra-mini",
+   "source": "vendor",
+   "model": "[예시] Astra Mini",
+   "reason": "[예시] 값이 더 싸지만 한국어 성능이 공지에 없다",
+   "switch": "",
+   "slots": [
+    {"id": "answer-model", "name": "[예시] 챗봇 답변", "repo": "my-chatbot", "role": "[예시] 고객 질문에 답하기"},
+    {"id": "summary", "name": "[예시] 글 요약", "repo": "my-blog", "role": "[예시] 블로그 글을 세 줄로 요약"}
+   ],
+   "item": {
+    "id": "vendor:example-ai:astra-mini",
+    "title": "[예시] [example-ai] Introducing Astra Mini",
+    "url": "https://example.com/blog/astra-mini",
+    "source": "vendor",
+    "channels": ["vendor:example-ai"],
+    "text": "[예시] Astra Mini: 입력 100만 토큰에 0.05달러. 영어 점수만 공개.",
+    "meta": {"vendor": "example-ai"},
+    "created_at": "2026-11-03T12:00:00Z"
+   }
+  }
+ ]
+}

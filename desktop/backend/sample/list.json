@@ -1,0 +1,48 @@
+{
+ "always": [
+  {"id": "advisory:pydantic@2.12.1", "title": "[예시] pydantic 2.12.1 보안 업데이트", "url": "https://example.com/pydantic/security/2-12-1", "tier": "L1", "change": "security", "reason": "pydantic L1 × 보안", "rank": null, "to_detect": true, "folded_into": null, "alarm": null},
+  {"id": "advisory:pydantic@2.12.0", "title": "[예시] pydantic 2.12.0 보안 업데이트 (앞선 판)", "url": "https://example.com/pydantic/security/2-12-0", "tier": "L1", "change": "security", "reason": "pydantic L1 × 보안", "rank": null, "to_detect": false, "folded_into": "advisory:pydantic@2.12.1", "alarm": null},
+  {"id": "vendor-diff:example-ai:https://example.com/docs/deprecations@2026-W45", "title": "[예시] [example-ai] GPT Astra 6.0 지원 종료 예고 — 2027-01-15", "url": "https://example.com/docs/deprecations", "tier": "L2", "change": "model_retirement", "reason": "GPT Astra L2 × 모델 지원 종료", "rank": null, "to_detect": true, "folded_into": null, "alarm": null}
+ ],
+ "tech": [
+  {
+   "query": "gpt-astra",
+   "items": [
+    {"id": "vendor-diff:example-ai:https://example.com/docs/changelog@2026-W45#astra-6-3", "title": "[예시] [example-ai] GPT Astra 6.3 출시 — 출력 형식이 일부 바뀜", "url": "https://example.com/docs/changelog#astra-6-3", "tier": "L2", "change": "breaking", "reason": "GPT Astra L2 × 호환 깨짐", "rank": 1, "to_detect": true, "folded_into": null, "alarm": null}
+   ]
+  },
+  {
+   "query": "react",
+   "items": [
+    {"id": "github-release:example/react@19.2.0", "title": "[예시] react 19.2.0", "url": "https://github.com/example/react/releases/tag/19.2.0", "tier": "L4", "change": "breaking", "reason": "react L4 × 호환 깨짐", "rank": 1, "to_detect": true, "folded_into": null, "alarm": null}
+   ]
+  }
+ ],
+ "slots": [
+  {
+   "slot": "answer-model",
+   "name": "챗봇 답변 모델",
+   "current": ["[예시] GPT Astra 6.2 (API)"],
+   "items": [
+    {"id": "hn:ex-pebble-31", "title": "[예시] Pebble 3.1 공개 — 4비트 양자화판", "url": "https://example.com/blog/pebble-3-1", "source": "hn", "fit": 3, "reason": "[예시] 노트북에서 돌릴 수 있다 — 답변 모델 자리에 맞다", "rank": 1, "to_detect": true},
+    {"id": "vendor-diff:example-ai:https://example.com/docs/changelog@2026-W45#astra-mini", "title": "[예시] [example-ai] Astra Mini 출시", "url": "https://example.com/docs/changelog#astra-mini", "source": "vendor", "fit": 2, "reason": "[예시] 같은 계열의 작고 싼 모델", "rank": 2, "to_detect": true}
+   ]
+  },
+  {
+   "slot": "summary",
+   "name": "블로그 글 요약",
+   "current": [],
+   "items": [
+    {"id": "hn:ex-gemini-neon", "title": "[예시] Gemini Neon 공개 — 긴 글 요약", "url": "https://example.com/blog/gemini-neon", "source": "hn", "fit": 3, "reason": "[예시] 긴 글 요약에 맞춘 모델 — 요약 자리에 맞다", "rank": 1, "to_detect": true}
+   ]
+  }
+ ],
+ "alarm": [
+  {"id": "hn:ex-alarm-1", "title": "[예시] 인기 에디터 확장 프로그램에서 악성 코드 발견", "url": "https://example.com/blog/editor-extension-backdoor", "tier": null, "change": null, "reason": "경보 그물 · 관문이 모르는 기술 (editor-extension)", "rank": null, "to_detect": true, "folded_into": null, "alarm": ["editor-extension"]}
+ ],
+ "not_ours": [
+  {"id": "hn:ex-notours-1", "title": "[예시] 한 프로그래밍 언어 런타임에서 심각한 원격 실행 취약점", "url": "https://example.com/blog/runtime-rce", "source": "hn", "points": 812},
+  {"id": "hn:ex-notours-2", "title": "[예시] 인증서 발급 기관의 중간 인증서 유출", "url": "https://example.com/blog/ca-compromise", "source": "hn", "points": 455}
+ ],
+ "counts": {"always": 3, "tech": 2, "slots": 3, "alarm": 1, "not_ours": 2, "to_detect": 8}
+}

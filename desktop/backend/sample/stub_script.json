@@ -1,0 +1,83 @@
+{
+  "_doc": "스텁 앱 샘플 세트의 스텁 대본 — 데이터 폴더에 sample-set.json이 있을 때만 service가 코어 대본 대신 쓴다(코어 product/radar/stub_script.json과 eval 픽스처는 건드리지 않는다). 전부 지어낸 예시다. 값은 사람이 대화 · 소식을 읽고 적었다 — 모델 판단이 아니라 배관 확인용.",
+  "default": "DEMO-GEMINI",
+  "capture": {
+    "DEMO-GEMINI": {
+      "match": {"technology": "Gemini Neon", "repo": "my-blog", "component": "summary", "use": "블로그 글 요약"},
+      "draft": {
+        "title": "Gemini Neon을 my-blog 글 요약에 사용해 보기",
+        "technology": "Gemini Neon",
+        "use": "블로그 글 요약",
+        "affected": [{"repo": "my-blog", "component": "summary"}],
+        "evidence": [{"url": "gemini.example/neon/docs", "source_type": "official_doc"}],
+        "context": "my-blog에 글 요약 기능을 넣고 싶다. 공식 문서에 Gemini Neon이 긴 글 요약에 맞춘 모델이고 한국어도 지원하며 시험해 볼 무료 구간이 있다고 적혀 있다.",
+        "decision": "제안 — 무료 구간으로 글 몇 편을 요약해 보고 쓸지 정한다. 채택 여부는 사람이 정한다.",
+        "related": [],
+        "research_note": ["재검토 조건 없음: 대화에 판단 근거(한계 · 결함 · 요구 · 수치)가 적히지 않았다 — 시험해 보자는 제안이다"],
+        "revisit_when": []
+      }
+    },
+    "DEMO-ASTRA": {
+      "match": {"technology": "GPT Astra 6.3", "repo": "my-chatbot", "component": "answer-model", "use": "챗봇 답변 모델 업그레이드"},
+      "draft": {
+        "title": "GPT Astra 6.3을 챗봇 답변 모델로 확인해 보기",
+        "technology": "GPT Astra 6.3",
+        "use": "챗봇 답변 모델 업그레이드",
+        "affected": [{"repo": "my-chatbot", "component": "answer-model"}],
+        "evidence": [{"url": "astra.example/blog/gpt-astra-6-3", "source_type": "release_note"}],
+        "context": "지금은 GPT Astra 6.2를 쓴다. 6.3은 답이 더 짧고 정확해졌고 값은 같다고 릴리스 노트에 적혀 있다. 출력 형식이 일부 바뀌어 프롬프트를 점검해야 한다.",
+        "decision": "제안 — 같은 질문 20개로 6.2와 6.3을 비교해 본다. 채택 여부는 사람이 정한다.",
+        "related": ["0002"],
+        "research_note": ["재검토 조건 없음: 대화에 판단 근거(한계 · 결함 · 요구 · 수치)가 적히지 않았다 — 확인해 보자는 제안이다"],
+        "revisit_when": []
+      }
+    },
+    "DEMO-IMAGEPRESS": {
+      "match": {"technology": "ImagePress", "repo": "my-blog", "component": "site", "use": "이미지 용량 줄이기"},
+      "draft": {
+        "title": "ImagePress로 블로그 이미지 용량 줄이기",
+        "technology": "ImagePress",
+        "use": "이미지 용량 줄이기",
+        "affected": [{"repo": "my-blog", "component": "site"}],
+        "evidence": [{"url": "imagepress.example/docs", "source_type": "official_doc"}],
+        "context": "my-blog 이미지가 커서 페이지가 느리다. ImagePress는 업로드할 때 크기를 줄이고 WebP로 바꿔 주며, 문서에 이미지 용량이 보통 절반 아래로 줄어든다고 적혀 있다.",
+        "decision": "제안 — 이미지 몇 장으로 줄어드는 정도를 확인해 본다. 채택 여부는 사람이 정한다.",
+        "related": [],
+        "research_note": ["재검토 조건 없음: 대화에 판단 근거(한계 · 결함 · 요구 · 수치)가 적히지 않았다 — 써 보자는 제안이다"],
+        "revisit_when": []
+      }
+    }
+  },
+  "detect": {
+    "items": {
+      "github.example/pydantic/security/advisories/42xx": {"verdict": "candidate", "technology": "pydantic", "dependency": true, "affected": [{"repo": "my-chatbot", "component": "chat-api"}]},
+      "github.example/fastapi/releases/0.118.2": {"verdict": "exclude", "reason": "routine patch (bugfix) — A5b"},
+      "github.example/react/releases/v19.2.0": {"verdict": "candidate", "technology": "react", "dependency": true, "affected": [{"repo": "my-blog", "component": "site"}]},
+      "models.example/pixelforge-xl": {"verdict": "exclude", "reason": "이미지 생성 모델 — 스택의 어느 component에도 쓰이지 않는다 (R10)"}
+    },
+    "drafts": {
+      "github.example/pydantic/security/advisories/42xx": {
+        "title": "pydantic 2.12.1 보안 업데이트 대응",
+        "use": "chat-api 의존성 보안 업데이트",
+        "evidence": [{"url": "github.example/pydantic/security/advisories/42xx", "source_type": "issue_pr"}],
+        "context": "pydantic 2.12.0에서 2.12.1로 오르는 보안 업데이트다. 조작된 JSON이 글자 길이 제한(`max_length`) 검사를 피해 갈 수 있다는 내용이다. my-chatbot의 chat-api가 pydantic으로 입력을 검증한다.",
+        "decision": "제안 — pydantic을 2.12.1로 올릴지 정한다. 채택 여부는 사람이 정한다.",
+        "research_note": ["재검토 조건 없음: 대응 작업"],
+        "revisit_when": []
+      },
+      "github.example/react/releases/v19.2.0": {
+        "title": "React 19.2 업데이트 확인",
+        "use": "site 의존성 업데이트",
+        "evidence": [{"url": "github.example/react/releases/v19.2.0", "source_type": "release_note"}],
+        "context": "React 19.1에서 19.2로 오르는 릴리스다. 새 기능이 더해졌고 기존 코드가 깨지는 변경은 없다고 적혀 있다. my-blog의 site가 React를 쓴다.",
+        "decision": "제안 — 올려 보고 화면이 그대로인지 확인한다. 채택 여부는 사람이 정한다.",
+        "research_note": ["재검토 조건 없음: 대응 작업"],
+        "revisit_when": []
+      }
+    },
+    "repairs": {}
+  },
+  "revisit": {
+    "0005/c1": {"result": "met"}
+  }
+}

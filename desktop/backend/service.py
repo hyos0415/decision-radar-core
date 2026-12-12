@@ -107,6 +107,8 @@ CHECK_FILE = "check.json"  # 자리 질의 「확인 필요」 (pipeline.detect_
 CHECK_STATE_FILE = "check-rows.json"  # 「확인 필요」 줄마다 답한 상태 {주차: {줄 id: {state, at, …}}} — 앱 데이터에만 (거부 기억은 ADR repo)
 CHECK_PREFIX = "check-"  # Inbox 항목 id = check-<주차>
 DEFAULT_STUB = "JHS-014"  # 2턴 스텁 대본 — 2턴에서는 도구 결과 순서만 보고 끝내므로 항목마다 달라도 같다 (stub_policy.capture_step)
+SAMPLE_MARK = "sample-set.json"  # 스텁 앱 샘플 세트 표시 (devdata.seed_sample) — 있으면 코어 대본 대신 sample/stub_script.json을 쓴다
+SAMPLE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample", "stub_script.json")
 UI_EVENTS = ("app_opened", "item_opened", "notification_shown", "notification_clicked", "capture_opened", "decision_opened",
              "topics_opened", "topic_opened")
 FLOWS = ("detect", "revisit")
@@ -188,6 +190,11 @@ class RadarService:
         # 실행 기록 · 행동 로그 · 작업 (HYO-310) — 파일(기본) | DB(server.main이 실사용 모드에 넘긴다, db/app_state.py)
         self.store = store or FileStore(self.data_dir)
         self.default_stub = DEFAULT_STUB
+        # 스텁 앱 샘플 세트 (누구나 알아볼 예시) — 데이터 폴더의 표시가 있을 때만. 코어 대본 · eval 픽스처는 건드리지 않는다
+        self.sample = None
+        if os.path.exists(os.path.join(self.data_dir, SAMPLE_MARK)):
+            self.sample = json.load(open(SAMPLE_SCRIPT, encoding="utf-8"))
+            self.default_stub = self.sample["default"]
         self.adr_dir = os.path.abspath(adr_dir or os.path.join(self.data_dir, "adr-fixture", "docs", "adr"))
         self.targets = os.path.abspath(targets or os.path.join(self.adr_dir, "..", "..", "radar-targets.json"))
         self.state_path = os.path.join(self.data_dir, STATE_FILE)
@@ -570,8 +577,18 @@ class RadarService:
         return self.chat("capture", self.capture_script(sid or self.default_stub))
 
     def capture_script(self, sid):
-        """capture 스텁 대본 — 코어 대본 (product/radar/stub_script.json)."""
+        """capture 스텁 대본 — 코어 대본 (product/radar/stub_script.json). 샘플 세트면 sample/stub_script.json의 것."""
+        if self.sample and sid in self.sample["capture"]:
+            return {**self.sample["capture"][sid], "force_propose": False}
         return stub_scripts.capture_script(sid)
+
+    def detect_script(self):
+        """detect 스텁 판단표 — 샘플 세트면 샘플 소식의 판단을 코어 표 위에 얹는다 (소식 url이 열쇠라서 서로 안 겹친다)."""
+        return stub_scripts.detect_script({"detect": self.sample["detect"]} if self.sample else None)
+
+    def revisit_script(self):
+        """revisit 스텁 대본 — 코어는 JHS-001(스냅숏 S02에서 0001 c1 충족), 샘플 세트는 샘플 스냅숏에서 0005 c1 충족."""
+        return stub_scripts.revisit_script(self.sample["revisit"] if self.sample else stub_scripts.SCRIPT["cases"]["JHS-001"])
 
     # ── 앱 메타 (대기 시작 시각 · 원래 대화) — 코어 상태가 아니라 화면용 곁다리. 없어도 목록은 나온다 ─────
 
@@ -1445,7 +1462,7 @@ class RadarService:
     def _check_stub_script(self, rec, ctx):
         """스텁 모드의 「초안 만들기」 — 판단표에 없는 소식이면 그 줄로 후보 한 칸 · 초안 한 벌을 덧붙인다. 배관 확인용이다 (판단이 아니다).
         affected는 대상 repo인 첫 자리의 repo · 자리 id, 근거는 그 소식 (커뮤니티 글이면 validate가 거부한다 — 실제 모델은 1차 출처를 쓴다)."""
-        base = stub_scripts.detect_script()
+        base = self.detect_script()
         out = copy.deepcopy(base)
         out["detect"].setdefault("repairs", {})
         url = rec["item"]["url"]
@@ -1503,7 +1520,7 @@ class RadarService:
         """화면의 빠른 capture 창 — 대화 → 1턴. 스텁 대본은 대화에 나온 기술로 고른다 (`pick_stub`). 데모면 실제 모델이 대화를 읽는다."""
         self.check_conversation(conversation)
         repo = self.check_repo(repo)
-        stub, matched = pick_stub(conversation, None, self.default_stub) if self.mode == "stub" else (None, True)
+        stub, matched = pick_stub(conversation, self.sample["capture"] if self.sample else None, self.default_stub) if self.mode == "stub" else (None, True)
         item_id, rep = self.capture(conversation, stub=stub, repo=repo)
         tech = self.capture_script(self.default_stub)["match"]["technology"]
         note = "" if matched else f" — 스텁: 대화와 맞는 대본이 없어서 기본 대본({tech})으로 만들었어요 (내용은 대화와 상관없어요)"
@@ -2295,9 +2312,9 @@ class RadarService:
         with self.lock:
             ctx = self.ctx(export=False)
             if flow == "detect":
-                fn, script = detect, stub_scripts.detect_script()
-            else:  # JHS-001 대본 — 스냅숏 S02(Jev v0.9.0 릴리스)에서 0001 c1이 충족된다
-                fn, script = revisit, stub_scripts.revisit_script(stub_scripts.SCRIPT["cases"]["JHS-001"])
+                fn, script = detect, self.detect_script()
+            else:  # JHS-001 대본 — 스냅숏 S02(Jev v0.9.0 릴리스)에서 0001 c1이 충족된다 (샘플 세트는 0005 c1)
+                fn, script = revisit, self.revisit_script()
             res = {"id": f"{ctx.now}-{flow}", "flow": flow, "at": ctx.now, "mode": self.mode, "engine": self.engine,  # 엔진 — 지난 실행이 어디서 돌았나 (HYO-280)
                    "trigger": trigger, "ok": True, "error": None,
                    "summary": [], "drafts": [], "alerts": [], "excluded": []}
