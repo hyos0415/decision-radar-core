@@ -6,7 +6,7 @@
 - 만들기: 비밀번호 파일 0600 · localhost TCP만 · 소켓 없음 · 틀린 비밀번호는 거부(로컬에서도 비밀번호)
 - 마이그레이션: 두 번 돌려도 한 번 · 적용한 파일이 바뀌거나 사라지면 아무것도 안 하고 멈춤 · 이름 규칙 · 번호 중복
 - 수명: 끄고 켜기 · 앱이 죽어 남은 서버 재사용 · 서버가 죽어 남은 postmaster.pid에서 다시 켜기(데이터 그대로)
-- appdb env: 기본 꺼짐 · local과 URL 같이 주면 거부 · 밖의 서버는 끄지 않는다 · 못 붙으면 한 줄 오류
+- appdb env: 마이그레이션 직후 ops_reader 로그인(HYO-316, 로컬만 — 밖의 서버는 건너뜀) · 기본 꺼짐 · local과 URL 같이 주면 거부 · 밖의 서버는 끄지 않는다 · 못 붙으면 한 줄 오류
 - 백엔드: `RADAR_DB=local`로 server.py를 띄우면 DB가 켜지고, SIGTERM으로 끄면 DB도 꺼진다
 """
 import os
@@ -158,7 +158,9 @@ def main():
         db = appdb.start(str(d / "b"), env={**base, "RADAR_DB": "local"})
         clusters.append(db.cluster)
         check("appdb local: 만들고 켜고 마이그레이션", db.state == "created" and db.applied == [n for _, n, _, _ in real] and db.cluster.running() and "새로 만들어 켬" in db.line(), db)
+        check("appdb local: 마이그레이션 직후 ops_reader 로그인을 연다 (HYO-316)", db.ops_reader == "enabled" and (db.cluster.root / "roles.json").is_file() and "ops_reader" in db.line(), db.ops_reader)
         ext = appdb.start(str(d / "c"), env={**base, "RADAR_DB_URL": db.url})
+        check("appdb external: 역할 단계는 건너뛴다 · 한 줄로 알린다", ext.ops_reader == "skipped" and "건너뜀" in ext.line(), ext.ops_reader)
         check("appdb external: 붙기만 · 마이그레이션 최신 · 끄지 않는다", ext.state == "external" and ext.applied == [] and appdb.stop(ext) is False and db.cluster.running(), ext)
         check("appdb stop: 로컬은 끈다", appdb.stop(db) is True and not db.cluster.running())
         dead = f"postgresql://u:p@127.0.0.1:{free_port()}/radar"
