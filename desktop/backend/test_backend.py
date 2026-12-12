@@ -236,6 +236,15 @@ def scenario_sample(tmp):
     devdata.ensure_check(data)
     check("표시 파일이 있다 · 서비스가 샘플 대본을 쓴다", devdata.is_sample(data) and RadarService(data).sample is not None
           and RadarService(data).default_stub == "DEMO-GEMINI")
+    # 이 레포를 감시 대상으로 읽는 수집기 · 관문은 git이 추적하는 manifest를 우리 스택으로 읽는다 — 샘플의 react · vite · better-sqlite3가 새면 주간 수집이 오염된다
+    sys.path.insert(0, os.path.join(devdata.REPO, "collector"))
+    import stack as stack_mod
+    tracked = [os.path.join(d, f) for d, _, fs in os.walk(devdata.SAMPLE) for f in fs]
+    check("샘플 폴더에는 manifest로 읽히는 파일이 없다 (감시 대상 스택 오염 방지)", tracked and not [p for p in tracked if stack_mod.is_manifest(os.path.basename(p))],
+          [p for p in tracked if stack_mod.is_manifest(os.path.basename(p))])
+    made = {r: sorted(os.listdir(os.path.join(data, r))) for r in devdata.SAMPLE_REPOS}
+    check("데이터 폴더에서는 원래 이름으로 되돌린다 (requirements.txt · package.json)", "requirements.txt" in made["my-chatbot"] and "package.json" in made["my-blog"]
+          and not [n for v in made.values() for n in v if n.endswith(".sample")], made)
     svc = RadarService(data)
     c = TestClient(server.create_app(svc))
     inbox = c.get("/inbox").json()["items"]

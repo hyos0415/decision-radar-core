@@ -205,6 +205,11 @@ def seed_sample(data_dir):
     shutil.copytree(os.path.join(SAMPLE, "adr"), os.path.join(data_dir, "adr-fixture"))  # 폴더 이름은 service의 기본 자리 그대로
     for r in SAMPLE_REPOS:  # radar-targets.json이 ../<repo>로 가리킨다
         shutil.copytree(os.path.join(SAMPLE, "repos", r), os.path.join(data_dir, r))
+        # manifest는 `.sample`을 붙여 추적한다 — 이 레포를 감시 대상으로 읽는 수집기 · 관문(collector/stack.py)이 샘플의 react · vite 같은
+        # 의존성을 우리 스택으로 읽지 않게 (ADR repo의 radar-targets.json은 eval/fixture · profiles만 제외한다). 데이터 폴더에서 원래 이름으로 되돌린다
+        for name in os.listdir(os.path.join(data_dir, r)):
+            if name.endswith(".sample"):
+                os.replace(os.path.join(data_dir, r, name), os.path.join(data_dir, r, name[: -len(".sample")]))
     ensure_experiment(data_dir)
     ensure_snapshots(data_dir)
     ensure_topics(data_dir)
